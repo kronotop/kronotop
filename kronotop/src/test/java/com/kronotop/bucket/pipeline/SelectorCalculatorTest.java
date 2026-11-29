@@ -30,9 +30,9 @@ class SelectorCalculatorTest {
 
     @Test
     void shouldExtractObjectIdFromObjectIdVal() {
-        // Behavior: ObjectIdVal is extracted as byte[] (ObjectId bytes) so that
-        // buildCursorTuple can distinguish primary vs secondary index using
-        // IndexDefinition rather than instanceof checks on the value.
+        // Behavior: ObjectIdVal is extracted as byte[] (ObjectId bytes). buildCursorKey picks the
+        // primary or secondary key layout from the index definition, so it needs no instanceof
+        // checks on the value.
         ObjectId objectId = new ObjectId();
         Object result = SelectorCalculator.extractIndexValueFromBqlValue(new ObjectIdVal(objectId));
 

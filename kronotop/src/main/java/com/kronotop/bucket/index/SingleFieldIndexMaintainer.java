@@ -85,24 +85,6 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
     }
 
     /**
-     * Constructs the key for a single field index entry.
-     *
-     * @param index      the index containing the subspace
-     * @param indexValue the field value being indexed
-     * @param objectId   the document's ObjectId as bytes
-     * @return the packed key bytes
-     */
-    private static byte[] getSingleFieldIndexEntryKey(SingleFieldIndex index, Object indexValue, byte[] objectId) {
-        // Single Field Index Key Structure: (ENTRIES, indexValue, ObjectId)
-        Tuple indexEntryTuple = Tuple.from(
-                IndexSubspaceMagic.ENTRIES.getValue(),
-                indexValue,
-                objectId
-        );
-        return index.subspace().pack(indexEntryTuple);
-    }
-
-    /**
      * Encodes a raw field value into the form stored in index keys: ObjectId values become their
      * byte representation, and String values are replaced by their collation key. Uniqueness checks
      * and entry writes both use this method, so they always encode the same way.
@@ -127,19 +109,6 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
     }
 
     /**
-     * Builds the key prefix that covers every entry with the given encoded value, regardless of
-     * ObjectId: {@code (ENTRIES, encodedValue)}. A range read over this prefix finds all documents
-     * that share the value, which is how uniqueness is checked.
-     *
-     * @param indexSubspace the index's directory subspace
-     * @param encodedValue  the encoded index value (see {@link #encodeIndexValue})
-     * @return the packed prefix bytes
-     */
-    public static byte[] entryValuePrefix(DirectorySubspace indexSubspace, Object encodedValue) {
-        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), encodedValue));
-    }
-
-    /**
      * Creates a single field index entry with an associated back pointer.
      *
      * @param tr            the FoundationDB transaction
@@ -161,18 +130,12 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
     ) {
         indexValue = encodeIndexValue(index.definition(), metadata, indexValue, collatorCache);
 
-        byte[] key = getSingleFieldIndexEntryKey(index, indexValue, objectId);
+        byte[] key = SingleFieldIndexKeys.entryKey(index.subspace(), indexValue, objectId);
         tr.set(key, indexEntry);
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), index.definition().id(), 1);
 
-        // Back pointer: (BACK_POINTER, ObjectId, indexValue)
-        Tuple backPointerTuple = Tuple.from(
-                IndexSubspaceMagic.BACK_POINTER.getValue(),
-                objectId,
-                indexValue
-        );
-        byte[] backPointer = index.subspace().pack(backPointerTuple);
+        byte[] backPointer = SingleFieldIndexKeys.backPointerKey(index.subspace(), objectId, indexValue);
         tr.set(backPointer, NULL_VALUE);
     }
 
@@ -200,19 +163,14 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             CollatorCache collatorCache
     ) {
         indexValue = encodeIndexValue(index.definition(), metadata, indexValue, collatorCache);
-        byte[] key = getSingleFieldIndexEntryKey(index, indexValue, objectId);
+        byte[] key = SingleFieldIndexKeys.entryKey(index.subspace(), indexValue, objectId);
 
         IndexEntry indexEntry = new IndexEntry(shardId, entry);
         tr.set(key, indexEntry.encode());
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), index.definition().id(), 1);
 
-        Tuple backPointerTuple = Tuple.from(
-                IndexSubspaceMagic.BACK_POINTER.getValue(),
-                objectId,
-                indexValue
-        );
-        byte[] backPointer = index.subspace().pack(backPointerTuple);
+        byte[] backPointer = SingleFieldIndexKeys.backPointerKey(index.subspace(), objectId, indexValue);
         tr.set(backPointer, NULL_VALUE);
     }
 
@@ -235,7 +193,7 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             DirectorySubspace indexSubspace,
             DirectorySubspace metadataSubspace
     ) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId));
+        byte[] prefix = SingleFieldIndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
@@ -243,8 +201,7 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
         long total = 0;
         for (KeyValue kv : tr.getRange(begin, end)) {
             Tuple unpacked = indexSubspace.unpack(kv.getKey());
-            Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), unpacked.get(2), objectId);
-            byte[] indexKey = indexSubspace.pack(tuple);
+            byte[] indexKey = SingleFieldIndexKeys.entryKey(indexSubspace, unpacked.get(2), objectId);
             tr.clear(indexKey);
             total--;
         }
@@ -270,15 +227,14 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             byte[] indexEntry,
             DirectorySubspace indexSubspace
     ) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId));
+        byte[] prefix = SingleFieldIndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
         List<KeyValue> allBackPointers = tr.getRange(begin, end).asList().join();
         for (KeyValue kv : allBackPointers) {
             Tuple unpacked = indexSubspace.unpack(kv.getKey());
-            Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), unpacked.get(2), objectId);
-            byte[] key = indexSubspace.pack(tuple);
+            byte[] key = SingleFieldIndexKeys.entryKey(indexSubspace, unpacked.get(2), objectId);
             tr.set(key, indexEntry);
         }
     }
@@ -296,23 +252,11 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
     public static void setEntryByObjectId(Transaction tr, byte[] objectId, IndexEntryContainer container, CollatorCache collatorCache) {
         Object indexValue = encodeIndexValue(container.indexDefinition(), container.metadata(), container.indexValue(), collatorCache);
 
-        Tuple indexKeyTuple = Tuple.from(
-                IndexSubspaceMagic.ENTRIES.getValue(),
-                indexValue,
-                objectId
-        );
-
-        byte[] key = container.indexSubspace().pack(indexKeyTuple);
+        byte[] key = SingleFieldIndexKeys.entryKey(container.indexSubspace(), indexValue, objectId);
         IndexEntry indexEntry = new IndexEntry(container.shardId(), container.entryMetadata());
         tr.set(key, indexEntry.encode());
 
-        Tuple backPointerTuple = Tuple.from(
-                IndexSubspaceMagic.BACK_POINTER.getValue(),
-                objectId,
-                indexValue
-        );
-
-        byte[] backPointer = container.indexSubspace().pack(backPointerTuple);
+        byte[] backPointer = SingleFieldIndexKeys.backPointerKey(container.indexSubspace(), objectId, indexValue);
         tr.set(backPointer, NULL_VALUE);
 
         IndexUtil.mutateCardinality(tr, container.metadata().subspace(), container.indexDefinition().id(), 1);

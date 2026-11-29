@@ -113,7 +113,7 @@ public final class UniquenessEnforcer {
         SingleFieldIndexDefinition definition = index.definition();
         for (Object rawValue : indexedValues(definition, bsonValue)) {
             Object encoded = SingleFieldIndexMaintainer.encodeIndexValue(definition, metadata, rawValue, collatorCache);
-            byte[] valuePrefix = SingleFieldIndexMaintainer.entryValuePrefix(index.subspace(), encoded);
+            byte[] valuePrefix = SingleFieldIndexKeys.entryPrefix(index.subspace(), encoded);
             checkPrefix(checker, index.subspace(), valuePrefix, objectIdBytes,
                     () -> new DuplicateKeyException(definition.selector(), rawValue));
         }

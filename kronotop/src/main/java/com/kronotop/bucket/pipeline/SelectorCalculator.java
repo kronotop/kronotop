@@ -30,6 +30,7 @@ import com.kronotop.bucket.index.IndexMaintainer;
 import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.PrimaryIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SingleFieldIndexKeys;
 import com.kronotop.bucket.planner.Operator;
 import org.bson.*;
 import org.bson.types.Decimal128;
@@ -101,17 +102,16 @@ class SelectorCalculator {
     }
 
     /**
-     * Builds the cursor tuple based on the index type.
+     * Builds the cursor key based on the index type.
      * Primary index: (ENTRIES, objectId)
      * Secondary index: (ENTRIES, value, objectId)
      */
-    private static Tuple buildCursorTuple(SingleFieldIndexDefinition definition, Object indexValue, ObjectId objectId) {
+    private static byte[] buildCursorKey(DirectorySubspace indexSubspace, SingleFieldIndexDefinition definition, Object indexValue, ObjectId objectId) {
         if (PrimaryIndex.isPrimary(definition)) {
             // Primary index: key structure is (ENTRIES, objectId)
-            return Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue);
+            return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue));
         }
-        // Secondary index: key structure is (ENTRIES, value, objectId)
-        return Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue, objectId.toByteArray());
+        return SingleFieldIndexKeys.entryKey(indexSubspace, indexValue, objectId.toByteArray());
     }
 
     /**
@@ -129,8 +129,7 @@ class SelectorCalculator {
     ) {
         CursorManager.CursorPosition position = cursorManager.getLastProcessedPosition(state, nodeId, sortDirection);
         Object indexValue = extractIndexValueFromBqlValue(position.indexValue());
-        Tuple cursorTuple = buildCursorTuple(definition, indexValue, position.objectId());
-        byte[] cursorKeyBytes = indexSubspace.pack(cursorTuple);
+        byte[] cursorKeyBytes = buildCursorKey(indexSubspace, definition, indexValue, position.objectId());
 
         if (isReverse) {
             return new SelectorPair(state.getSelector().begin(), KeySelector.firstGreaterOrEqual(cursorKeyBytes));
@@ -149,7 +148,7 @@ class SelectorCalculator {
      * @return a SelectorPair for scanning the entire index
      */
     private static SelectorPair calculateFullScanSelectors(FullScanContext ctx) {
-        byte[] basePrefix = createIndexEntriesPrefix(ctx.indexSubspace());
+        byte[] basePrefix = SingleFieldIndexKeys.entriesPrefix(ctx.indexSubspace());
         KeySelector beginSelector;
         KeySelector endSelector;
 
@@ -231,9 +230,7 @@ class SelectorCalculator {
                                                                SingleFieldIndexDefinition definition, Collation collation, CollatorCache collatorCache) {
         Object indexValue = extractIndexValueFromBqlValue((BqlValue) operand, definition.bsonType());
         indexValue = IndexMaintainer.applyCollation(indexValue, collation, collatorCache);
-        Tuple indexTuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue);
-
-        byte[] indexKey = indexSubspace.pack(indexTuple);
+        byte[] indexKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, indexValue);
 
         return switch (operator) {
             case EQ -> {
@@ -260,20 +257,20 @@ class SelectorCalculator {
             }
             case LT -> {
                 // Less than: start at the index beginning, end before the key
-                KeySelector begin = KeySelector.firstGreaterOrEqual(createIndexEntriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(indexKey);
                 yield new SelectorPair(begin, end);
             }
             case LTE -> {
                 // Less than or equal: start at the index beginning, end after all entries with this value
-                KeySelector begin = KeySelector.firstGreaterOrEqual(createIndexEntriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(endKey);
                 yield new SelectorPair(begin, end);
             }
             case NE -> {
                 // Not equal: this would require multiple ranges, fallback to full scan with filter
-                KeySelector begin = KeySelector.firstGreaterOrEqual(createIndexEntriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
                 yield new SelectorPair(begin, end);
             }
@@ -282,17 +279,10 @@ class SelectorCalculator {
     }
 
     /**
-     * Creates index entries prefix for scanning.
-     */
-    private static byte[] createIndexEntriesPrefix(DirectorySubspace indexSubspace) {
-        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue()));
-    }
-
-    /**
      * Creates index entries boundary for scanning.
      */
     private static byte[] createIndexEntriesBoundary(DirectorySubspace indexSubspace) {
-        byte[] prefix = createIndexEntriesPrefix(indexSubspace);
+        byte[] prefix = SingleFieldIndexKeys.entriesPrefix(indexSubspace);
         return ByteArrayUtil.strinc(prefix);
     }
 
@@ -420,8 +410,7 @@ class SelectorCalculator {
         if (lowerBound != null) {
             Object lowerIndexValue = extractIndexValueFromBqlValue(lowerBound, index.bsonType());
             lowerIndexValue = IndexMaintainer.applyCollation(lowerIndexValue, collation, collatorCache);
-            Tuple lowerTuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), lowerIndexValue);
-            byte[] lowerKey = indexSubspace.pack(lowerTuple);
+            byte[] lowerKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, lowerIndexValue);
 
             if (predicate.includeLower()) {
                 beginSelector = KeySelector.firstGreaterOrEqual(lowerKey);
@@ -430,15 +419,14 @@ class SelectorCalculator {
                 beginSelector = KeySelector.firstGreaterThan(endKey);
             }
         } else {
-            beginSelector = KeySelector.firstGreaterOrEqual(createIndexEntriesPrefix(indexSubspace));
+            beginSelector = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
         }
 
         // Handle upper bound
         if (upperBound != null) {
             Object upperIndexValue = extractIndexValueFromBqlValue(upperBound, index.bsonType());
             upperIndexValue = IndexMaintainer.applyCollation(upperIndexValue, collation, collatorCache);
-            Tuple upperTuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), upperIndexValue);
-            byte[] upperKey = indexSubspace.pack(upperTuple);
+            byte[] upperKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, upperIndexValue);
 
             if (predicate.includeUpper()) {
                 // Include upper bound: scan up to and including all entries with this value

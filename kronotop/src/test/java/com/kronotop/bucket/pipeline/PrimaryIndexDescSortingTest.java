@@ -51,8 +51,9 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
  * NEXT key instead of the current key. In DESC mode, this made the range include the same documents
  * repeatedly, causing an infinite loop during pagination.</p>
  *
- * <p><b>Fix:</b> {@code SelectorCalculator.buildCursorTuple()} now detects primary index by checking
- * if indexValue is a Versionstamp, and constructs the correct tuple structure accordingly.</p>
+ * <p><b>Fix:</b> {@code SelectorCalculator.buildCursorKey()} checks {@code PrimaryIndex.isPrimary(definition)}.
+ * It builds {@code (ENTRIES, objectId)} for the primary index and {@code (ENTRIES, value, objectId)} for
+ * secondary indexes.</p>
  *
  */
 class PrimaryIndexDescSortingTest extends BasePipelineTest {
@@ -60,7 +61,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
     @Test
     void shouldSortByIdDescWithGtOperator() {
         // Behavior: Query with _id > X and SORTBY _id DESC returns documents in descending _id order.
-        // This exercises SelectorCalculator.buildCursorTuple() for primary index cursor continuation.
+        // This covers cursor continuation in SelectorCalculator.buildCursorKey() for the primary index.
         final String BUCKET = "test-id-gt-desc";
 
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);
@@ -107,9 +108,9 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
     @Test
     void shouldSortByIdDescWithGtOperatorAndSmallBatch() {
         // Behavior: Query with _id > X, SORTBY _id DESC, and small BATCH triggers cursor continuation.
-        // This is the critical test for SelectorCalculator.buildCursorTuple() - it must correctly
-        // construct cursor tuples for the primary index (ENTRIES, versionstamp) vs secondary index
-        // (ENTRIES, value, versionstamp) to avoid infinite loops during pagination.
+        // Small batches force cursor continuation, so SelectorCalculator.buildCursorKey() must build
+        // (ENTRIES, objectId) for the primary index and (ENTRIES, value, objectId) for secondary indexes.
+        // A wrong cursor key makes pagination loop forever.
         final String BUCKET = "test-id-gt-desc-pagination";
 
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);
