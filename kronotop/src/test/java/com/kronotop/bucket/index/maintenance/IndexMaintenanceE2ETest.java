@@ -658,8 +658,8 @@ class IndexMaintenanceE2ETest extends BaseBucketHandlerTest {
             CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                     "name-score-index",
                     List.of(
-                            new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("score", BsonType.INT32, false)
+                            TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
                     )
                     , IndexStatus.WAITING);
 

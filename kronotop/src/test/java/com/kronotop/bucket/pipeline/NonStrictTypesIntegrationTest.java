@@ -22,7 +22,6 @@ import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -1854,8 +1853,8 @@ class NonStrictTypesIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-bucket-compound-int32-to-int64-nonstrict";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.INT64, false),
-                new CompoundIndexField("y", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("x", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("y", BsonType.INT64, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1880,8 +1879,8 @@ class NonStrictTypesIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-bucket-compound-int32-range-double-nonstrict";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_price", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1906,8 +1905,8 @@ class NonStrictTypesIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-bucket-compound-lossy-fallback-nonstrict";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.DOUBLE, false),
-                new CompoundIndexField("y", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("x", BsonType.DOUBLE, false),
+                TestIndexDefinitions.compoundField("y", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});

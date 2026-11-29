@@ -22,7 +22,6 @@ import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketMetadataUtil;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -1071,8 +1070,8 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
         // field breaks the global sort ordering of trailing fields in the compound index.
 
         createIndexThenWaitForReadiness(CompoundIndexDefinition.create("idx_age_score", List.of(
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("score", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         List<byte[]> documents = Arrays.asList(
@@ -2003,8 +2002,8 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(compoundIdx);
@@ -2076,8 +2075,8 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(compoundIdx);
@@ -2149,8 +2148,8 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(compoundIdx);

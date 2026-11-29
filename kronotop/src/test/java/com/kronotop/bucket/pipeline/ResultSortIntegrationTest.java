@@ -24,7 +24,6 @@ import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -835,8 +834,8 @@ class ResultSortIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-resultsort-compound-nonindexed";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});

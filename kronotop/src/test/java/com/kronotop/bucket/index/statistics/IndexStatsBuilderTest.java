@@ -227,8 +227,8 @@ class IndexStatsBuilderTest extends BaseStandaloneInstanceTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "test_compound",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING
         );

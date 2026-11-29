@@ -20,7 +20,6 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -929,8 +928,8 @@ class PipelineIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-compound-lug-width-price";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("lug-width-price-idx", List.of(
-                new CompoundIndexField("lug_width", BsonType.INT32, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("lug_width", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -970,8 +969,8 @@ class PipelineIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-compound-category-price";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("category-price-idx", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1012,9 +1011,9 @@ class PipelineIntegrationTest extends BasePipelineTest {
         final String TEST_BUCKET_NAME = "test-compound-and-sortby-salary";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("name-age-salary-idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("salary", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("salary", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});

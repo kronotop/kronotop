@@ -17,7 +17,7 @@
 package com.kronotop.bucket.handlers;
 
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.commands.BucketCommandBuilder;
 import com.kronotop.server.RESPVersion;
@@ -42,8 +42,8 @@ class BucketCompoundUniqueIndexTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition nameAgeIndex = CompoundIndexDefinition.create(
                 "name-age-idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING, null, true);
         createIndexThenWaitForReadiness(nameAgeIndex);

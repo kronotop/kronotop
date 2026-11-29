@@ -20,7 +20,6 @@ import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
@@ -117,8 +116,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index {category, priority} with EQ on category preserves
         // natural ordering of priority, SORTBY priority passes.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'category': 'bugs' }", "priority"));
@@ -128,9 +127,9 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     void shouldPassWhenCompoundIndexSortFieldIsLastWithAllEqPrefixes() {
         // Behavior: Compound index {a, b, c} with EQ on a and b preserves ordering of c.
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': 1, 'b': 2 }", "c"));
@@ -206,8 +205,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // is not filtered. The plan is a FullScan on score. A single-field index on age
         // exists but is not part of the execution plan, so SORTBY age is rejected.
         createCompoundIndex(CompoundIndexDefinition.create("idx_age_score", List.of(
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("score", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING));
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_age", "age", BsonType.INT32, false));
@@ -248,8 +247,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index {a, b} with SORTBY 'score' is rejected when 'score'
         // is not in the index and no separate index exists.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
@@ -289,9 +288,9 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index {a, b, c} with EQ on a, range on b, SORTBY c.
         // Range on b breaks ordering of c. No separate index on c -> "create an index".
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
@@ -314,8 +313,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index {age, score} with EQ on age and SORTBY score.
         // EQ prefix preserves trailing-field ordering.
         createCompoundIndex(CompoundIndexDefinition.create("idx_age_score", List.of(
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("score", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'age': 25 }", "score"));
@@ -326,8 +325,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index {a, b} with SORTBY a, sort field is the first field,
         // so there are no prefix fields to check. Ordering is always preserved.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': 1 }", "a"));
@@ -339,8 +338,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // first field breaks the ordering of the second field. No separate index on b
         // exists, so the hint suggests creating one.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
@@ -356,8 +355,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // leading prefix, so plan falls back to FullScan. No single-field index on age
         // exists, so the hint suggests creating one.
         createCompoundIndex(CompoundIndexDefinition.create("idx_age_score", List.of(
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("score", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
@@ -373,8 +372,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index (a, b) with all EQ filters, no range on prefix,
         // no residual filtering needed.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': 1, 'b': 2 }", null));
@@ -385,8 +384,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index (a, b) with EQ on a and range on b, range is on
         // the last field, so there are no trailing fields to filter residually.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': 1, 'b': { '$gt': 5 } }", null));
@@ -397,8 +396,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index (a, b) with range on a but no filter on b.
         // No residual on trailing field, just a prefix range scan.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': { '$gt': 5 } }", null));
@@ -409,8 +408,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index (a, b) with range on a and EQ on b, scan covers
         // only a, and b=2 becomes a residual filter. This is allowed unconditionally.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': { '$gt': 5 }, 'b': 2 }", null));
@@ -421,9 +420,9 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         // Behavior: Compound index (a, b, c) with EQ on a, range on b, EQ on c.
         // Scan covers (a, b) but c becomes residual after the range on b. Allowed.
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': 1, 'b': { '$gt': 5 }, 'c': 3 }", null));
@@ -433,8 +432,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     void shouldPassWhenCompoundRangeGteWithResidual() {
         // Behavior: $gte is also a range operator, residual detection applies but is allowed.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': { '$gte': 5 }, 'b': 2 }", null));
@@ -444,8 +443,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     void shouldPassWhenCompoundRangeLtWithResidual() {
         // Behavior: $lt is also a range operator, residual detection applies but is allowed.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         assertDoesNotThrow(() -> planAndValidate("{ 'a': { '$lt': 10 }, 'b': 2 }", null));

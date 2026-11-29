@@ -17,7 +17,6 @@
 package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -45,8 +44,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanForTwoFieldEqMatch() {
         // Behavior: AND(a=1, b=2) with compound(a,b) should produce a PhysicalCompoundIndexScan
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2 }");
@@ -65,9 +64,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanForThreeFieldEqMatch() {
         // Behavior: AND(a=1, b=2, c=3) with compound(a,b,c) should produce a PhysicalCompoundIndexScan
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2, 'c': 3 }");
@@ -81,9 +80,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanForPrefixMatch() {
         // Behavior: AND(a=1, b=2) with compound(a,b,c) should produce a PhysicalCompoundIndexScan (prefix of 2)
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2 }");
@@ -99,8 +98,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanForEqPrefixPlusRange() {
         // Behavior: AND(a=1, b>5) with compound(a,b) should produce a PhysicalCompoundIndexScan with EQ+GT filters
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': { '$gt': 5 } }");
@@ -116,8 +115,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanForEqPrefixPlusLteRange() {
         // Behavior: AND(a=1, b<=10) with compound(a,b) should produce a PhysicalCompoundIndexScan
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': { '$lte': 10 } }");
@@ -133,8 +132,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldIncludeMultipleRangeFiltersOnLastField() {
         // Behavior: AND(a=1, b>5, b<10) with compound(a,b) should produce a PhysicalCompoundIndexScan with 3 filters
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': { '$gt': 5, '$lt': 10 } }");
@@ -154,9 +153,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a=1, c=3) with compound(a,b,c) should produce a compound scan for
         // the leading prefix field 'a', with 'c' as residual (gap at b stops prefix walk).
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'c': 3 }");
@@ -175,8 +174,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a=1, b!=2) with compound(a,b) should produce a compound scan for
         // the leading prefix 'a', with NE on 'b' as residual (NE is not compound-indexable).
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': { '$ne': 2 } }");
@@ -195,8 +194,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a="str", b=2) with compound(a:INT32, b:INT32) should NOT produce a compound scan
         // because type mismatch on 'a'
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 'str', 'b': 2 }");
@@ -208,13 +207,13 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldPreferCompoundIndexWithMoreMatchedFields() {
         // Behavior: Two compound indexes available, should pick the one matching more fields
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2, 'c': 3 }");
@@ -230,8 +229,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a=1, b=2, c=3) with compound(a,b) should produce
         // PhysicalAnd(PhysicalCompoundIndexScan(a,b), remaining(c))
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2, 'c': 3 }");
@@ -276,8 +275,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a>5, b=2) with compound(a,b) should produce a compound scan for a>5
         // on the leading prefix. Range stops prefix walk, so b=2 becomes residual.
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': { '$gt': 5 }, 'b': 2 }");
@@ -298,8 +297,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: A single EQ filter with sortByField matching the next compound index field
         // should produce a PhysicalCompoundIndexScan, enabling index-provided sort order.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "priority");
@@ -317,8 +316,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: A single filter on the leading prefix field should use compound index
         // even without sortByField, since the leading prefix scan is valid.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }");
@@ -335,8 +334,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // even when sortByField does not match the next field. The compound scan is still
         // more efficient than a full scan.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "unrelated");
@@ -353,8 +352,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Sort order on the next field is not guaranteed across different prefix values,
         // but the compound scan is still more efficient than a full scan.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': { '$gt': 'a' } }", "priority");
@@ -373,8 +372,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_cat", "category", BsonType.STRING, false));
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "priority");
@@ -389,8 +388,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: In an AND query where only one child matches the compound index prefix,
         // the compound index should still be selected when sortByField covers the next field.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs', 'status': 'open' }", "priority");
@@ -408,9 +407,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Sort on 'c' is not provided by the index (next field is 'b'), but the compound scan
         // is still more efficient than a full scan.
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1 }", "c");
@@ -426,9 +425,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: Two EQ filters satisfy the minimum-2 requirement, and the compound index
         // also provides natural sort order on the third field when it matches sortByField.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_stat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("status", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs', 'status': 'open' }", "priority");
@@ -445,12 +444,12 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: When multiple compound indexes exist and only one has sortByField
         // as the next field after the EQ prefix, the matching compound index is selected.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_ts", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("created_at", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("created_at", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "created_at");
@@ -465,8 +464,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: A single EQ filter on the leading prefix field should use compound index.
         // SortBy matching the same EQ field is trivially satisfied (all values identical).
         createCompoundIndex(CompoundIndexDefinition.create("idx_pri_cat", List.of(
-                new CompoundIndexField("priority", BsonType.INT32, false),
-                new CompoundIndexField("category", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'priority': 5 }", "priority");
@@ -482,8 +481,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: $in operator is not EQ, so compound index SORTBY optimization
         // does not apply. Even if it did, the sort across multiple prefix values would be wrong.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': { '$in': ['bugs', 'features'] } }", "priority");
@@ -496,13 +495,13 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: When multiple compound indexes both have sortByField as the next
         // field after the EQ prefix, one of them is selected.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING));
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri_ts", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false),
-                new CompoundIndexField("created_at", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("created_at", BsonType.INT64, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "priority");
@@ -517,8 +516,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: Single range filter {a: {$gte: 20}} with compound(a,b) should produce
         // a compound index scan since it covers the leading prefix field.
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': { '$gte': 20 } }");
@@ -535,8 +534,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: AND(a>5, b=2) with compound(a,b) should produce a compound scan for a>5
         // with b=2 as residual. Range on first field stops prefix walk, so only a is matched.
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': { '$gt': 5 }, 'b': 2 }");
@@ -557,8 +556,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanWhenInt32PredicateMatchesInt64Field() {
         // Behavior: INT32 query literals (1, 2) should match INT64 compound index fields via lossless widening
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT64, false),
-                new CompoundIndexField("b", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT64, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2 }");
@@ -574,8 +573,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanWhenMixedNumericPredicatesMatchCompoundFields() {
         // Behavior: INT32 query literal should widen to DOUBLE for the second compound field
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT64, false),
-                new CompoundIndexField("b", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("b", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': 2 }");
@@ -589,8 +588,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldNotEmitCompoundIndexScanWhenInt64PredicateMatchesDoubleField() {
         // Behavior: INT64 -> DOUBLE is lossy, compound index must NOT be selected
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.DOUBLE, false),
-                new CompoundIndexField("b", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("a", BsonType.DOUBLE, false),
+                TestIndexDefinitions.compoundField("b", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': { '$numberLong': '42' }, 'b': 1.5 }");
@@ -603,8 +602,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanWhenInt32RangePredicateMatchesInt64Field() {
         // Behavior: INT32 range predicate ($gt) should match INT64 compound index field
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT64, false),
-                new CompoundIndexField("b", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT64, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': 1, 'b': { '$gt': 10 } }");
@@ -620,8 +619,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     void shouldEmitCompoundIndexScanWhenInt32RangeOnFirstFieldMatchesInt64() {
         // Behavior: INT32 range predicate ($gte) on the leading INT64 compound field should emit compound scan
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT64, false),
-                new CompoundIndexField("b", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT64, false)
         ), IndexStatus.WAITING));
 
         PhysicalNode result = planQuery("{ 'a': { '$gte': 10 } }");
@@ -638,8 +637,8 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         // Behavior: INT64 predicate on second DOUBLE compound field is lossy; compound index must
         // NOT be selected even though first field matches
         createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT64, false),
-                new CompoundIndexField("b", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("b", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING));
 
         // field 'a': INT32 -> INT64 (valid), field 'b': INT64 -> DOUBLE (lossy)

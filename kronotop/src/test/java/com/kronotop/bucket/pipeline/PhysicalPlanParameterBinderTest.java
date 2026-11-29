@@ -20,7 +20,6 @@ import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -695,8 +694,8 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter filterAge = filter(Operator.EQ, "age", ageVal);
 
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
 
         PhysicalCompoundIndexScan compoundScan = new PhysicalCompoundIndexScan(
@@ -725,8 +724,8 @@ class PhysicalPlanParameterBinderTest {
         List<BqlValue> parameters2 = List.of(nameVal2, ageVal2);
 
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
 
         PhysicalCompoundIndexScan compoundScan1 = new PhysicalCompoundIndexScan(
@@ -759,9 +758,9 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter filterCity = filter(Operator.EQ, "city", cityVal);
 
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create("idx_name_age_city", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("city", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false)
         ), IndexStatus.WAITING);
 
         PhysicalCompoundIndexScan compoundScan = new PhysicalCompoundIndexScan(

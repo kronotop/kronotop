@@ -41,8 +41,8 @@ class PipelineExplainerTest {
 
     private static @NonNull CompoundIndexScanNode getCompoundIndexScanNode() {
         CompoundIndexDefinition indexDef = new CompoundIndexDefinition(1, "age_score_idx",
-                List.of(new CompoundIndexField("age", BsonType.INT32, false),
-                        new CompoundIndexField("score", BsonType.INT32, false)),
+                List.of(TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("score", BsonType.INT32, false)),
                 IndexStatus.READY, null, false);
         List<CompoundIndexScanNode.CompoundIndexScanFilter> filters = List.of(
                 new CompoundIndexScanNode.CompoundIndexScanFilter("age", Operator.EQ, new Operand.Literal(new Int32Val(30)), BsonType.INT32),
@@ -262,8 +262,8 @@ class PipelineExplainerTest {
     void shouldExplainCompoundIndexScanNode() {
         // Behavior: A compound index scan with two EQ filters should produce scanType, index, and filters keys.
         CompoundIndexDefinition indexDef = new CompoundIndexDefinition(1, "age_city_idx",
-                List.of(new CompoundIndexField("age", BsonType.INT32, false),
-                        new CompoundIndexField("city", BsonType.STRING, false)),
+                List.of(TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("city", BsonType.STRING, false)),
                 IndexStatus.READY, null, false);
         List<CompoundIndexScanNode.CompoundIndexScanFilter> filters = List.of(
                 new CompoundIndexScanNode.CompoundIndexScanFilter("age", Operator.EQ, new Operand.Literal(new Int32Val(25)), BsonType.INT32),

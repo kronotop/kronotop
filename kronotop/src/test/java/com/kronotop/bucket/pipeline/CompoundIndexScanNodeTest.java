@@ -22,7 +22,7 @@ import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import org.bson.BsonType;
@@ -42,8 +42,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-all-eq";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -75,8 +75,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-eq-gt";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -108,8 +108,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-eq-lt";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -141,8 +141,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-eq-range";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -175,8 +175,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-no-match";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -204,9 +204,9 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-three-field";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -238,8 +238,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-cursor";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -280,8 +280,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-residual";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -314,8 +314,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-eq-gt";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -348,8 +348,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-eq-lt";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -382,8 +382,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-eq-bounded";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -417,8 +417,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-gt-gte-boundary";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -459,8 +459,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-range-both";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -493,8 +493,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-range-exceeds";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -525,8 +525,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-int-negative";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -560,8 +560,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-cursor-range";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -601,8 +601,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-all-eq-reverse";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -648,8 +648,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-eq-range-reverse";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -681,8 +681,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-cursor-reverse";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -737,8 +737,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-cursor-range-reverse";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -776,9 +776,9 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-three-field-reverse";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -812,8 +812,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-string-double-range";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_price", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -847,8 +847,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-single-eq-first";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -880,8 +880,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-single-gte-first";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_age_score", List.of(
-                new CompoundIndexField("age", BsonType.INT32, false),
-                new CompoundIndexField("score", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -912,8 +912,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-single-gt-first";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -944,8 +944,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-single-lt-first";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -976,8 +976,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-single-bounded-first";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1009,8 +1009,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-range-first-residual-eq";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1104,8 +1104,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-int32-to-int64";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.INT64, false),
-                new CompoundIndexField("y", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("x", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("y", BsonType.INT64, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1130,8 +1130,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-int32-to-int64-range";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_score", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("score", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("score", BsonType.INT64, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1156,8 +1156,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-int32-to-double";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.DOUBLE, false),
-                new CompoundIndexField("y", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("x", BsonType.DOUBLE, false),
+                TestIndexDefinitions.compoundField("y", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1183,8 +1183,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-mixed-int64-double";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.INT64, false),
-                new CompoundIndexField("y", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("x", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("y", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1209,8 +1209,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-int32-range-to-double";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_price", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1236,8 +1236,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-int32-range-leading-int64";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.INT64, false),
-                new CompoundIndexField("y", BsonType.INT64, false)
+                TestIndexDefinitions.compoundField("x", BsonType.INT64, false),
+                TestIndexDefinitions.compoundField("y", BsonType.INT64, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -1263,8 +1263,8 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         final String bucket = "compound-widening-lossy-fallback";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_x_y", List.of(
-                new CompoundIndexField("x", BsonType.DOUBLE, false),
-                new CompoundIndexField("y", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("x", BsonType.DOUBLE, false),
+                TestIndexDefinitions.compoundField("y", BsonType.DOUBLE, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});

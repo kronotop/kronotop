@@ -176,8 +176,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-compound-asc";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -219,8 +219,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-compound-desc";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -262,8 +262,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-compound-desc-pagination";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -318,9 +318,9 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-compound-three-field";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_abc", List.of(
-                new CompoundIndexField("a", BsonType.INT32, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -368,8 +368,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-single-filter-compound-asc";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -411,8 +411,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-single-filter-compound-desc";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -454,8 +454,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-single-filter-compound-desc-batch";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -499,8 +499,8 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-single-filter-compound-desc-pagination";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -553,9 +553,9 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-multi-eq-prefix-desc";
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_stat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("status", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
@@ -599,12 +599,12 @@ class SortByIntegrationTest extends BasePipelineTest {
         final String BUCKET = "test-sortby-select-correct-compound";
 
         CompoundIndexDefinition compoundIdx1 = CompoundIndexDefinition.create("idx_cat_pri", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("priority", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         CompoundIndexDefinition compoundIdx2 = CompoundIndexDefinition.create("idx_cat_ts", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("created_at", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("created_at", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
                 new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx1, compoundIdx2});

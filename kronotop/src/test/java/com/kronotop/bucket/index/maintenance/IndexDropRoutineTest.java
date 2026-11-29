@@ -111,8 +111,8 @@ class IndexDropRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "test-compound-index",
                 List.of(
-                        new CompoundIndexField("age", BsonType.INT32, false),
-                        new CompoundIndexField("name", BsonType.STRING, false)
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false)
                 ),
                 IndexStatus.WAITING
         );

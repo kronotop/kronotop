@@ -18,7 +18,6 @@ package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
@@ -129,8 +128,8 @@ class PhysicalPlannerCollationTest extends BasePhysicalPlannerTest {
             // Behavior: compound index with STRING field is skipped when query collation doesn't match;
             //           two-predicate query falls back to a PhysicalAnd of full scans
             createCompoundIndex(CompoundIndexDefinition.create("name_age_idx", List.of(
-                    new CompoundIndexField("name", BsonType.STRING, false),
-                    new CompoundIndexField("age", BsonType.INT32, false)
+                    TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                    TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
             ), IndexStatus.WAITING, collation("en")));
 
             PhysicalNode result = planQuery("{ 'name': 'alice', 'age': 25 }", null, collation("tr"));
@@ -142,8 +141,8 @@ class PhysicalPlannerCollationTest extends BasePhysicalPlannerTest {
         void shouldUseCompoundIndexWithStringFieldWhenCollationMatches() {
             // Behavior: compound index with STRING field is used when query collation matches
             createCompoundIndex(CompoundIndexDefinition.create("name_age_idx", List.of(
-                    new CompoundIndexField("name", BsonType.STRING, false),
-                    new CompoundIndexField("age", BsonType.INT32, false)
+                    TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                    TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
             ), IndexStatus.WAITING, collation("en")));
 
             PhysicalNode result = planQuery("{ 'name': 'alice', 'age': 25 }", null, collation("en"));
@@ -155,8 +154,8 @@ class PhysicalPlannerCollationTest extends BasePhysicalPlannerTest {
         void shouldNotSkipPurelyNonStringCompoundIndexWhenCollationDiffers() {
             // Behavior: compound index with only non-string fields is unaffected by query collation
             createCompoundIndex(CompoundIndexDefinition.create("age_score_idx", List.of(
-                    new CompoundIndexField("age", BsonType.INT32, false),
-                    new CompoundIndexField("score", BsonType.INT32, false)
+                    TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                    TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
             ), IndexStatus.WAITING));
 
             PhysicalNode result = planQuery("{ 'age': 25, 'score': 100 }", null, collation("tr"));
@@ -168,8 +167,8 @@ class PhysicalPlannerCollationTest extends BasePhysicalPlannerTest {
         void shouldUseCompoundIndexWhenNoQueryCollation() {
             // Behavior: compound index is used normally when query specifies no collation (existing behavior preserved)
             createCompoundIndex(CompoundIndexDefinition.create("name_age_idx", List.of(
-                    new CompoundIndexField("name", BsonType.STRING, false),
-                    new CompoundIndexField("age", BsonType.INT32, false)
+                    TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                    TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
             ), IndexStatus.WAITING, collation("en")));
 
             PhysicalNode result = planQuery("{ 'name': 'alice', 'age': 25 }");

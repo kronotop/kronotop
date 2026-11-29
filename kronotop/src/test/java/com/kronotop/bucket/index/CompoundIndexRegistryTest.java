@@ -34,8 +34,8 @@ class CompoundIndexRegistryTest extends BaseStandaloneInstanceTest {
 
     private List<CompoundIndexField> testFields() {
         return List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         );
     }
 

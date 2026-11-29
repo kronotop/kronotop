@@ -264,8 +264,8 @@ class DeleteExecutorTest extends BasePipelineTest {
         // Behavior: Deleting all documents removes all compound index entries and back pointers.
 
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundDef});
@@ -312,8 +312,8 @@ class DeleteExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{ageIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -364,8 +364,8 @@ class DeleteExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{ageIndex},
@@ -421,8 +421,8 @@ class DeleteExecutorTest extends BasePipelineTest {
         // all expanded entries. Each array element produces a separate index entry.
 
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_tags_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
         ), IndexStatus.WAITING);
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         createIndexesAndLoadBucketMetadata(

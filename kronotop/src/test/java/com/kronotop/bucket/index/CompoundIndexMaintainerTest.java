@@ -44,13 +44,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
 
     private static final List<CompoundIndexField> NAME_AGE_FIELDS = List.of(
-            new CompoundIndexField("name", BsonType.STRING, false),
-            new CompoundIndexField("age", BsonType.INT32, false)
+            TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+            TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
     );
 
     private static final List<CompoundIndexField> NAME_TAGS_FIELDS = List.of(
-            new CompoundIndexField("name", BsonType.STRING, false),
-            new CompoundIndexField("tags", BsonType.STRING, true)
+            TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+            TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
     );
 
     static Stream<Arguments> compoundTypePairs() {
@@ -202,8 +202,8 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
                                                     Object expectedVal1, Object expectedVal2) {
         // Behavior: Compound index entries work with all supported BSON type combinations.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("field1", type1, false),
-                new CompoundIndexField("field2", type2, false)
+                TestIndexDefinitions.compoundField("field1", type1, false),
+                TestIndexDefinitions.compoundField("field2", type2, false)
         );
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("type_pair_idx_" + label, fields, IndexStatus.WAITING);
         BucketMetadata metadata = createCompoundIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
@@ -597,8 +597,8 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
     void shouldExtractFieldValuesWithMultiKeyArray() {
         // Behavior: A multikey field containing an array expands into multiple combinations.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
         );
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("name_tags_idx", fields, IndexStatus.WAITING);
         BucketMetadata metadata = createCompoundIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
@@ -627,8 +627,8 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
     void shouldExtractFieldValuesWithMultiKeyArrayContainingNulls() {
         // Behavior: Null values in multikey arrays are deduplicated into a single null entry.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
         );
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("name_tags_idx", fields, IndexStatus.WAITING);
         BucketMetadata metadata = createCompoundIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
@@ -648,8 +648,8 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
     void shouldExtractFieldValuesWithEmptyMultiKeyArray() {
         // Behavior: An empty multikey array returns an empty list (index skipped).
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
         );
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("name_tags_idx", fields, IndexStatus.WAITING);
         BucketMetadata metadata = createCompoundIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
@@ -842,9 +842,9 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
         // Behavior: Compound index with 3 fields creates correct ENTRIES and BACK_POINTER key structures
         // with all field values in the proper positions.
         List<CompoundIndexField> threeFields = List.of(
-                new CompoundIndexField("first", BsonType.STRING, false),
-                new CompoundIndexField("second", BsonType.INT32, false),
-                new CompoundIndexField("third", BsonType.BOOLEAN, false)
+                TestIndexDefinitions.compoundField("first", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("second", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("third", BsonType.BOOLEAN, false)
         );
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("three_field_idx", threeFields, IndexStatus.WAITING);
         BucketMetadata metadata = createCompoundIndexAndLoadBucketMetadata(definition, TEST_BUCKET);

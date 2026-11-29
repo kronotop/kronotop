@@ -21,7 +21,6 @@ import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.QueryShape;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -643,8 +642,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -669,15 +668,15 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex1 = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         CompoundIndexDefinition compoundIndex2 = CompoundIndexDefinition.create(
                 "name_status_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("status", BsonType.STRING, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("status", BsonType.STRING, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -704,8 +703,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -729,8 +728,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -757,8 +756,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -1998,8 +1997,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -2022,8 +2021,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -2052,8 +2051,8 @@ class PhysicalNodeShapeTest {
         CompoundIndexDefinition compoundIndex = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 

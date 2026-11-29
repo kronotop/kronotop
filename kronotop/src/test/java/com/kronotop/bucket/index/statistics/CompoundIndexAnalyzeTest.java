@@ -66,8 +66,8 @@ class CompoundIndexAnalyzeTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "cat_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.STRING, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING
         );
@@ -106,8 +106,8 @@ class CompoundIndexAnalyzeTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "cat_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.STRING, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING
         );
@@ -156,8 +156,8 @@ class CompoundIndexAnalyzeTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "cat_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.STRING, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING
         );

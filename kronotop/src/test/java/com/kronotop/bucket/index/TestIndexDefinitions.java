@@ -37,4 +37,8 @@ public final class TestIndexDefinitions {
         return SingleFieldIndexDefinition.create(name, selector, bsonType,
                 SortDirection.ASC, NullPosition.FIRST, multiKey, status, null, false);
     }
+
+    public static CompoundIndexField compoundField(String selector, BsonType bsonType, boolean multiKey) {
+        return new CompoundIndexField(selector, bsonType, SortDirection.ASC, NullPosition.FIRST, multiKey);
+    }
 }

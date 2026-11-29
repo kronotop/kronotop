@@ -1042,8 +1042,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
@@ -1086,8 +1086,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
@@ -1128,8 +1128,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_status_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("status", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("status", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
@@ -1172,8 +1172,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
@@ -1216,8 +1216,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
@@ -1252,8 +1252,8 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
                 "category_price_idx",
                 List.of(
-                        new CompoundIndexField("category", BsonType.INT32, false),
-                        new CompoundIndexField("price", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING);
         SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);

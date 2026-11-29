@@ -2135,8 +2135,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2185,8 +2185,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2231,8 +2231,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2283,8 +2283,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2334,8 +2334,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_tags_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2381,8 +2381,8 @@ class UpdateExecutorTest extends BasePipelineTest {
         SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{ageIndex, nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2441,8 +2441,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2492,8 +2492,8 @@ class UpdateExecutorTest extends BasePipelineTest {
 
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("name_age_idx", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{nameIndex}, new CompoundIndexDefinition[]{compoundDef});
@@ -2798,8 +2798,8 @@ class UpdateExecutorTest extends BasePipelineTest {
         // child of that path. Old entries are dropped and new ones reflect the updated content.
 
         CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create("tagname_age_idx", List.of(
-                new CompoundIndexField("tags.name", BsonType.STRING, true),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("tags.name", BsonType.STRING, true),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING);
         createIndexesAndLoadBucketMetadata(
                 TEST_BUCKET, new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundDef});

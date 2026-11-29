@@ -29,8 +29,8 @@ class CompoundIndexNameGeneratorTest {
     void shouldGenerateNameFromTwoFields() {
         // Behavior: Generated name follows the pattern compound:selector.TYPE_selector.TYPE.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("price", BsonType.DOUBLE, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("price", BsonType.DOUBLE, false)
         );
         String name = CompoundIndexNameGenerator.generate(fields);
         assertEquals("compound:category.STRING_price.DOUBLE", name);
@@ -40,9 +40,9 @@ class CompoundIndexNameGeneratorTest {
     void shouldGenerateNameFromThreeFields() {
         // Behavior: Generated name joins all fields with underscores.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("a", BsonType.STRING, false),
-                new CompoundIndexField("b", BsonType.INT32, false),
-                new CompoundIndexField("c", BsonType.BOOLEAN, false)
+                TestIndexDefinitions.compoundField("a", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.BOOLEAN, false)
         );
         String name = CompoundIndexNameGenerator.generate(fields);
         assertEquals("compound:a.STRING_b.INT32_c.BOOLEAN", name);

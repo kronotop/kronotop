@@ -1342,8 +1342,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1376,8 +1376,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1407,8 +1407,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1441,8 +1441,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_tags_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("tags", BsonType.STRING, true)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1480,8 +1480,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_scores_type_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("scores.type", BsonType.STRING, true)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("scores.type", BsonType.STRING, true)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1520,8 +1520,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_tags_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("tags", BsonType.STRING, true)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("tags", BsonType.STRING, true)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1548,8 +1548,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);
@@ -1572,8 +1572,8 @@ class BucketInsertHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name_age_idx",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
         createIndexThenWaitForReadiness(definition);

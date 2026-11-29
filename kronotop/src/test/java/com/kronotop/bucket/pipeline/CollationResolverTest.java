@@ -253,8 +253,8 @@ class CollationResolverTest {
             CompoundIndexDefinition def = CompoundIndexDefinition.create(
                     "name_age_idx",
                     List.of(
-                            new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("age", BsonType.INT32, false)
+                            TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                     ),
                     IndexStatus.READY,
                     collation("de")
@@ -273,12 +273,12 @@ class CollationResolverTest {
             //           but with different collations, bucket collation is used
             CompoundIndexRegistry compoundIndexes = new CompoundIndexRegistry(null);
             CompoundIndexDefinition def1 = CompoundIndexDefinition.create("idx_name_age",
-                    List.of(new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("age", BsonType.INT32, false)),
+                    List.of(TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("age", BsonType.INT32, false)),
                     IndexStatus.READY, collation("de"));
             CompoundIndexDefinition def2 = CompoundIndexDefinition.create("idx_name_score",
-                    List.of(new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("score", BsonType.INT32, false)),
+                    List.of(TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("score", BsonType.INT32, false)),
                     IndexStatus.READY, collation("fr"));
             compoundIndexes.register(def1, null);
             compoundIndexes.register(def2, null);
@@ -295,8 +295,8 @@ class CollationResolverTest {
             //           are not considered for collation resolution
             CompoundIndexRegistry compoundIndexes = new CompoundIndexRegistry(null);
             CompoundIndexDefinition def = CompoundIndexDefinition.create("idx_age_score",
-                    List.of(new CompoundIndexField("age", BsonType.INT32, false),
-                            new CompoundIndexField("score", BsonType.DOUBLE, false)),
+                    List.of(TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                            TestIndexDefinitions.compoundField("score", BsonType.DOUBLE, false)),
                     IndexStatus.READY, collation("de"));
             compoundIndexes.register(def, null);
 
@@ -312,8 +312,8 @@ class CollationResolverTest {
             //           does not contribute; bucket collation is used
             CompoundIndexRegistry compoundIndexes = new CompoundIndexRegistry(null);
             CompoundIndexDefinition def = CompoundIndexDefinition.create("idx_name_age",
-                    List.of(new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("age", BsonType.INT32, false)),
+                    List.of(TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("age", BsonType.INT32, false)),
                     IndexStatus.READY, null);
             compoundIndexes.register(def, null);
 
@@ -329,12 +329,12 @@ class CollationResolverTest {
             //           the remaining index's collation wins without triggering a conflict
             CompoundIndexRegistry compoundIndexes = new CompoundIndexRegistry(null);
             CompoundIndexDefinition def1 = CompoundIndexDefinition.create("idx_name_age",
-                    List.of(new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("age", BsonType.INT32, false)),
+                    List.of(TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("age", BsonType.INT32, false)),
                     IndexStatus.READY, collation("de"));
             CompoundIndexDefinition def2 = CompoundIndexDefinition.create("idx_name_score",
-                    List.of(new CompoundIndexField("name", BsonType.STRING, false),
-                            new CompoundIndexField("score", BsonType.INT32, false)),
+                    List.of(TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                            TestIndexDefinitions.compoundField("score", BsonType.INT32, false)),
                     IndexStatus.READY, null);
             compoundIndexes.register(def1, null);
             compoundIndexes.register(def2, null);

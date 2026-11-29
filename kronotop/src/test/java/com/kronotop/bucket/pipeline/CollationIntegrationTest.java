@@ -24,7 +24,6 @@ import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
@@ -403,8 +402,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation turkishPrimary = Collation.create("tr", 1, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING, turkishPrimary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -446,8 +445,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation frenchPrimary = Collation.create("fr", 1, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_category_name", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("name", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false)
         ), IndexStatus.WAITING, frenchPrimary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -603,8 +602,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation frenchSecondary = Collation.create("fr", 2, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_city", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("city", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false)
         ), IndexStatus.WAITING, frenchSecondary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -792,8 +791,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation englishTertiary = Collation.create("en", 3, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_city", List.of(
-                new CompoundIndexField("name", BsonType.STRING, false),
-                new CompoundIndexField("city", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false)
         ), IndexStatus.WAITING, englishTertiary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -1341,8 +1340,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation frenchPrimary = Collation.create("fr", 1, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_name", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("name", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false)
         ), IndexStatus.WAITING, frenchPrimary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -1393,8 +1392,8 @@ class CollationIntegrationTest extends BasePipelineTest {
 
         Collation frenchPrimary = Collation.create("fr", 1, null, null, null, null, null, null, null);
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_cat_name", List.of(
-                new CompoundIndexField("category", BsonType.STRING, false),
-                new CompoundIndexField("name", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false)
         ), IndexStatus.WAITING, frenchPrimary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(
@@ -2322,8 +2321,8 @@ class CollationIntegrationTest extends BasePipelineTest {
         Collation turkishPrimary = Collation.create("tr", 1, null, null, null, null, null, null, null);
 
         CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_status_name", List.of(
-                new CompoundIndexField("status", BsonType.STRING, false),
-                new CompoundIndexField("name", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("name", BsonType.STRING, false)
         ), IndexStatus.WAITING, turkishPrimary);
 
         BucketMetadata metadata = createBucketWithCollationAndCompoundIndex(BUCKET_NAME, englishPrimary, compoundIdx);

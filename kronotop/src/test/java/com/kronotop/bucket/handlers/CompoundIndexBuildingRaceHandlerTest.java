@@ -23,7 +23,7 @@ import com.kronotop.TestUtil;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
-import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.index.CompoundIndexUtil;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.commands.BucketCommandBuilder;
@@ -208,8 +208,8 @@ class CompoundIndexBuildingRaceHandlerTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 INDEX_NAME,
                 List.of(
-                        new CompoundIndexField("group", BsonType.STRING, false),
-                        new CompoundIndexField("sk", BsonType.STRING, false)
+                        TestIndexDefinitions.compoundField("group", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("sk", BsonType.STRING, false)
                 ),
                 IndexStatus.WAITING);
 

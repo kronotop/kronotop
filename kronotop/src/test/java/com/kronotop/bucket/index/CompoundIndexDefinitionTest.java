@@ -29,8 +29,8 @@ class CompoundIndexDefinitionTest {
 
     private List<CompoundIndexField> createTestFields() {
         return List.of(
-                new CompoundIndexField("user.name", BsonType.STRING, false),
-                new CompoundIndexField("user.age", BsonType.INT32, false)
+                TestIndexDefinitions.compoundField("user.name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("user.age", BsonType.INT32, false)
         );
     }
 
@@ -91,7 +91,7 @@ class CompoundIndexDefinitionTest {
     void shouldRequireAtLeastTwoFields() {
         // Behavior: A compound index with fewer than 2 fields is rejected.
         List<CompoundIndexField> singleField = List.of(
-                new CompoundIndexField("user.name", BsonType.STRING, false)
+                TestIndexDefinitions.compoundField("user.name", BsonType.STRING, false)
         );
 
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
@@ -119,8 +119,8 @@ class CompoundIndexDefinitionTest {
     void shouldRejectUniqueMultiKeyCompoundIndexViaFactory() {
         // Behavior: a unique index cannot combine with a multi-key field (factory path).
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("user.name", BsonType.STRING, false),
-                new CompoundIndexField("user.tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("user.name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("user.tags", BsonType.STRING, true)
         );
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
                 CompoundIndexDefinition.create("compound_idx", fields, IndexStatus.WAITING, null, true)
@@ -132,8 +132,8 @@ class CompoundIndexDefinitionTest {
     void shouldRejectUniqueMultiKeyCompoundIndexViaConstructor() {
         // Behavior: the canonical constructor also rejects unique + multi-key, so no path bypasses it.
         List<CompoundIndexField> fields = List.of(
-                new CompoundIndexField("user.name", BsonType.STRING, false),
-                new CompoundIndexField("user.tags", BsonType.STRING, true)
+                TestIndexDefinitions.compoundField("user.name", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("user.tags", BsonType.STRING, true)
         );
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
                 new CompoundIndexDefinition(1L, "compound_idx", fields, IndexStatus.WAITING, null, true)
@@ -148,7 +148,7 @@ class CompoundIndexDefinitionTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create("compound_idx", mutableFields, IndexStatus.WAITING);
 
         assertThrows(UnsupportedOperationException.class, () ->
-                definition.fields().add(new CompoundIndexField("extra", BsonType.STRING, false))
+                definition.fields().add(TestIndexDefinitions.compoundField("extra", BsonType.STRING, false))
         );
     }
 }

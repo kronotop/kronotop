@@ -82,8 +82,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -130,8 +130,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -169,8 +169,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -224,8 +224,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "tags-priority-index",
                 List.of(
-                        new CompoundIndexField("tags", BsonType.STRING, true),
-                        new CompoundIndexField("priority", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("tags", BsonType.STRING, true),
+                        TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -280,8 +280,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "tags-priority-dedup-index",
                 List.of(
-                        new CompoundIndexField("tags", BsonType.STRING, true),
-                        new CompoundIndexField("priority", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("tags", BsonType.STRING, true),
+                        TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -335,8 +335,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "refid-status-index",
                 List.of(
-                        new CompoundIndexField("ref_id", BsonType.OBJECT_ID, false),
-                        new CompoundIndexField("status", BsonType.STRING, false)
+                        TestIndexDefinitions.compoundField("ref_id", BsonType.OBJECT_ID, false),
+                        TestIndexDefinitions.compoundField("status", BsonType.STRING, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -396,8 +396,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-missing-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -447,9 +447,9 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "city-district-zip-index",
                 List.of(
-                        new CompoundIndexField("city", BsonType.STRING, false),
-                        new CompoundIndexField("district", BsonType.STRING, false),
-                        new CompoundIndexField("zip", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("city", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("district", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("zip", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -508,8 +508,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "x-y-index",
                 List.of(
-                        new CompoundIndexField("x", BsonType.INT32, false),
-                        new CompoundIndexField("y", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("x", BsonType.INT32, false),
+                        TestIndexDefinitions.compoundField("y", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -558,8 +558,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "tags-priority-null-index",
                 List.of(
-                        new CompoundIndexField("tags", BsonType.STRING, true),
-                        new CompoundIndexField("priority", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("tags", BsonType.STRING, true),
+                        TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -614,8 +614,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-int64-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT64, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT64, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -667,8 +667,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "x-y-int64-index",
                 List.of(
-                        new CompoundIndexField("x", BsonType.INT64, false),
-                        new CompoundIndexField("y", BsonType.INT64, false)
+                        TestIndexDefinitions.compoundField("x", BsonType.INT64, false),
+                        TestIndexDefinitions.compoundField("y", BsonType.INT64, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -730,8 +730,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-collated-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 ), IndexStatus.WAITING, frenchPrimary);
 
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -786,8 +786,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-dedup-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 )
                 , IndexStatus.WAITING);
 
@@ -865,8 +865,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-unique-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING, null, true);
 
@@ -926,8 +926,8 @@ class CompoundIndexBuildingRoutineTest extends BaseBucketHandlerTest {
         CompoundIndexDefinition definition = CompoundIndexDefinition.create(
                 "name-age-unique-index",
                 List.of(
-                        new CompoundIndexField("name", BsonType.STRING, false),
-                        new CompoundIndexField("age", BsonType.INT32, false)
+                        TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
                 ),
                 IndexStatus.WAITING, null, true);
 
