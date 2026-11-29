@@ -38,27 +38,21 @@ import org.bson.types.ObjectId;
 
 import java.util.List;
 
-import static com.kronotop.bucket.pipeline.IndexUtil.getKeySelector;
-
 /**
- * Calculates FoundationDB {@link KeySelector} pairs for full scans, single-predicate index scans
- * and range scans.
- *
- * <p>Secondary index entries are keyed as {@code [ENTRIES_MAGIC, indexed_value, objectId]}; the
- * primary (_id) index is keyed as {@code [ENTRIES_MAGIC, objectId]}.</p>
- *
- * <p>When a cursor state is present, the scan resumes from the last processed position: forward
- * scans adjust the begin selector, reverse scans adjust the end selector, and the opposite
- * boundary is preserved.</p>
+ * Calculates the FoundationDB {@link KeySelector} pairs for full scans, single predicate index scans
+ * and range scans. Secondary index keys are {@code (ENTRIES, value, objectId)} and primary (_id) index
+ * keys are {@code (ENTRIES, objectId)}. With a cursor state, the scan resumes after the last processed
+ * position: a forward scan moves the begin selector, a reverse scan moves the end selector, and the
+ * other selector stays the same.
  */
 class SelectorCalculator {
     private static final CursorManager cursorManager = new CursorManager();
 
     /**
-     * Dispatches to the calculation method for the scan context type.
+     * Returns the begin and end selectors for the given scan context.
      *
-     * @param context the scan context containing operation details, cursor state, and predicates
-     * @return a SelectorPair containing begin and end KeySelectors for the scan operation
+     * @param context the scan context with the predicate and cursor state
+     * @return the begin and end selectors
      * @throws KronotopException if the context type is not supported
      */
     static SelectorPair calculate(ScanContext context) {
@@ -71,14 +65,11 @@ class SelectorCalculator {
     }
 
     /**
-     * Calculates the KeySelector pair for a range scan.
+     * Returns the selectors for a range scan. A new scan uses the predicate bounds, and a continuation
+     * resumes from the cursor position.
      *
-     * <p>A fresh scan builds selectors from the predicate bounds. A continuation adjusts the begin
-     * (forward) or end (reverse) selector to resume from the cursor position while keeping the
-     * opposite boundary.</p>
-     *
-     * @param ctx the range scan context containing bounds, direction, and cursor state
-     * @return a SelectorPair for scanning the specified range
+     * @param ctx the range scan context with the bounds, direction and cursor state
+     * @return the begin and end selectors
      */
     private static SelectorPair calculateRangeScanSelectors(RangeScanContext ctx) {
         if (ctx.state().isEmpty()) {
@@ -102,22 +93,20 @@ class SelectorCalculator {
     }
 
     /**
-     * Builds the cursor key based on the index type.
-     * Primary index: (ENTRIES, objectId)
-     * Secondary index: (ENTRIES, value, objectId)
+     * Returns the cursor key: {@code (ENTRIES, objectId)} for the primary index and
+     * {@code (ENTRIES, value, objectId)} for a secondary index.
      */
     private static byte[] buildCursorKey(DirectorySubspace indexSubspace, SingleFieldIndexDefinition definition, Object indexValue, ObjectId objectId) {
         if (PrimaryIndex.isPrimary(definition)) {
-            // Primary index: key structure is (ENTRIES, objectId)
+            // For the primary index, indexValue is the ObjectId
             return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue));
         }
         return SingleFieldIndexKeys.entryKey(indexSubspace, indexValue, objectId.toByteArray());
     }
 
     /**
-     * Creates continuation selectors for resuming a scan from a cursor position.
-     * For reverse scans, adjusts the end selector while keeping the begin unchanged.
-     * For forward scans, adjusts the begin selector while keeping the end unchanged.
+     * Returns the selectors that resume a scan from the cursor position. A reverse scan moves the end
+     * selector and a forward scan moves the begin selector. The other selector stays the same.
      */
     private static SelectorPair createContinuationSelectors(
             ExecutionState state,
@@ -138,14 +127,11 @@ class SelectorCalculator {
     }
 
     /**
-     * Calculates the KeySelector pair for a full scan over an entire index.
+     * Returns the selectors for a scan over the whole index. A forward continuation resumes from the
+     * lower bound of the cursor state, and a reverse continuation resumes from the upper bound.
      *
-     * <p>A forward scan runs from the index beginning to the end; a continuation resumes from the
-     * lower bound in the cursor state. A reverse scan runs from the index end toward the beginning;
-     * a continuation resumes from the upper bound.</p>
-     *
-     * @param ctx the full scan context containing direction and cursor state
-     * @return a SelectorPair for scanning the entire index
+     * @param ctx the full scan context with the direction and cursor state
+     * @return the begin and end selectors
      */
     private static SelectorPair calculateFullScanSelectors(FullScanContext ctx) {
         byte[] basePrefix = SingleFieldIndexKeys.entriesPrefix(ctx.indexSubspace());
@@ -156,7 +142,7 @@ class SelectorCalculator {
         boolean isInitialScan = ctx.state().isEmpty();
 
         if (isReverse) {
-            // Reverse scan: Start from latest, move backwards
+            // Reverse scan: runs from the last entry back to the first
             beginSelector = KeySelector.firstGreaterOrEqual(basePrefix);
 
             if (isInitialScan) {
@@ -169,10 +155,10 @@ class SelectorCalculator {
                 }
             }
         } else {
-            // Forward scan: Start from beginning, move forward
+            // Forward scan: runs from the first entry to the last
             beginSelector = isInitialScan
                     ? KeySelector.firstGreaterOrEqual(basePrefix)
-                    : createSelectorFromBound(ctx.indexSubspace(), ctx.state().getLower());
+                    : cursorManager.createSelectorFromBound(ctx.indexSubspace(), ctx.state().getLower());
 
             endSelector = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(ctx.indexSubspace()));
         }
@@ -181,15 +167,12 @@ class SelectorCalculator {
     }
 
     /**
-     * Calculates the KeySelector pair for an index scan with a single filter condition.
+     * Returns the selectors for an index scan with one predicate. A new scan uses the operator and
+     * operand, and a continuation resumes from the cursor position with the original filter bound. NE
+     * scans the whole index and filters the results.
      *
-     * <p>A fresh scan builds selectors from the operator and operand; a continuation resumes from
-     * the cursor position while keeping the original filter bound.</p>
-     *
-     * <p>NE is not split into two ranges. It scans the whole index and filters.</p>
-     *
-     * @param ctx the index scan context containing predicate, direction, and cursor state
-     * @return a SelectorPair for scanning entries matching the filter condition
+     * @param ctx the index scan context with the predicate, direction and cursor state
+     * @return the begin and end selectors
      */
     private static SelectorPair calculateIndexScanSelectors(IndexScanContext ctx) {
         if (ctx.state().isEmpty()) {
@@ -213,18 +196,16 @@ class SelectorCalculator {
     }
 
     /**
-     * Builds the KeySelector pair for a fresh index scan from the operator and operand.
+     * Returns the selectors for a new index scan over {@code (ENTRIES, value, objectId)} keys.
      *
-     * <p>Key structure: {@code [ENTRIES_MAGIC, indexed_value, objectId]}.</p>
-     *
-     * @param indexSubspace the FoundationDB subspace for this index
-     * @param operator      the comparison operator (EQ, GT, GTE, LT, LTE, NE)
-     * @param operand       the value to compare against (BqlValue)
+     * @param indexSubspace the index subspace
+     * @param operator      the comparison operator: EQ, GT, GTE, LT, LTE or NE
+     * @param operand       the BqlValue to compare against
      * @param definition    the index definition
      * @param collation     the index collation, or {@code null} if the index has none
-     * @param collatorCache the collator cache used to build the collation key of the operand
-     * @return a SelectorPair defining the scan range for this operation
-     * @throws UnsupportedOperationException if the operator is not supported for index scans
+     * @param collatorCache the collator cache that builds the collation key of the operand
+     * @return the begin and end selectors
+     * @throws UnsupportedOperationException if the operator cannot be used in an index scan
      */
     private static SelectorPair constructSelectorsForIndexScan(DirectorySubspace indexSubspace, Operator operator, Object operand,
                                                                SingleFieldIndexDefinition definition, Collation collation, CollatorCache collatorCache) {
@@ -234,42 +215,40 @@ class SelectorCalculator {
 
         return switch (operator) {
             case EQ -> {
-                // For equality, scan all entries with the same indexed value
-                // The key structure is [ENTRIES_MAGIC, indexed_value, objectId]
-                // We need to scan all entries that start with [ENTRIES_MAGIC, indexed_value]
+                // EQ: scan every key that starts with (ENTRIES, value)
                 KeySelector begin = KeySelector.firstGreaterOrEqual(indexKey);
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(endKey);
                 yield new SelectorPair(begin, end);
             }
             case GT -> {
-                // Greater than: start after all entries with this indexed value
+                // GT: start after the last entry with this value
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector begin = KeySelector.firstGreaterOrEqual(endKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
                 yield new SelectorPair(begin, end);
             }
             case GTE -> {
-                // Greater than or equal: start at the key, end at the index boundary
+                // GTE: start at the first entry with this value, end after the last index entry
                 KeySelector begin = KeySelector.firstGreaterOrEqual(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
                 yield new SelectorPair(begin, end);
             }
             case LT -> {
-                // Less than: start at the index beginning, end before the key
+                // LT: start at the first index entry, end before the first entry with this value
                 KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(indexKey);
                 yield new SelectorPair(begin, end);
             }
             case LTE -> {
-                // Less than or equal: start at the index beginning, end after all entries with this value
+                // LTE: start at the first index entry, end after the last entry with this value
                 KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(endKey);
                 yield new SelectorPair(begin, end);
             }
             case NE -> {
-                // Not equal: this would require multiple ranges, fallback to full scan with filter
+                // NE needs two ranges, so scan the whole index and filter
                 KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
                 yield new SelectorPair(begin, end);
@@ -279,7 +258,7 @@ class SelectorCalculator {
     }
 
     /**
-     * Creates index entries boundary for scanning.
+     * Returns the first key after all index entries.
      */
     private static byte[] createIndexEntriesBoundary(DirectorySubspace indexSubspace) {
         byte[] prefix = SingleFieldIndexKeys.entriesPrefix(indexSubspace);
@@ -287,19 +266,18 @@ class SelectorCalculator {
     }
 
     /**
-     * Extracts the native Java object from a BqlValue for index storage.
+     * Converts a BqlValue to the Java object stored in index keys. Int32Val, DateTimeVal and
+     * TimestampVal become Long, Decimal128Val becomes BigDecimal, ObjectIdVal becomes its 12 bytes and
+     * NullVal becomes null. Other values keep their type.
      *
-     * <p>Int32Val, DateTimeVal and TimestampVal become Long, Decimal128Val becomes BigDecimal,
-     * ObjectIdVal becomes its 12 bytes, and NullVal becomes null. Other values map directly.</p>
-     *
-     * @param bqlValue the BQL value to extract from
-     * @return the native Java object for index storage
-     * @throws IllegalArgumentException if the BqlValue type is not supported for indexing
+     * @param bqlValue the BQL value
+     * @return the Java object for the index key
+     * @throws IllegalArgumentException if the BqlValue type cannot be indexed
      */
     static Object extractIndexValueFromBqlValue(BqlValue bqlValue) {
         return switch (bqlValue) {
             case StringVal stringVal -> stringVal.value();
-            case Int32Val int32Val -> (long) int32Val.value(); // Store INT32 as long in index
+            case Int32Val int32Val -> (long) int32Val.value(); // INT32 is stored as long in the index
             case Int64Val int64Val -> int64Val.value();
             case DoubleVal doubleVal -> doubleVal.value();
             case BooleanVal booleanVal -> booleanVal.value();
@@ -315,13 +293,12 @@ class SelectorCalculator {
     }
 
     /**
-     * Extracts a Java object from a BqlValue, applying lossless numeric widening to match
-     * the index field's target type, so the FDB tuple encoding matches what was stored at index
-     * build time.
+     * Converts a BqlValue to the Java object stored in index keys and widens numbers losslessly to the
+     * index field type. The packed tuple then matches the bytes written when the index was built.
      *
-     * @param bqlValue   the BQL value to extract from
-     * @param targetType the index field's declared BSON type
-     * @return the native Java object for FDB tuple packing
+     * @param bqlValue   the BQL value
+     * @param targetType the BSON type of the index field
+     * @return the Java object for the index key
      */
     static Object extractIndexValueFromBqlValue(BqlValue bqlValue, BsonType targetType) {
         BsonValue bsonValue = bqlValueToBsonValue(bqlValue);
@@ -345,57 +322,23 @@ class SelectorCalculator {
     }
 
     /**
-     * Creates a KeySelector from a cursor bound for _id index continuation.
-     *
-     * <p>The bound must hold an ObjectIdVal.</p>
-     *
-     * @param idIndexSubspace the _id index subspace
-     * @param bound           the cursor bound containing position information
-     * @return a KeySelector for resuming from the bound position
-     * @throws IllegalArgumentException if bound is null
-     * @throws IllegalStateException    if bound value is not an ObjectIdVal
-     */
-    private static KeySelector createSelectorFromBound(DirectorySubspace idIndexSubspace, Bound bound) {
-        if (bound == null) {
-            throw new IllegalArgumentException("Bound cannot be null");
-        }
-
-        Object boundValue = bound.value();
-        if (boundValue instanceof ObjectIdVal(ObjectId value)) {
-            boundValue = value.toByteArray(); // Convert ObjectId to a byte array for tuple packing
-        } else {
-            throw new IllegalStateException("Bound value must be ObjectIdVal, got: " + boundValue.getClass().getSimpleName());
-        }
-
-        return getKeySelector(idIndexSubspace, bound, boundValue);
-    }
-
-    /**
-     * Constructs KeySelector pair for fresh range scan operations.
-     *
-     * <p>Both bounds are optional, and each can be inclusive or exclusive.</p>
-     *
-     * <p>Lower bound:</p>
+     * Returns the selectors for a new range scan. Both bounds are optional, and each one is inclusive
+     * or exclusive:
      * <ul>
-     *   <li>If present and inclusive: {@code firstGreaterOrEqual(lowerKey)}</li>
-     *   <li>If present and exclusive: {@code firstGreaterThan(strinc(lowerKey))}</li>
-     *   <li>If absent: Start from index beginning</li>
+     *   <li>Inclusive lower bound: {@code firstGreaterOrEqual(lowerKey)}</li>
+     *   <li>Exclusive lower bound: {@code firstGreaterThan(strinc(lowerKey))}</li>
+     *   <li>Inclusive upper bound: {@code firstGreaterOrEqual(strinc(upperKey))}, so every entry with that value is in the range</li>
+     *   <li>Exclusive upper bound: {@code firstGreaterOrEqual(upperKey)}, so no entry with that value is in the range</li>
+     *   <li>Without a lower bound the scan starts at the first index entry. Without an upper bound it ends after the last one.</li>
      * </ul>
      *
-     * <p>Upper bound:</p>
-     * <ul>
-     *   <li>If present and inclusive: {@code firstGreaterOrEqual(strinc(upperKey))} to include all entries with that value</li>
-     *   <li>If present and exclusive: {@code firstGreaterOrEqual(upperKey)} to exclude entries with that value</li>
-     *   <li>If absent: End at index boundary</li>
-     * </ul>
-     *
-     * @param indexSubspace the FoundationDB subspace for this index
-     * @param predicate     the range scan predicate containing bounds and inclusion flags
-     * @param parameters    the parameter list for resolving Param operands
+     * @param indexSubspace the index subspace
+     * @param predicate     the range scan predicate with the bounds and their inclusion flags
+     * @param parameters    the parameters that resolve Param operands
      * @param index         the index definition
      * @param collation     the index collation, or {@code null} if the index has none
-     * @param collatorCache the collator cache used to build the collation keys of the bounds
-     * @return a SelectorPair defining the range scan boundaries
+     * @param collatorCache the collator cache that builds the collation keys of the bounds
+     * @return the begin and end selectors
      */
     private static SelectorPair constructRangeScanSelectors(DirectorySubspace indexSubspace, RangeScanPredicate predicate,
                                                             List<BqlValue> parameters, SingleFieldIndexDefinition index,
@@ -406,7 +349,7 @@ class SelectorCalculator {
         BqlValue lowerBound = predicate.resolveLowerBound(parameters);
         BqlValue upperBound = predicate.resolveUpperBound(parameters);
 
-        // Handle lower bound
+        // Lower bound
         if (lowerBound != null) {
             Object lowerIndexValue = extractIndexValueFromBqlValue(lowerBound, index.bsonType());
             lowerIndexValue = IndexMaintainer.applyCollation(lowerIndexValue, collation, collatorCache);
@@ -422,19 +365,18 @@ class SelectorCalculator {
             beginSelector = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
         }
 
-        // Handle upper bound
+        // Upper bound
         if (upperBound != null) {
             Object upperIndexValue = extractIndexValueFromBqlValue(upperBound, index.bsonType());
             upperIndexValue = IndexMaintainer.applyCollation(upperIndexValue, collation, collatorCache);
             byte[] upperKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, upperIndexValue);
 
             if (predicate.includeUpper()) {
-                // Include upper bound: scan up to and including all entries with this value
-                // Include all entries with this value (same logic as LTE)
+                // Inclusive: end after the last entry with this value, same as LTE
                 byte[] endKey = ByteArrayUtil.strinc(upperKey);
                 endSelector = KeySelector.firstGreaterOrEqual(endKey);
             } else {
-                // Exclude upper bound: scan up to but not including entries with this value
+                // Exclusive: end before the first entry with this value
                 endSelector = KeySelector.firstGreaterOrEqual(upperKey);
             }
         } else {

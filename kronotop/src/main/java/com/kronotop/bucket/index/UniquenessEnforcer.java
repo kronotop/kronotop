@@ -24,7 +24,7 @@ import org.bson.BsonNull;
 import org.bson.BsonValue;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -32,24 +32,19 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Enqueues uniqueness checks for the writable, unique indexes of a bucket, both single field and
- * compound.
- * <p>
- * One instance backs a single write operation (one INSERT or UPDATE command, which may touch many
- * documents). The checks are added to a shared {@link UniquenessChecker} whose reads run in parallel
- * and are drained before the volume write, so a violation never leaves appended bytes behind.
- * <p>
- * Two documents in the same operation cannot both hold the same value: FoundationDB reads do not see
- * a sibling that has not been written yet, so an in-memory set catches within-batch duplicates. An
- * instance is not thread-safe.
+ * Enqueues uniqueness checks for the writable unique indexes of a bucket, single field and compound.
+ * One instance serves one INSERT or UPDATE command, which may write many documents. The checks go to
+ * a shared {@link UniquenessChecker}, whose reads run in parallel and finish before the volume write,
+ * so a violation never leaves appended bytes behind. FoundationDB reads do not see documents of the
+ * same operation that are not written yet, so an in-memory set catches duplicates inside the batch.
+ * The class is not thread-safe.
  */
 public final class UniquenessEnforcer {
     private final BucketMetadata metadata;
     private final CollatorCache collatorCache;
     private final boolean strictTypes;
-    // Each entry prefix packs the index's own subspace, so prefixes are unique across index and value.
-    // A single set therefore catches within-batch duplicates for every unique index at once, single
-    // field and compound alike.
+    // Every entry prefix includes its index subspace, so one set catches batch duplicates for all
+    // unique indexes, single field and compound.
     private final Set<ByteBuffer> batchSeen = new HashSet<>();
 
     public UniquenessEnforcer(BucketMetadata metadata, CollatorCache collatorCache, boolean strictTypes) {
@@ -59,13 +54,13 @@ public final class UniquenessEnforcer {
     }
 
     /**
-     * Adds a uniqueness check per writable unique index for the given document.
+     * Enqueues a uniqueness check for each writable unique index of the document.
      *
-     * @param checker       the shared checker collecting the reads
-     * @param objectIdBytes the document's ObjectId as bytes, excluded from its own value match
-     * @param document      the document being written
-     * @throws DuplicateKeyException      if another document in this operation already holds the value
-     * @throws IndexTypeMismatchException if strict typing is on and a value does not match the index type
+     * @param checker       the shared checker that collects the reads
+     * @param objectIdBytes the ObjectId of the document as bytes, so the document does not match itself
+     * @param document      the document to write
+     * @throws DuplicateKeyException      if another document in this operation has the same value
+     * @throws IndexTypeMismatchException if strict types are on and a value does not match the index type
      */
     public void enqueue(UniquenessChecker checker, byte[] objectIdBytes, BsonDocument document) {
         enqueue(checker, objectIdBytes,
@@ -74,8 +69,8 @@ public final class UniquenessEnforcer {
     }
 
     /**
-     * Same as {@link #enqueue(UniquenessChecker, byte[], BsonDocument)} for a document held in a
-     * ByteBuffer, used by the update path where the new document is already serialized.
+     * Same as {@link #enqueue(UniquenessChecker, byte[], BsonDocument)} for a serialized document. The
+     * update path uses it.
      */
     public void enqueue(UniquenessChecker checker, byte[] objectIdBytes, ByteBuffer document) {
         enqueue(checker, objectIdBytes,
@@ -84,12 +79,11 @@ public final class UniquenessEnforcer {
     }
 
     /**
-     * Shared body for both {@code enqueue} overloads. The document type differs only in how a field
-     * value is matched and how compound combinations are extracted, so both are passed in as functions
-     * and the index iteration lives in one place.
+     * Iterates the unique indexes for both {@code enqueue} overloads. The overloads differ only in how
+     * they read a field value and the compound combinations, so they pass these in as functions.
      *
-     * @param matcher   returns the raw value at a single field index's selector
-     * @param extractor returns the compound key combinations for a compound index
+     * @param matcher   returns the raw value at the selector of a single field index
+     * @param extractor returns the key combinations of a compound index
      */
     private void enqueue(UniquenessChecker checker, byte[] objectIdBytes,
                          Function<String, BsonValue> matcher,
@@ -129,8 +123,8 @@ public final class UniquenessEnforcer {
     }
 
     /**
-     * Shared check for one value prefix: catches a within-batch duplicate via the in-memory set, then
-     * enqueues the FoundationDB read that catches an already-committed duplicate.
+     * Throws on a duplicate inside the batch, then enqueues the FoundationDB read that finds a
+     * committed duplicate.
      */
     private void checkPrefix(UniquenessChecker checker, DirectorySubspace subspace, byte[] valuePrefix,
                              byte[] objectIdBytes, Supplier<DuplicateKeyException> violation) {
@@ -141,37 +135,13 @@ public final class UniquenessEnforcer {
     }
 
     /**
-     * Returns the raw values this document contributes to a single field index, mirroring exactly what
-     * the write path stores (see {@code BucketInsertHandler.setSingleFieldIndexes}). An array field
-     * yields one value per distinct element, so uniqueness covers every entry that is actually written.
-     * Missing and explicit null are indexed as null and count as values.
+     * Returns the raw values that this document writes to a single field index, the same values as
+     * {@code BucketInsertHandler.setSingleFieldIndexes}. An array gives one value per distinct element.
+     * A missing field and an explicit null are both indexed as null and are checked like other values.
      */
-    private List<Object> indexedValues(SingleFieldIndexDefinition definition, BsonValue bsonValue) {
+    private Collection<Object> indexedValues(SingleFieldIndexDefinition definition, BsonValue bsonValue) {
         if (bsonValue instanceof BsonArray bsonArray) {
-            List<Object> values = new ArrayList<>();
-            Set<Object> distinct = new HashSet<>();
-            boolean hasNull = false;
-            for (BsonValue element : bsonArray) {
-                if (element == null || element.equals(BsonNull.VALUE)) {
-                    hasNull = true;
-                    continue;
-                }
-                Object value = BSONUtil.toObject(element, definition.bsonType());
-                if (value == null) {
-                    // Type mismatch. In non-strict mode this element is not written, so skip it.
-                    if (strictTypes) {
-                        throw new IndexTypeMismatchException(definition, element);
-                    }
-                    continue;
-                }
-                if (distinct.add(value)) {
-                    values.add(value);
-                }
-            }
-            if (hasNull && distinct.add(null)) {
-                values.add(null);
-            }
-            return values;
+            return SingleFieldIndexMaintainer.extractMultikeyValues(definition, bsonArray, strictTypes).indexValues();
         }
 
         if (bsonValue == null || bsonValue.equals(BsonNull.VALUE)) {
@@ -180,7 +150,7 @@ public final class UniquenessEnforcer {
 
         Object value = BSONUtil.toObject(bsonValue, definition.bsonType());
         if (value == null) {
-            // Type mismatch. In non-strict mode no entry is written, so nothing to enforce.
+            // Type mismatch: in non-strict mode no entry is written, so there is nothing to check
             if (strictTypes) {
                 throw new IndexTypeMismatchException(definition, bsonValue);
             }
