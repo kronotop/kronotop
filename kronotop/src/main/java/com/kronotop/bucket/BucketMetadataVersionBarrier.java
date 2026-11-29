@@ -32,6 +32,7 @@ import io.github.resilience4j.retry.RetryConfig;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,30 +89,27 @@ public class BucketMetadataVersionBarrier {
                 .build();
         final Retry retry = Retry.of("versionBarrier", config);
         List<Integer> shardIds = context.getShardRegistry().getShardIds();
-        int shards = shardIds.size();
 
         AtomicInteger attempts = new AtomicInteger();
         CheckedRunnable runnable = Retry.decorateCheckedRunnable(retry, () -> {
             attempts.getAndIncrement();
-            int satisfies = 0;
+            List<Integer> laggingShards = new ArrayList<>();
             try (Transaction tr = context.getTransactionManager().create()) {
                 ReadTransaction readTr = tr.snapshot();
                 for (int shardId : shardIds) {
                     DirectorySubspace subspace = openLastSeenVersionsSubspace(readTr, shardId);
                     byte[] key = subspace.pack(Tuple.from(metadata.uuid()));
                     byte[] value = readTr.get(key).join();
-                    if (value == null) {
-                        continue;
-                    }
-                    long version = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN).getLong();
-                    if (version >= targetVersion) {
-                        satisfies++;
+                    if (value == null
+                            || ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN).getLong() < targetVersion) {
+                        laggingShards.add(shardId);
                     }
                 }
             }
-            if (satisfies != shards) {
-                throw new BarrierNotSatisfiedException("Barrier not satisfied: not all shards observed version "
-                        + targetVersion + " within " + attempts.get() + " attempts");
+            if (!laggingShards.isEmpty()) {
+                throw new BarrierNotSatisfiedException("Shards " + laggingShards
+                        + " have not received the latest metadata of bucket '" + metadata.name()
+                        + "' in namespace '" + metadata.namespace() + "' after " + attempts.get() + " attempts");
             }
         });
 

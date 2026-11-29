@@ -20,6 +20,6 @@ import com.kronotop.KronotopException;
 
 public class BucketMetadataConvergenceException extends KronotopException {
     public BucketMetadataConvergenceException(Throwable t) {
-        super(t);
+        super(t.getMessage(), t);
     }
 }

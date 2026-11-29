@@ -60,9 +60,9 @@ class BucketMetadataVersionBarrierTest extends BaseBucketHandlerTest {
             barrier.await(unreachableVersion, maxAttempts, Duration.ofMillis(100));
         });
 
-        assertTrue(exception.getMessage().contains("Barrier not satisfied"));
-        assertTrue(exception.getMessage().contains(String.valueOf(unreachableVersion)));
-        assertTrue(exception.getMessage().contains("attempts"));
+        assertTrue(exception.getMessage().contains("have not received the latest metadata"));
+        assertTrue(exception.getMessage().contains("'" + TEST_BUCKET + "'"));
+        assertTrue(exception.getMessage().contains("after " + maxAttempts + " attempts"));
     }
 
     @Test
@@ -77,6 +77,7 @@ class BucketMetadataVersionBarrierTest extends BaseBucketHandlerTest {
         });
 
         assertNotNull(exception.getMessage());
-        assertTrue(exception.getMessage().contains("Barrier not satisfied"));
+        assertTrue(exception.getMessage().contains("have not received the latest metadata"));
+        assertTrue(exception.getMessage().contains("'" + TEST_BUCKET + "'"));
     }
 }
