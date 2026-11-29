@@ -23,8 +23,10 @@ import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.index.*;
 import com.kronotop.internal.JSONUtil;
 import org.bson.BsonType;
+import org.jspecify.annotations.NonNull;
 import tools.jackson.databind.DatabindException;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +56,30 @@ class IndexCreationHelper {
         }
     }
 
+    private static @NonNull SortDirection sortDirectionOrDefault(SortDirection sortDirection) {
+        return sortDirection != null ? sortDirection : SortDirection.ASC;
+    }
+
+    private static @NonNull NullPosition nullPositionOrDefault(NullPosition nullPosition, SortDirection sortDirection) {
+        if (nullPosition == null) {
+            return sortDirection == SortDirection.ASC ? NullPosition.FIRST : NullPosition.LAST;
+        }
+        return nullPosition;
+    }
+
+
+    private static @NonNull CompoundIndexField toCompoundIndexField(CompoundFieldSchema schema) {
+        SortDirection sortDirection = sortDirectionOrDefault(schema.getSortDirection());
+        NullPosition nullPosition = nullPositionOrDefault(schema.getNullPosition(), sortDirection);
+        return new CompoundIndexField(
+                schema.getSelector(),
+                schema.getBsonType(),
+                sortDirection,
+                nullPosition,
+                schema.getMultiKey()
+        );
+    }
+
     static void createIndexes(TransactionalContext tx, BucketMetadata metadata, IndexSchemaPayload payload, IndexStatus initialStatus) {
         // Create single-field indexes
         for (Map.Entry<String, SingleFieldIndexSchema> entry : payload.getSingleFieldSchemas().entrySet()) {
@@ -69,13 +95,8 @@ class IndexCreationHelper {
                 collation = metadata.collation();
             }
 
-            SortDirection sortDirection = schema.getSortDirection() != null ?
-                    schema.getSortDirection() : SortDirection.ASC;
-            NullPosition nullPosition = schema.getNullPosition();
-            if (nullPosition == null) {
-                nullPosition = sortDirection == SortDirection.ASC ?
-                        NullPosition.FIRST : NullPosition.LAST;
-            }
+            SortDirection sortDirection = sortDirectionOrDefault(schema.getSortDirection());
+            NullPosition nullPosition = nullPositionOrDefault(schema.getNullPosition(), sortDirection);
             SingleFieldIndexDefinition indexDefinition = SingleFieldIndexDefinition.create(
                     name,
                     entry.getKey(),
@@ -100,9 +121,11 @@ class IndexCreationHelper {
             for (CompoundIndexSchema compoundSchema : payload.getCompoundSchemas()) {
                 compoundSchema.validate();
 
-                List<CompoundIndexField> fields = compoundSchema.getFields().stream()
-                        .map(f -> new CompoundIndexField(f.getSelector(), f.getBsonType(), f.getMultiKey()))
-                        .toList();
+                List<CompoundIndexField> fields = new ArrayList<>();
+                for (CompoundFieldSchema schema :  compoundSchema.getFields()) {
+                    CompoundIndexField field = toCompoundIndexField(schema);
+                    fields.add(field);
+                }
 
                 String name = compoundSchema.getName();
                 if (name == null) {

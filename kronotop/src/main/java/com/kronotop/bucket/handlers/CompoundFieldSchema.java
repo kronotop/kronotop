@@ -17,6 +17,8 @@
 package com.kronotop.bucket.handlers;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.kronotop.bucket.index.NullPosition;
+import com.kronotop.bucket.index.SortDirection;
 import org.bson.BsonType;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
@@ -30,6 +32,12 @@ class CompoundFieldSchema {
     @JsonProperty("bson_type")
     @JsonDeserialize(using = BsonTypeDeserializer.class)
     private BsonType bsonType;
+
+    @JsonProperty("direction")
+    private SortDirection sortDirection;
+
+    @JsonProperty("nulls")
+    private NullPosition nullPosition;
 
     @JsonProperty("multi_key")
     private boolean multiKey;
@@ -51,6 +59,22 @@ class CompoundFieldSchema {
 
     public void setBsonType(BsonType bsonType) {
         this.bsonType = bsonType;
+    }
+
+    public SortDirection getSortDirection() {
+        return sortDirection;
+    }
+
+    public void setSortDirection(SortDirection sortDirection) {
+        this.sortDirection = sortDirection;
+    }
+
+    public NullPosition getNullPosition() {
+        return nullPosition;
+    }
+
+    public void setNullPosition(NullPosition nullPosition) {
+        this.nullPosition = nullPosition;
     }
 
     public boolean getMultiKey() {

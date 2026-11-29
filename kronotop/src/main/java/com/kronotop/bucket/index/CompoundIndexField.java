@@ -23,7 +23,14 @@ import org.bson.BsonType;
  *
  * @param selector the document field path in dot notation
  * @param bsonType the expected BSON data type of the field
+ * @param sortDirection the sort order of the field in the index
+ * @param nullPosition the place of null values in the index order
  * @param multiKey if true, array elements are indexed individually
  */
-public record CompoundIndexField(String selector, BsonType bsonType, boolean multiKey) {
+public record CompoundIndexField(String selector,
+                                 BsonType bsonType,
+                                 SortDirection sortDirection,
+                                 NullPosition nullPosition,
+                                 boolean multiKey
+) {
 }
