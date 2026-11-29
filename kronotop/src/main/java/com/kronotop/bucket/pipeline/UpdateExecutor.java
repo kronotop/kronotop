@@ -592,7 +592,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         BsonValue bsonValue = SelectorMatcher.match(indexDefinition.selector(), container.getDocumentUpdateResult().document());
 
         if (bsonValue instanceof BsonArray bsonArray) {
-            Set<Object> uniqueIndexValues = extractUniqueIndexValues(bsonArray, indexDefinition);
+            Set<Object> uniqueIndexValues = SingleFieldIndexMaintainer.extractMultikeyValues(indexDefinition, bsonArray, strictTypes).indexValues();
             for (Object indexValue : uniqueIndexValues) {
                 setSingleFieldIndexEntry(ctx, tr, objectIdBytes, container, indexDefinition, indexSubspace, indexValue);
             }
@@ -733,7 +733,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             BsonValue bsonValue = SelectorMatcher.match(index.definition().selector(), document);
 
             if (bsonValue instanceof BsonArray bsonArray) {
-                Set<Object> uniqueIndexValues = extractUniqueIndexValues(bsonArray, index.definition());
+                Set<Object> uniqueIndexValues = SingleFieldIndexMaintainer.extractMultikeyValues(index.definition(), bsonArray, strictTypes).indexValues();
                 for (Object indexValue : uniqueIndexValues) {
                     SingleFieldIndexMaintainer.setEntry(tr, index, ctx.metadata(), indexValue, objectIdBytes, encodedIndexEntry, ctx.env().collatorCache());
                 }
@@ -763,29 +763,6 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
                 );
             }
         }
-    }
-
-    private Set<Object> extractUniqueIndexValues(BsonArray bsonArray, SingleFieldIndexDefinition indexDefinition) {
-        Set<Object> uniqueIndexValues = new HashSet<>();
-        boolean hasNull = false;
-        for (BsonValue element : bsonArray) {
-            if (element == null || element.equals(BsonNull.VALUE)) {
-                hasNull = true;
-                continue;
-            }
-            Object indexValue = BSONUtil.toObject(element, indexDefinition.bsonType());
-            if (indexValue == null) {
-                if (strictTypes) {
-                    throw new IndexTypeMismatchException(indexDefinition, element);
-                }
-                continue;
-            }
-            uniqueIndexValues.add(indexValue);
-        }
-        if (hasNull) {
-            uniqueIndexValues.add(null);
-        }
-        return uniqueIndexValues;
     }
 
     private BsonDocument buildUpsertDocument(QueryContext ctx) {
