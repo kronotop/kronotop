@@ -24,12 +24,13 @@ public class NullPositionTransform {
     private static final byte[] DESC_NULL = new byte[]{(byte) 0xFF, (byte) 0xFF};
     private static final byte[] DESC_NULL_FIRST = new byte[]{(byte) 0x01, (byte) 0xFF};
 
-    public static byte[] apply(byte[] value, SortDirection direction, NullPosition position) {
-        if (Arrays.equals(value, NULL) && direction == SortDirection.ASC && position == NullPosition.LAST) {
+    public static Object apply(Object value, SortDirection direction, NullPosition position) {
+        if (direction == SortDirection.ASC && position == NullPosition.LAST && value == null) {
             return NULL_LAST;
         }
 
-        if (Arrays.equals(value, DESC_NULL) && direction == SortDirection.DESC && position == NullPosition.FIRST) {
+        if (direction == SortDirection.DESC && position == NullPosition.FIRST
+                && value instanceof byte[] bytes && Arrays.equals(bytes, DESC_NULL)) {
             return DESC_NULL_FIRST;
         }
 
@@ -37,11 +38,12 @@ public class NullPositionTransform {
     }
 
     public static byte[] revert(byte[] value, SortDirection direction, NullPosition position) {
-        if (Arrays.equals(value, NULL_LAST) && direction == SortDirection.ASC && position == NullPosition.LAST) {
+        if (direction == SortDirection.ASC && position == NullPosition.LAST && Arrays.equals(value, NULL_LAST)) {
             return NULL;
         }
 
-        if (Arrays.equals(value, DESC_NULL_FIRST) && direction == SortDirection.DESC && position == NullPosition.FIRST) {
+        if (direction == SortDirection.DESC && position == NullPosition.FIRST
+                && Arrays.equals(value, DESC_NULL_FIRST)) {
             return DESC_NULL;
         }
 

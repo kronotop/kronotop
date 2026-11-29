@@ -34,9 +34,9 @@ class NullPositionTransformTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource(INDEX_TYPE_TEST_DATA)
     void shouldSortNullAfterEveryIndexTypeWhenAscAndNullsLast(BsonType bsonType, Object smaller, Object larger) {
-        // Behavior: An ascending field wants nulls last, so the transform moves the null to the end. For each
-        // supported index type, the moved null sorts after a smaller and a larger value of that type.
-        byte[] applied = NullPositionTransform.apply(NULL, SortDirection.ASC, NullPosition.LAST);
+        // Behavior: apply gets a Java null for an ascending field with nulls last. For each supported index type,
+        // the bytes it returns sort after the packed smaller value and the packed larger value of that type.
+        byte[] applied = (byte[]) NullPositionTransform.apply(null, SortDirection.ASC, NullPosition.LAST);
 
         assertTrue(ByteArrayUtil.compareUnsigned(applied, Tuple.from(smaller).pack()) > 0);
         assertTrue(ByteArrayUtil.compareUnsigned(applied, Tuple.from(larger).pack()) > 0);
@@ -45,9 +45,10 @@ class NullPositionTransformTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource(INDEX_TYPE_TEST_DATA)
     void shouldSortNullBeforeEveryIndexTypeWhenDescAndNullsFirst(BsonType bsonType, Object smaller, Object larger) {
-        // Behavior: A descending field wants nulls first, so the transform moves the null to the front. For each
-        // supported index type, the moved null sorts before a smaller and a larger value of that type.
-        byte[] applied = NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.FIRST);
+        // Behavior: apply gets the descending null for a descending field with nulls first. For each supported
+        // index type, the bytes it returns sort before the smaller and the larger value of that type, both in
+        // descending form.
+        byte[] applied = (byte[]) NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.FIRST);
         byte[] smallerApplied = (byte[]) SortDirectionTransform.apply(smaller, SortDirection.DESC);
         byte[] largerApplied = (byte[]) SortDirectionTransform.apply(larger, SortDirection.DESC);
 
@@ -57,47 +58,50 @@ class NullPositionTransformTest {
 
     @Test
     void shouldRevertNullWhenAscAndNullsLast() {
-        // Behavior: An ascending field wants nulls last. The transform moves the null to the end, and revert with
-        // the same options gives the original null back.
-        byte[] applied = NullPositionTransform.apply(NULL, SortDirection.ASC, NullPosition.LAST);
+        // Behavior: For an ascending field with nulls last, apply turns a Java null into the nulls-last bytes.
+        // revert with the same options turns those bytes into the packed null.
+        byte[] applied = (byte[]) NullPositionTransform.apply(null, SortDirection.ASC, NullPosition.LAST);
 
         assertArrayEquals(NULL, NullPositionTransform.revert(applied, SortDirection.ASC, NullPosition.LAST));
     }
 
     @Test
     void shouldRevertNullWhenDescAndNullsFirst() {
-        // Behavior: A descending field wants nulls first. The transform moves the null to the front, and revert
-        // with the same options gives the original null back.
-        byte[] applied = NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.FIRST);
+        // Behavior: For a descending field with nulls first, apply turns the descending null into the nulls-first
+        // bytes. revert with the same options returns the descending null.
+        byte[] applied = (byte[]) NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.FIRST);
 
         assertArrayEquals(DESC_NULL, NullPositionTransform.revert(applied, SortDirection.DESC, NullPosition.FIRST));
     }
 
     @Test
     void shouldKeepNullAtDefaultPosition() {
-        // Behavior: The null is already where the field wants it in two cases: ascending with nulls first, and
-        // descending with nulls last. In both cases the transform returns the null unchanged.
-        assertArrayEquals(NULL, NullPositionTransform.apply(NULL, SortDirection.ASC, NullPosition.FIRST));
-        assertArrayEquals(DESC_NULL, NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.LAST));
+        // Behavior: apply leaves a null alone when it already sits where the field wants it. It returns a Java
+        // null for an ascending field with nulls first, and the same descending null for a descending field with
+        // nulls last.
+        assertNull(NullPositionTransform.apply(null, SortDirection.ASC, NullPosition.FIRST));
+        assertArrayEquals(DESC_NULL,
+                (byte[]) NullPositionTransform.apply(DESC_NULL, SortDirection.DESC, NullPosition.LAST));
     }
 
     @Test
     void shouldKeepNonNullValue() {
-        // Behavior: The string "kronotop" is not null, so apply and revert return it unchanged, both for an
-        // ascending field with nulls last and for a descending field with nulls first.
+        // Behavior: The string "kronotop" is not null, so nothing changes. For an ascending field with nulls
+        // last, apply returns the string and revert returns its packed bytes. For a descending field with nulls
+        // first, apply and revert return its descending bytes.
         byte[] asc = Tuple.from("kronotop").pack();
         byte[] desc = (byte[]) SortDirectionTransform.apply("kronotop", SortDirection.DESC);
 
-        assertArrayEquals(asc, NullPositionTransform.apply(asc, SortDirection.ASC, NullPosition.LAST));
+        assertEquals("kronotop", NullPositionTransform.apply("kronotop", SortDirection.ASC, NullPosition.LAST));
         assertArrayEquals(asc, NullPositionTransform.revert(asc, SortDirection.ASC, NullPosition.LAST));
-        assertArrayEquals(desc, NullPositionTransform.apply(desc, SortDirection.DESC, NullPosition.FIRST));
+        assertArrayEquals(desc,
+                (byte[]) NullPositionTransform.apply(desc, SortDirection.DESC, NullPosition.FIRST));
         assertArrayEquals(desc, NullPositionTransform.revert(desc, SortDirection.DESC, NullPosition.FIRST));
     }
 
     @Test
-    void shouldReturnNullWhenValueIsNull() {
-        // Behavior: When the value is a Java null, apply and revert both return null.
-        assertNull(NullPositionTransform.apply(null, SortDirection.ASC, NullPosition.LAST));
+    void shouldReturnNullWhenRevertedValueIsNull() {
+        // Behavior: revert gets a Java null for an ascending field with nulls last and returns null.
         assertNull(NullPositionTransform.revert(null, SortDirection.ASC, NullPosition.LAST));
     }
 }
