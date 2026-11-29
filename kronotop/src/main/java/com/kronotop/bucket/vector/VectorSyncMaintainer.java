@@ -20,6 +20,7 @@ import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.Context;
 import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.bucket.index.VectorIndexKeys;
 import com.kronotop.bucket.index.VectorIndexMaintainer;
 import com.kronotop.volume.*;
 import com.kronotop.volume.blob.BlobChunkWriter;
@@ -151,7 +152,7 @@ public class VectorSyncMaintainer extends BaseVectorMaintainer<VectorSyncTask> {
         Prefix prefix = new Prefix(indexId.toByteArray());
         DirectorySubspace indexSubspace = group.getVectorIndex().subspace();
         PrefixEntry entry = new PrefixEntry(
-                VectorIndexMaintainer.graphPrefixBindingKey(indexSubspace, indexId),
+                VectorIndexKeys.graphPrefixBindingKey(indexSubspace, indexId),
                 EntryKind.VECTOR_INDEX,
                 indexId.toByteArray()
         );

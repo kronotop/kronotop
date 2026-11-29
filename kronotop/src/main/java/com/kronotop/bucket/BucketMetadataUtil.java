@@ -396,8 +396,7 @@ public class BucketMetadataUtil {
         final VectorIndexRegistry vectorIndexes = new VectorIndexRegistry();
         IndexUtil.list(tr, bucketSubspace).forEach(index -> {
             DirectorySubspace indexSubspace = IndexUtil.open(tr, bucketSubspace, index);
-            byte[] vectorKey = indexSubspace.pack(BucketMetadataMagic.VECTOR_INDEX_DEFINITION.getValue());
-            byte[] vectorValue = tr.get(vectorKey).join();
+            byte[] vectorValue = tr.get(VectorIndexKeys.definitionKey(indexSubspace)).join();
             if (vectorValue != null) {
                 VectorIndexDefinition definition = VectorIndexUtil.loadIndexDefinition(tr, indexSubspace);
                 vectorIndexes.register(definition, indexSubspace);

@@ -21,13 +21,12 @@ import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.Context;
 import com.kronotop.bucket.BucketService;
 import com.kronotop.bucket.index.IndexEntry;
-import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.MutationLogValue;
+import com.kronotop.bucket.index.VectorIndexKeys;
 import com.kronotop.bucket.index.VectorIndexValue;
 import com.kronotop.volume.EntryMetadata;
 import io.github.jbellis.jvector.vector.VectorSimilarityFunction;
@@ -69,9 +68,9 @@ public final class VectorIndexCrashRecovery {
         for (KeyValue kv : entries) {
             MutationLogValue logValue = MutationLogValue.decode(kv.getValue());
             ObjectId objectId = new ObjectId(logValue.objectIdBytes());
-            Tuple key = indexSubspace.unpack(kv.getKey());
-            byte[] generationId = key.getBytes(1);
-            Versionstamp versionstamp = key.getVersionstamp(2);
+            VectorIndexKeys.MutationLogKey key = VectorIndexKeys.parseMutationLogKey(indexSubspace, kv.getKey());
+            byte[] generationId = key.generationId();
+            Versionstamp versionstamp = key.versionstamp();
             generations.add(new ObjectId(generationId));
 
             switch (logValue.kind()) {
@@ -114,7 +113,7 @@ public final class VectorIndexCrashRecovery {
             int pqTrainingThreshold,
             int pqSubspaceDivisor
     ) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.VECTOR_MUTATION_LOG.getValue()));
+        byte[] prefix = VectorIndexKeys.mutationLogsPrefix(indexSubspace);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 

@@ -19,8 +19,6 @@ package com.kronotop.bucket.index;
 import com.apple.foundationdb.*;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
-import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.KronotopException;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.transaction.TransactionManager;
@@ -65,8 +63,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
         // Dispatch all point requests without awaiting so the client pipelines them.
         List<CompletableFuture<byte[]>> futures = new ArrayList<>(objectIds.size());
         for (byte[] objectIdBytes : objectIds) {
-            byte[] key = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectIdBytes));
-            futures.add(tr.get(key));
+            futures.add(tr.get(VectorIndexKeys.entryKey(indexSubspace, objectIdBytes)));
         }
 
         Set<ObjectId> indexed = new HashSet<>();
@@ -89,10 +86,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
             byte[] indexEntry,
             float[] vector
     ) {
-        DirectorySubspace indexSubspace = vectorIndex.subspace();
-
-        Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectId);
-        byte[] key = indexSubspace.pack(tuple);
+        byte[] key = VectorIndexKeys.entryKey(vectorIndex.subspace(), objectId);
         tr.set(key, VectorIndexValue.encode(indexEntry, vector));
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), vectorIndex.definition().id(), 1);
@@ -111,25 +105,15 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
             byte[] entryMetadata,
             float[] vector
     ) {
-        DirectorySubspace indexSubspace = vectorIndex.subspace();
-
         byte[] encodedIndexEntry = new IndexEntry(shardId, entryMetadata).encode();
-        Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectId);
-        byte[] key = indexSubspace.pack(tuple);
-        tr.set(key, VectorIndexValue.encode(encodedIndexEntry, vector));
-
-        IndexUtil.mutateCardinality(tr, metadata.subspace(), vectorIndex.definition().id(), 1);
+        setEntry(tr, vectorIndex, metadata, objectId, encodedIndexEntry, vector);
     }
 
     /**
      * Removes a vector index entry and decrements the index cardinality.
      */
     public static void dropEntry(Transaction tr, byte[] objectId, VectorIndex vectorIndex, BucketMetadata metadata) {
-        DirectorySubspace indexSubspace = vectorIndex.subspace();
-
-        Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectId);
-        byte[] key = indexSubspace.pack(tuple);
-        tr.clear(key);
+        tr.clear(VectorIndexKeys.entryKey(vectorIndex.subspace(), objectId));
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), vectorIndex.definition().id(), -1);
     }
@@ -145,9 +129,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
             int shardId,
             byte[] entryMetadata
     ) {
-        DirectorySubspace indexSubspace = vectorIndex.subspace();
-        Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectId);
-        byte[] key = indexSubspace.pack(tuple);
+        byte[] key = VectorIndexKeys.entryKey(vectorIndex.subspace(), objectId);
         byte[] existing = tr.get(key).join();
         if (existing == null) {
             return;
@@ -162,41 +144,21 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
      * Writes the deleted ordinal of an on-disk graph under {@code (GRAPH_DELETED_ORDINALS, baseName, ordinal)}.
      */
     public static void setDeletedOrdinal(Transaction tr, DirectorySubspace indexSubspace, String baseName, int ordinal) {
-        Tuple tuple = Tuple.from(
-                IndexSubspaceMagic.GRAPH_DELETED_ORDINALS.getValue(),
-                baseName,
-                ordinal
-        );
-        tr.set(indexSubspace.pack(tuple), new byte[0]);
-    }
-
-    /**
-     * Returns the {@code (GRAPH_PREFIX_BINDING_KEY, id)} key that binds the Volume prefix of a flushed graph.
-     */
-    public static byte[] graphPrefixBindingKey(DirectorySubspace indexSubspace, ObjectId id) {
-        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.GRAPH_PREFIX_BINDING_KEY.getValue(), id.toByteArray()));
+        tr.set(VectorIndexKeys.deletedOrdinalKey(indexSubspace, baseName, ordinal), new byte[0]);
     }
 
     /**
      * Records that the on-heap graph with the given id was flushed to the local disk under {@code (GRAPH_FLUSHED, id)}.
      */
     public static void markGraphFlushed(Transaction tr, DirectorySubspace indexSubspace, ObjectId id) {
-        Tuple tuple = Tuple.from(IndexSubspaceMagic.GRAPH_FLUSHED.getValue(), id.toByteArray());
-        tr.set(indexSubspace.pack(tuple), new byte[0]);
-    }
-
-    /**
-     * Returns the {@code (GRAPH_SYNCED, id)} key that marks a flushed graph as written to Volume.
-     */
-    public static byte[] graphSyncedKey(DirectorySubspace indexSubspace, ObjectId id) {
-        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.GRAPH_SYNCED.getValue(), id.toByteArray()));
+        tr.set(VectorIndexKeys.graphFlushedKey(indexSubspace, id), new byte[0]);
     }
 
     /**
      * Records that the flushed graph with the given id was written to Volume under {@code (GRAPH_SYNCED, id)}.
      */
     public static void markGraphSynced(Transaction tr, DirectorySubspace indexSubspace, ObjectId id) {
-        tr.set(graphSyncedKey(indexSubspace, id), new byte[0]);
+        tr.set(VectorIndexKeys.graphSyncedKey(indexSubspace, id), new byte[0]);
     }
 
     /**
@@ -207,7 +169,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
                                            DirectorySubspace indexSubspace,
                                            String baseName,
                                            IntConsumer sink) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.GRAPH_DELETED_ORDINALS.getValue(), baseName));
+        byte[] prefix = VectorIndexKeys.deletedOrdinalsPrefix(indexSubspace, baseName);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
         while (true) {
@@ -216,7 +178,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
                 page = tr.getRange(begin, end, DELETED_ORDINALS_PAGE_SIZE).asList().join();
             }
             for (KeyValue kv : page) {
-                sink.accept((int) indexSubspace.unpack(kv.getKey()).getLong(2));
+                sink.accept(VectorIndexKeys.deletedOrdinal(indexSubspace, kv.getKey()));
             }
             if (page.size() < DELETED_ORDINALS_PAGE_SIZE) {
                 return;
@@ -240,7 +202,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
             float[] vector,
             int userVersion
     ) {
-        byte[] key = mutationLogKey(indexSubspace, generationId, userVersion);
+        byte[] key = VectorIndexKeys.mutationLogKey(indexSubspace, generationId, userVersion);
         byte[] value = MutationLogValue.encode(kind, shardId, objectId, encodedIndexEntry, vector);
         tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, key, value);
     }
@@ -257,7 +219,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
             byte[] objectId,
             int userVersion
     ) {
-        byte[] key = mutationLogKey(indexSubspace, generationId, userVersion);
+        byte[] key = VectorIndexKeys.mutationLogKey(indexSubspace, generationId, userVersion);
         byte[] value = MutationLogValue.encode(MutationLogKind.DELETE, shardId, objectId);
         tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, key, value);
     }
@@ -266,17 +228,7 @@ public final class VectorIndexMaintainer extends IndexMaintainer {
      * Removes every mutation log entry of the given generation.
      */
     public static void truncateMutationLog(Transaction tr, DirectorySubspace indexSubspace, byte[] generationId) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.VECTOR_MUTATION_LOG.getValue(), generationId));
-        tr.clear(Range.startsWith(prefix));
-    }
-
-    private static byte[] mutationLogKey(DirectorySubspace indexSubspace, byte[] generationId, int userVersion) {
-        Tuple tuple = Tuple.from(
-                IndexSubspaceMagic.VECTOR_MUTATION_LOG.getValue(),
-                generationId,
-                Versionstamp.incomplete(userVersion)
-        );
-        return indexSubspace.packWithVersionstamp(tuple);
+        tr.clear(Range.startsWith(VectorIndexKeys.mutationLogPrefix(indexSubspace, generationId)));
     }
 
     /**

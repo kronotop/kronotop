@@ -21,13 +21,12 @@ import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.Context;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketService;
-import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.VectorIndex;
+import com.kronotop.bucket.index.VectorIndexKeys;
 import com.kronotop.volume.Prefix;
 import com.kronotop.volume.Volume;
 import com.kronotop.volume.blob.*;
@@ -77,7 +76,7 @@ public final class VectorIndexVolumeRestore {
         DirectorySubspace indexSubspace = vectorIndex.subspace();
 
         // (GRAPH_SYNCED, graphId) keys, one per graph that is fully written to Volume.
-        byte[] syncedGraphsRange = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.GRAPH_SYNCED.getValue()));
+        byte[] syncedGraphsRange = VectorIndexKeys.graphsSyncedPrefix(indexSubspace);
         KeySelector begin = KeySelector.firstGreaterOrEqual(syncedGraphsRange);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(syncedGraphsRange));
         Volume volume = null;
@@ -87,7 +86,7 @@ public final class VectorIndexVolumeRestore {
                 page = tr.getRange(begin, end, PAGE_SIZE).asList().join();
             }
             for (KeyValue kv : page) {
-                ObjectId graphId = new ObjectId(indexSubspace.unpack(kv.getKey()).getBytes(1));
+                ObjectId graphId = VectorIndexKeys.graphId(indexSubspace, kv.getKey());
                 if (Files.exists(VectorGraphFiles.completeMarker(indexDir, graphId.toHexString()))) {
                     continue;
                 }

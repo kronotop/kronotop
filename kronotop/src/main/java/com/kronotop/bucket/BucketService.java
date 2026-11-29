@@ -19,18 +19,16 @@ package com.kronotop.bucket;
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
-import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.kronotop.Context;
 import com.kronotop.KronotopException;
 import com.kronotop.KronotopService;
 import com.kronotop.ShardOwnerService;
 import com.kronotop.bucket.handlers.*;
-import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.VectorIndex;
 import com.kronotop.bucket.index.VectorIndexDefinition;
+import com.kronotop.bucket.index.VectorIndexKeys;
 import com.kronotop.bucket.index.maintenance.IndexMaintenanceRoutineMetrics;
 import com.kronotop.bucket.vector.*;
 import com.kronotop.cluster.Route;
@@ -393,16 +391,14 @@ public class BucketService extends ShardOwnerService<BucketShard> implements Kro
     }
 
     private boolean hasMutationLogEntries(VectorIndex vectorIndex) {
-        return hasAnyKey(vectorIndex, IndexSubspaceMagic.VECTOR_MUTATION_LOG);
+        return hasAnyKey(VectorIndexKeys.mutationLogsPrefix(vectorIndex.subspace()));
     }
 
     private boolean hasSyncedGraphs(VectorIndex vectorIndex) {
-        return hasAnyKey(vectorIndex, IndexSubspaceMagic.GRAPH_SYNCED);
+        return hasAnyKey(VectorIndexKeys.graphsSyncedPrefix(vectorIndex.subspace()));
     }
 
-    private boolean hasAnyKey(VectorIndex vectorIndex, IndexSubspaceMagic magic) {
-        DirectorySubspace indexSubspace = vectorIndex.subspace();
-        byte[] prefix = indexSubspace.pack(Tuple.from(magic.getValue()));
+    private boolean hasAnyKey(byte[] prefix) {
         try (Transaction tr = context.getTransactionManager().create()) {
             List<KeyValue> result = tr.getRange(
                     KeySelector.firstGreaterOrEqual(prefix),

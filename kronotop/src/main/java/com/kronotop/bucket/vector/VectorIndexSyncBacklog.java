@@ -21,13 +21,11 @@ import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.Context;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketService;
-import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.VectorIndex;
-import com.kronotop.bucket.index.VectorIndexMaintainer;
+import com.kronotop.bucket.index.VectorIndexKeys;
 import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,7 +67,7 @@ public final class VectorIndexSyncBacklog {
         Path indexDir = VectorGraphIndexGroup.resolveIndexDir(dataDir, metadata, indexId);
         DirectorySubspace indexSubspace = vectorIndex.subspace();
 
-        byte[] flushedGraphsRange = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.GRAPH_FLUSHED.getValue()));
+        byte[] flushedGraphsRange = VectorIndexKeys.graphsFlushedPrefix(indexSubspace);
         KeySelector begin = KeySelector.firstGreaterOrEqual(flushedGraphsRange);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(flushedGraphsRange));
         int queued = 0;
@@ -81,9 +79,9 @@ public final class VectorIndexSyncBacklog {
                 List<ObjectId> graphIds = new ArrayList<>(page.size());
                 List<CompletableFuture<byte[]>> syncedKeys = new ArrayList<>(page.size());
                 for (KeyValue kv : page) {
-                    ObjectId graphId = new ObjectId(indexSubspace.unpack(kv.getKey()).getBytes(1));
+                    ObjectId graphId = VectorIndexKeys.graphId(indexSubspace, kv.getKey());
                     graphIds.add(graphId);
-                    syncedKeys.add(tr.get(VectorIndexMaintainer.graphSyncedKey(indexSubspace, graphId)));
+                    syncedKeys.add(tr.get(VectorIndexKeys.graphSyncedKey(indexSubspace, graphId)));
                 }
                 for (int i = 0; i < graphIds.size(); i++) {
                     if (syncedKeys.get(i).join() == null) {

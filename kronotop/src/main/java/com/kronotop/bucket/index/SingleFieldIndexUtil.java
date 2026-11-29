@@ -84,17 +84,7 @@ public class SingleFieldIndexUtil {
         }
 
         int shardId = metadata.shards().get(ThreadLocalRandom.current().nextInt(metadata.shards().size()));
-
-        IndexBoundaryTask task = new IndexBoundaryTask(metadata.namespace(), metadata.name(), definition.id(), shardId);
-        byte[] encoded = JSONUtil.writeValueAsBytes(task);
-
-        DirectorySubspace taskSubspace = IndexTaskUtil.openTasksSubspace(tx.context(), shardId);
-        int userVersion = tx.getAndIncreaseUserVersion();
-        TaskStorage.create(tx.tr(), userVersion, taskSubspace, encoded);
-        IndexTaskUtil.setBackPointer(tx.tr(), indexSubspace, userVersion, shardId);
-
-        BucketMetadataUtil.publishBucketMetadataUpdatedEvent(tx, metadata);
-
+        IndexTaskUtil.scheduleBoundaryTask(tx, metadata, indexSubspace, definition.id(), shardId, IndexType.SINGLE_FIELD);
         return indexSubspace;
     }
 

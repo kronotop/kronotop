@@ -27,6 +27,7 @@ import com.kronotop.TransactionalContext;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketMetadataUtil;
 import com.kronotop.bucket.index.IndexSubspaceMagic;
+import com.kronotop.bucket.index.IndexType;
 import com.kronotop.bucket.index.IndexUtil;
 import com.kronotop.directory.KronotopDirectory;
 import com.kronotop.internal.JSONUtil;
@@ -218,5 +219,35 @@ public class IndexTaskUtil {
         setBackPointer(tx.tr(), indexSubspace, userVersion, shardId);
 
         TaskStorage.triggerWatchers(tx.tr(), taskSubspace);
+    }
+
+    /**
+     * Schedules the boundary task that starts the background build of a new index, then publishes the
+     * bucket metadata update.
+     *
+     * @param tx            the transactional context
+     * @param metadata      the bucket metadata
+     * @param indexSubspace the directory subspace of the index
+     * @param indexId       the unique identifier of the index
+     * @param shardId       the shard that runs the task
+     * @param indexType     the type of the index
+     */
+    public static void scheduleBoundaryTask(
+            TransactionalContext tx,
+            BucketMetadata metadata,
+            DirectorySubspace indexSubspace,
+            long indexId,
+            int shardId,
+            IndexType indexType
+    ) {
+        IndexBoundaryTask task = new IndexBoundaryTask(metadata.namespace(), metadata.name(), indexId, shardId, indexType);
+        byte[] encoded = JSONUtil.writeValueAsBytes(task);
+
+        DirectorySubspace taskSubspace = openTasksSubspace(tx.context(), shardId);
+        int userVersion = tx.getAndIncreaseUserVersion();
+        TaskStorage.create(tx.tr(), userVersion, taskSubspace, encoded);
+        setBackPointer(tx.tr(), indexSubspace, userVersion, shardId);
+
+        BucketMetadataUtil.publishBucketMetadataUpdatedEvent(tx, metadata);
     }
 }

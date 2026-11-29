@@ -23,7 +23,6 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.KronotopException;
 import com.kronotop.TransactionalContext;
 import com.kronotop.bucket.BucketMetadata;
-import com.kronotop.bucket.BucketMetadataMagic;
 import com.kronotop.bucket.BucketMetadataUtil;
 import com.kronotop.bucket.VectorFieldValidationException;
 import com.kronotop.bucket.index.maintenance.*;
@@ -90,17 +89,7 @@ public class VectorIndexUtil {
 
         // Vector indexes require single-shard buckets, so schedule the boundary task there.
         int shardId = metadata.shards().getFirst();
-
-        IndexBoundaryTask task = new IndexBoundaryTask(metadata.namespace(), metadata.name(), definition.id(), shardId, IndexType.VECTOR);
-        byte[] encoded = JSONUtil.writeValueAsBytes(task);
-
-        DirectorySubspace taskSubspace = IndexTaskUtil.openTasksSubspace(tx.context(), shardId);
-        int userVersion = tx.getAndIncreaseUserVersion();
-        TaskStorage.create(tx.tr(), userVersion, taskSubspace, encoded);
-        IndexTaskUtil.setBackPointer(tx.tr(), indexSubspace, userVersion, shardId);
-
-        BucketMetadataUtil.publishBucketMetadataUpdatedEvent(tx, metadata);
-
+        IndexTaskUtil.scheduleBoundaryTask(tx, metadata, indexSubspace, definition.id(), shardId, IndexType.VECTOR);
         return indexSubspace;
     }
 
@@ -112,14 +101,12 @@ public class VectorIndexUtil {
      * @return deserialized vector index definition
      */
     public static VectorIndexDefinition loadIndexDefinition(ReadTransaction tr, DirectorySubspace indexSubspace) {
-        byte[] key = indexSubspace.pack(BucketMetadataMagic.VECTOR_INDEX_DEFINITION.getValue());
-        byte[] value = tr.get(key).join();
+        byte[] value = tr.get(VectorIndexKeys.definitionKey(indexSubspace)).join();
         return JSONUtil.readValue(value, VectorIndexDefinition.class);
     }
 
     private static void saveIndexDefinition(Transaction tr, VectorIndexDefinition definition, DirectorySubspace indexSubspace) {
-        byte[] key = indexSubspace.pack(BucketMetadataMagic.VECTOR_INDEX_DEFINITION.getValue());
-        tr.set(key, JSONUtil.writeValueAsBytes(definition));
+        tr.set(VectorIndexKeys.definitionKey(indexSubspace), JSONUtil.writeValueAsBytes(definition));
     }
 
     /**
@@ -146,8 +133,7 @@ public class VectorIndexUtil {
     public static void clear(Transaction tr, DirectorySubspace bucketMetadataSubspace, String name) {
         DirectorySubspace indexSubspace = IndexUtil.open(tr, bucketMetadataSubspace, name);
 
-        byte[] indexDefinitionKey = indexSubspace.pack(BucketMetadataMagic.VECTOR_INDEX_DEFINITION.getValue());
-        tr.clear(indexDefinitionKey);
+        tr.clear(VectorIndexKeys.definitionKey(indexSubspace));
 
         bucketMetadataSubspace.remove(tr, List.of(BucketMetadataUtil.INDEXES_DIRECTORY, name)).join();
         BucketMetadataUtil.increaseVersion(tr, bucketMetadataSubspace, POSITIVE_DELTA_ONE);
