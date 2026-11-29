@@ -161,12 +161,7 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     private SelectorPair buildAllEqSelectors(DirectorySubspace indexSubspace, List<Object> eqValues) {
-        Object[] items = new Object[eqValues.size() + 1];
-        items[0] = IndexSubspaceMagic.ENTRIES.getValue();
-        for (int i = 0; i < eqValues.size(); i++) {
-            items[i + 1] = eqValues.get(i);
-        }
-        byte[] prefix = indexSubspace.pack(Tuple.from(items));
+        byte[] prefix = CompoundIndexKeys.entryPrefix(indexSubspace, eqValues);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
         return new SelectorPair(begin, end);
@@ -180,24 +175,11 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
             Collation collation,
             CollatorCache collatorCache) {
 
-        // Build EQ prefix
-        Object[] eqItems = new Object[eqValues.size() + 1];
-        eqItems[0] = IndexSubspaceMagic.ENTRIES.getValue();
-        for (int i = 0; i < eqValues.size(); i++) {
-            eqItems[i + 1] = eqValues.get(i);
-        }
-        byte[] eqPrefix = indexSubspace.pack(Tuple.from(eqItems));
+        byte[] eqPrefix = CompoundIndexKeys.entryPrefix(indexSubspace, eqValues);
 
-        // Find lower bound (GT/GTE) and upper bound (LT/LTE)
-        CompoundIndexScanFilter lowerFilter = null;
-        CompoundIndexScanFilter upperFilter = null;
-        for (CompoundIndexScanFilter rf : rangeFilters) {
-            if (rf.op() == Operator.GT || rf.op() == Operator.GTE) {
-                lowerFilter = rf;
-            } else if (rf.op() == Operator.LT || rf.op() == Operator.LTE) {
-                upperFilter = rf;
-            }
-        }
+        RangeBounds bounds = findRangeBounds(rangeFilters);
+        CompoundIndexScanFilter lowerFilter = bounds.lower();
+        CompoundIndexScanFilter upperFilter = bounds.upper();
 
         KeySelector begin;
         if (lowerFilter != null) {
@@ -294,18 +276,40 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
         BqlValue resolved = filter.operand().resolve(parameters);
         Object val = SelectorCalculator.extractIndexValueFromBqlValue(resolved, filter.bsonType());
         val = IndexMaintainer.applyCollation(val, collation, collatorCache);
-        Object[] items = new Object[eqValues.size() + 2];
-        items[0] = IndexSubspaceMagic.ENTRIES.getValue();
-        for (int i = 0; i < eqValues.size(); i++) {
-            items[i + 1] = eqValues.get(i);
+        List<Object> values = new ArrayList<>(eqValues.size() + 1);
+        values.addAll(eqValues);
+        values.add(val);
+        return CompoundIndexKeys.entryPrefix(indexSubspace, values);
+    }
+
+    /**
+     * Returns the lower (GT/GTE) and upper (LT/LTE) bound filters of the given range filters.
+     *
+     * @param rangeFilters the non-EQ filters of a compound index scan
+     * @return the bounds; a missing bound is {@code null}
+     */
+    static RangeBounds findRangeBounds(List<CompoundIndexScanFilter> rangeFilters) {
+        CompoundIndexScanFilter lower = null;
+        CompoundIndexScanFilter upper = null;
+        for (CompoundIndexScanFilter rf : rangeFilters) {
+            if (rf.op() == Operator.GT || rf.op() == Operator.GTE) {
+                lower = rf;
+            } else if (rf.op() == Operator.LT || rf.op() == Operator.LTE) {
+                upper = rf;
+            }
         }
-        items[items.length - 1] = val;
-        return indexSubspace.pack(Tuple.from(items));
+        return new RangeBounds(lower, upper);
     }
 
     /**
      * A single filter within a compound index scan.
      */
     public record CompoundIndexScanFilter(String selector, Operator op, Operand operand, BsonType bsonType) {
+    }
+
+    /**
+     * Holds the lower and upper bound filters of a compound index range scan.
+     */
+    record RangeBounds(CompoundIndexScanFilter lower, CompoundIndexScanFilter upper) {
     }
 }

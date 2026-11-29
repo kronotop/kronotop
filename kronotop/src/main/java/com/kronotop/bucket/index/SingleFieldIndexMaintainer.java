@@ -193,7 +193,7 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             DirectorySubspace indexSubspace,
             DirectorySubspace metadataSubspace
     ) {
-        byte[] prefix = SingleFieldIndexKeys.backPointerPrefix(indexSubspace, objectId);
+        byte[] prefix = IndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
@@ -227,7 +227,7 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             byte[] indexEntry,
             DirectorySubspace indexSubspace
     ) {
-        byte[] prefix = SingleFieldIndexKeys.backPointerPrefix(indexSubspace, objectId);
+        byte[] prefix = IndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 

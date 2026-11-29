@@ -51,16 +51,6 @@ public final class SingleFieldIndexKeys {
     }
 
     /**
-     * Returns the prefix shared by all entries of the index.
-     *
-     * @param subspace the index's directory subspace
-     * @return the packed {@code (ENTRIES)} prefix
-     */
-    public static byte[] entriesPrefix(DirectorySubspace subspace) {
-        return subspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue()));
-    }
-
-    /**
      * Returns the back pointer key that maps an ObjectId to one of its encoded values.
      *
      * @param subspace the index's directory subspace
@@ -70,16 +60,5 @@ public final class SingleFieldIndexKeys {
      */
     public static byte[] backPointerKey(DirectorySubspace subspace, byte[] objectId, Object value) {
         return subspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId, value));
-    }
-
-    /**
-     * Returns the prefix shared by all back pointers of an ObjectId.
-     *
-     * @param subspace the index's directory subspace
-     * @param objectId the document's ObjectId as bytes
-     * @return the packed {@code (BACK_POINTER, objectId)} prefix
-     */
-    public static byte[] backPointerPrefix(DirectorySubspace subspace, byte[] objectId) {
-        return subspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId));
     }
 }

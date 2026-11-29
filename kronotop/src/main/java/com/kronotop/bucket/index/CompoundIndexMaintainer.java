@@ -31,6 +31,7 @@ import org.bson.types.ObjectId;
 
 import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.function.Function;
 
 /**
  * Maintains compound indexes in FoundationDB.
@@ -44,30 +45,19 @@ import java.util.*;
 public final class CompoundIndexMaintainer extends IndexMaintainer {
 
     /**
-     * Builds the value tuple shared by every entry with these field values, regardless of ObjectId:
-     * (ENTRIES, val1, ..., valN). ObjectId values become their byte representation and each value is
-     * collation-encoded, so the tuple matches exactly what {@link #buildEntryTuple} stores minus the
-     * trailing ObjectId. This is the prefix a uniqueness check reads over.
+     * Encodes raw field values into the form stored in index keys: ObjectId values become their byte
+     * representation, and String values are replaced by their collation key. Entry writes and
+     * uniqueness checks both use this method, so they always encode the same way.
      */
-    private static Tuple buildValueTuple(List<Object> fieldValues, Collation collation, CollatorCache collatorCache) {
-        Object[] items = new Object[fieldValues.size() + 1];
-        items[0] = IndexSubspaceMagic.ENTRIES.getValue();
-        for (int i = 0; i < fieldValues.size(); i++) {
-            Object val = fieldValues.get(i);
+    private static List<Object> encodeFieldValues(List<Object> fieldValues, Collation collation, CollatorCache collatorCache) {
+        List<Object> encoded = new ArrayList<>(fieldValues.size());
+        for (Object val : fieldValues) {
             if (val instanceof ObjectId oid) {
                 val = oid.toByteArray();
             }
-            val = applyCollation(val, collation, collatorCache);
-            items[i + 1] = val;
+            encoded.add(applyCollation(val, collation, collatorCache));
         }
-        return Tuple.from(items);
-    }
-
-    /**
-     * Builds the entry key tuple: (ENTRIES, val1, ..., valN, objectId).
-     */
-    private static Tuple buildEntryTuple(List<Object> fieldValues, byte[] objectId, Collation collation, CollatorCache collatorCache) {
-        return buildValueTuple(fieldValues, collation, collatorCache).add(objectId);
+        return encoded;
     }
 
     /**
@@ -88,25 +78,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             CollatorCache collatorCache
     ) {
         Collation collation = resolveCollation(compoundIndex.definition(), metadata);
-        return compoundIndex.subspace().pack(buildValueTuple(fieldValues, collation, collatorCache));
-    }
-
-    /**
-     * Builds the back pointer key tuple: (BACK_POINTER, objectId, val1, ..., valN).
-     */
-    private static Tuple buildBackPointerTuple(List<Object> fieldValues, byte[] objectId, Collation collation, CollatorCache collatorCache) {
-        Object[] items = new Object[fieldValues.size() + 2];
-        items[0] = IndexSubspaceMagic.BACK_POINTER.getValue();
-        items[1] = objectId;
-        for (int i = 0; i < fieldValues.size(); i++) {
-            Object val = fieldValues.get(i);
-            if (val instanceof ObjectId oid) {
-                val = oid.toByteArray();
-            }
-            val = applyCollation(val, collation, collatorCache);
-            items[i + 2] = val;
-        }
-        return Tuple.from(items);
+        return CompoundIndexKeys.entryPrefix(compoundIndex.subspace(), encodeFieldValues(fieldValues, collation, collatorCache));
     }
 
     /**
@@ -130,15 +102,12 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             CollatorCache collatorCache
     ) {
         Collation collation = resolveCollation(compoundIndex.definition(), metadata);
-        Tuple entryTuple = buildEntryTuple(fieldValues, objectId, collation, collatorCache);
-        byte[] key = compoundIndex.subspace().pack(entryTuple);
-        tr.set(key, indexEntry);
+        List<Object> encoded = encodeFieldValues(fieldValues, collation, collatorCache);
+        tr.set(CompoundIndexKeys.entryKey(compoundIndex.subspace(), encoded, objectId), indexEntry);
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), compoundIndex.definition().id(), 1);
 
-        Tuple backPointerTuple = buildBackPointerTuple(fieldValues, objectId, collation, collatorCache);
-        byte[] backPointer = compoundIndex.subspace().pack(backPointerTuple);
-        tr.set(backPointer, NULL_VALUE);
+        tr.set(CompoundIndexKeys.backPointerKey(compoundIndex.subspace(), objectId, encoded), NULL_VALUE);
     }
 
     /**
@@ -163,17 +132,8 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             byte[] entryMetadata,
             CollatorCache collatorCache
     ) {
-        Collation collation = resolveCollation(compoundIndex.definition(), metadata);
-        Tuple entryTuple = buildEntryTuple(fieldValues, objectId, collation, collatorCache);
-        byte[] key = compoundIndex.subspace().pack(entryTuple);
         IndexEntry indexEntry = new IndexEntry(shardId, entryMetadata);
-        tr.set(key, indexEntry.encode());
-
-        IndexUtil.mutateCardinality(tr, metadata.subspace(), compoundIndex.definition().id(), 1);
-
-        Tuple backPointerTuple = buildBackPointerTuple(fieldValues, objectId, collation, collatorCache);
-        byte[] backPointer = compoundIndex.subspace().pack(backPointerTuple);
-        tr.set(backPointer, NULL_VALUE);
+        setEntry(tr, compoundIndex, metadata, fieldValues, objectId, indexEntry.encode(), collatorCache);
     }
 
     /**
@@ -182,13 +142,8 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
      * Entry layout: (ENTRIES, val1, ..., valN, objectId)
      */
     private static byte[] rebuildEntryKey(DirectorySubspace indexSubspace, Tuple backPointerTuple, byte[] objectId, int fieldCount) {
-        Object[] entryItems = new Object[fieldCount + 2];
-        entryItems[0] = IndexSubspaceMagic.ENTRIES.getValue();
-        for (int i = 0; i < fieldCount; i++) {
-            entryItems[i + 1] = backPointerTuple.get(2 + i);
-        }
-        entryItems[fieldCount + 1] = objectId;
-        return indexSubspace.pack(Tuple.from(entryItems));
+        List<Object> values = backPointerTuple.getItems().subList(2, 2 + fieldCount);
+        return CompoundIndexKeys.entryKey(indexSubspace, values, objectId);
     }
 
     /**
@@ -207,7 +162,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             DirectorySubspace indexSubspace,
             DirectorySubspace metadataSubspace
     ) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId));
+        byte[] prefix = IndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
@@ -240,7 +195,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             DirectorySubspace indexSubspace,
             int fieldCount
     ) {
-        byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectId));
+        byte[] prefix = IndexKeys.backPointerPrefix(indexSubspace, objectId);
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
@@ -262,27 +217,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
      * @return list of value combinations; an empty list means the index should be skipped for this document
      */
     public static List<List<Object>> extractFieldValues(CompoundIndex compoundIndex, BsonDocument document, boolean strictTypes) {
-        List<CompoundIndexField> fields = compoundIndex.definition().fields();
-        Object[] baseValues = new Object[fields.size()];
-        int multiKeyFieldIndex = -1;
-        Set<Object> multiKeyValues = null;
-
-        for (int f = 0; f < fields.size(); f++) {
-            CompoundIndexField field = fields.get(f);
-            BsonValue bsonValue = SelectorMatcher.match(field.selector(), document);
-            FieldResult result = processFieldValue(compoundIndex, field, bsonValue, strictTypes);
-            if (result == null) {
-                return List.of();
-            }
-            if (result.isMultiKey) {
-                multiKeyFieldIndex = f;
-                multiKeyValues = result.multiKeyValues;
-            } else {
-                baseValues[f] = result.singleValue;
-            }
-        }
-
-        return buildCombinations(baseValues, multiKeyFieldIndex, multiKeyValues);
+        return extractFieldValues(compoundIndex, selector -> SelectorMatcher.match(selector, document), strictTypes);
     }
 
     /**
@@ -295,6 +230,15 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
      * @return list of value combinations; an empty list means the index should be skipped for this document
      */
     public static List<List<Object>> extractFieldValues(CompoundIndex compoundIndex, ByteBuffer document, boolean strictTypes) {
+        return extractFieldValues(compoundIndex, selector -> {
+            BsonValue bsonValue = SelectorMatcher.match(selector, document);
+            document.rewind();
+            return bsonValue;
+        }, strictTypes);
+    }
+
+    // The public overloads differ only in how they read a field value, so they pass it in as matcher.
+    private static List<List<Object>> extractFieldValues(CompoundIndex compoundIndex, Function<String, BsonValue> matcher, boolean strictTypes) {
         List<CompoundIndexField> fields = compoundIndex.definition().fields();
         Object[] baseValues = new Object[fields.size()];
         int multiKeyFieldIndex = -1;
@@ -302,8 +246,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
 
         for (int f = 0; f < fields.size(); f++) {
             CompoundIndexField field = fields.get(f);
-            BsonValue bsonValue = SelectorMatcher.match(field.selector(), document);
-            document.rewind();
+            BsonValue bsonValue = matcher.apply(field.selector());
             FieldResult result = processFieldValue(compoundIndex, field, bsonValue, strictTypes);
             if (result == null) {
                 return List.of();

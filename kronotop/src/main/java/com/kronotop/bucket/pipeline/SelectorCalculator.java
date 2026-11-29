@@ -26,6 +26,7 @@ import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.NumericWidening;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.SortDirection;
+import com.kronotop.bucket.index.IndexKeys;
 import com.kronotop.bucket.index.IndexMaintainer;
 import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.PrimaryIndex;
@@ -134,7 +135,7 @@ class SelectorCalculator {
      * @return the begin and end selectors
      */
     private static SelectorPair calculateFullScanSelectors(FullScanContext ctx) {
-        byte[] basePrefix = SingleFieldIndexKeys.entriesPrefix(ctx.indexSubspace());
+        byte[] basePrefix = IndexKeys.entriesPrefix(ctx.indexSubspace());
         KeySelector beginSelector;
         KeySelector endSelector;
 
@@ -236,20 +237,20 @@ class SelectorCalculator {
             }
             case LT -> {
                 // LT: start at the first index entry, end before the first entry with this value
-                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(indexKey);
                 yield new SelectorPair(begin, end);
             }
             case LTE -> {
                 // LTE: start at the first index entry, end after the last entry with this value
-                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(endKey);
                 yield new SelectorPair(begin, end);
             }
             case NE -> {
                 // NE needs two ranges, so scan the whole index and filter
-                KeySelector begin = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
+                KeySelector begin = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
                 KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
                 yield new SelectorPair(begin, end);
             }
@@ -261,7 +262,7 @@ class SelectorCalculator {
      * Returns the first key after all index entries.
      */
     private static byte[] createIndexEntriesBoundary(DirectorySubspace indexSubspace) {
-        byte[] prefix = SingleFieldIndexKeys.entriesPrefix(indexSubspace);
+        byte[] prefix = IndexKeys.entriesPrefix(indexSubspace);
         return ByteArrayUtil.strinc(prefix);
     }
 
@@ -362,7 +363,7 @@ class SelectorCalculator {
                 beginSelector = KeySelector.firstGreaterThan(endKey);
             }
         } else {
-            beginSelector = KeySelector.firstGreaterOrEqual(SingleFieldIndexKeys.entriesPrefix(indexSubspace));
+            beginSelector = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
         }
 
         // Upper bound

@@ -92,7 +92,7 @@ public class IndexAnalyzeRoutine extends AbstractIndexMaintenanceRoutine {
     private List<Object> aggregateKeysFromIndex(IndexHolder<?> index, int limit, boolean reverse) {
         List<Object> indexedValues = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] prefix = index.subspace().pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue()));
+            byte[] prefix = IndexKeys.entriesPrefix(index.subspace());
             KeySelector begin = KeySelector.firstGreaterThan(prefix);
             KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
             for (KeyValue keyValue : tr.snapshot().getRange(begin, end, limit, reverse)) {
@@ -108,8 +108,8 @@ public class IndexAnalyzeRoutine extends AbstractIndexMaintenanceRoutine {
      * Aggregates index keys around a specific ObjectId pivot using the BACK_POINTER subspace.
      */
     private List<Object> aggregateKeysAroundPivot(IndexHolder<?> index, byte[] objectIdPivot, int limit, boolean reverse) {
-        byte[] beginPrefix = index.subspace().pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectIdPivot));
-        byte[] endPrefix = index.subspace().pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue()));
+        byte[] beginPrefix = IndexKeys.backPointerPrefix(index.subspace(), objectIdPivot);
+        byte[] endPrefix = IndexKeys.backPointersPrefix(index.subspace());
         List<Object> indexedValues = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             KeySelector begin = KeySelector.firstGreaterThan(beginPrefix);

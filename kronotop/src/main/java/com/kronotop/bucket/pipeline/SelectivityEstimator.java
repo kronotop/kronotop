@@ -234,16 +234,9 @@ public class SelectivityEstimator {
             return new IndexSelectivity(estimation, index);
         }
 
-        // Find lower/upper range filters
-        CompoundIndexScanFilter lowerFilter = null;
-        CompoundIndexScanFilter upperFilter = null;
-        for (CompoundIndexScanFilter rf : rangeFilters) {
-            if (rf.op() == Operator.GT || rf.op() == Operator.GTE) {
-                lowerFilter = rf;
-            } else if (rf.op() == Operator.LT || rf.op() == Operator.LTE) {
-                upperFilter = rf;
-            }
-        }
+        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(rangeFilters);
+        CompoundIndexScanFilter lowerFilter = bounds.lower();
+        CompoundIndexScanFilter upperFilter = bounds.upper();
 
         if (lowerFilter != null && upperFilter != null) {
             // Two-sided range

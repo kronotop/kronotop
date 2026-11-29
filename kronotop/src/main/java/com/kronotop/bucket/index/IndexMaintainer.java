@@ -20,7 +20,6 @@ import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
@@ -81,7 +80,7 @@ public class IndexMaintainer {
         // Dispatch all point requests without awaiting so the client pipelines them.
         List<CompletableFuture<List<KeyValue>>> futures = new ArrayList<>(objectIds.size());
         for (byte[] objectIdBytes : objectIds) {
-            byte[] prefix = indexSubspace.pack(Tuple.from(IndexSubspaceMagic.BACK_POINTER.getValue(), objectIdBytes));
+            byte[] prefix = IndexKeys.backPointerPrefix(indexSubspace, objectIdBytes);
             futures.add(tr.getRange(prefix, ByteArrayUtil.strinc(prefix), 1).asList());
         }
 
