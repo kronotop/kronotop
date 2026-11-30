@@ -16,8 +16,12 @@
 package com.kronotop.bucket.pipeline;
 
 import com.apple.foundationdb.tuple.Tuple;
+import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
+import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.IndexMaintainer;
+import com.kronotop.bucket.index.IndexValueCodec;
 import com.kronotop.bucket.index.IndexStatistics;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.statistics.Histogram;
@@ -218,8 +222,7 @@ public class SelectivityEstimator {
 
         for (CompoundIndexScanFilter filter : node.filters()) {
             if (filter.op() == Operator.EQ) {
-                BqlValue resolved = filter.operand().resolve(parameters);
-                eqValues.add(SelectorCalculator.extractIndexValueFromBqlValue(resolved));
+                eqValues.add(compoundKeyValue(ctx, def, filter, parameters));
             } else {
                 rangeFilters.add(filter);
             }
@@ -234,21 +237,21 @@ public class SelectivityEstimator {
             return new IndexSelectivity(estimation, index);
         }
 
-        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(rangeFilters);
+        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(def, rangeFilters);
         CompoundIndexScanFilter lowerFilter = bounds.lower();
         CompoundIndexScanFilter upperFilter = bounds.upper();
 
         if (lowerFilter != null && upperFilter != null) {
             // Two-sided range
-            BsonBinary lowerKey = packCompositeKey(eqValues, lowerFilter, parameters);
-            BsonBinary upperKey = packCompositeKey(eqValues, upperFilter, parameters);
+            BsonBinary lowerKey = packCompositeKey(ctx, def, eqValues, lowerFilter, parameters);
+            BsonBinary upperKey = packCompositeKey(ctx, def, eqValues, upperFilter, parameters);
             double estimation = estimateRange(histogram, lowerKey, upperKey, N);
             return new IndexSelectivity(estimation, index);
         }
 
         // One-sided range
         CompoundIndexScanFilter rangeFilter = (lowerFilter != null) ? lowerFilter : upperFilter;
-        BsonBinary compositeKey = packCompositeKey(eqValues, rangeFilter, parameters);
+        BsonBinary compositeKey = packCompositeKey(ctx, def, eqValues, rangeFilter, parameters);
         double p = calculatePercentile(histogram, compositeKey);
 
         double estimation = switch (rangeFilter.op()) {
@@ -265,18 +268,31 @@ public class SelectivityEstimator {
      * mirroring the format used by CompoundAnalyzeStrategy.extractKey().
      */
     private static BsonBinary packCompositeKey(
+            PlannerContext ctx,
+            CompoundIndexDefinition def,
             List<Object> eqValues,
             CompoundIndexScanFilter rangeFilter,
             List<BqlValue> parameters
     ) {
-        BqlValue resolved = rangeFilter.operand().resolve(parameters);
-        Object rangeValue = SelectorCalculator.extractIndexValueFromBqlValue(resolved);
+        Object rangeValue = compoundKeyValue(ctx, def, rangeFilter, parameters);
         Object[] parts = new Object[eqValues.size() + 1];
         for (int i = 0; i < eqValues.size(); i++) {
             parts[i] = eqValues.get(i);
         }
         parts[parts.length - 1] = rangeValue;
         return new BsonBinary(Tuple.from(parts).pack());
+    }
+
+    /**
+     * Returns the operand of a filter as it is stored in the keys of the given compound index.
+     */
+    private static Object compoundKeyValue(PlannerContext ctx, CompoundIndexDefinition def,
+                                           CompoundIndexScanFilter filter, List<BqlValue> parameters) {
+        BqlValue resolved = filter.operand().resolve(parameters);
+        CompoundIndexField field = def.field(filter.selector());
+        Collation collation = IndexMaintainer.resolveCollation(def, ctx.getMetadata());
+        return IndexValueCodec.encode(SelectorCalculator.extractIndexValueFromBqlValue(resolved),
+                field.sortDirection(), field.nullPosition(), collation, ctx.getCollatorCache());
     }
 
     /**

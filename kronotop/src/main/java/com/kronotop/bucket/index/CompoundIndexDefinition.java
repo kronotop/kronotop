@@ -78,6 +78,22 @@ public record CompoundIndexDefinition(long id, String name, List<CompoundIndexFi
         return new CompoundIndexDefinition(id, name, fields, status, collation, unique);
     }
 
+    /**
+     * Returns the index field with the given selector.
+     *
+     * @param selector the document field path in dot notation
+     * @return the matching field
+     * @throws IllegalStateException if the index has no field with this selector
+     */
+    public CompoundIndexField field(String selector) {
+        for (CompoundIndexField field : fields) {
+            if (field.selector().equals(selector)) {
+                return field;
+            }
+        }
+        throw new IllegalStateException("Selector '" + selector + "' not found in compound index '" + name + "'");
+    }
+
     @Override
     public CompoundIndexDefinition updateStatus(IndexStatus status) {
         if (status != IndexStatus.DROPPED && status() == IndexStatus.DROPPED) {

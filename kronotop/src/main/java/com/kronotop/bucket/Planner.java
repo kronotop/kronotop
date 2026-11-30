@@ -58,16 +58,19 @@ public class Planner {
     private final Optimizer optimizer = new Optimizer();
     private final PlanCache planCache;
     private final BucketMetrics metrics;
+    private final CollatorCache collatorCache;
 
     /**
      * Creates a new Planner with the specified plan cache.
      *
-     * @param planCache the cache for storing and retrieving compiled plans
-     * @param metrics   the counters for plan cache hits and misses
+     * @param planCache     the cache for storing and retrieving compiled plans
+     * @param metrics       the counters for plan cache hits and misses
+     * @param collatorCache the collator cache that builds collation keys during planning
      */
-    public Planner(PlanCache planCache, BucketMetrics metrics) {
+    public Planner(PlanCache planCache, BucketMetrics metrics, CollatorCache collatorCache) {
         this.planCache = planCache;
         this.metrics = metrics;
+        this.collatorCache = collatorCache;
     }
 
     /**
@@ -139,6 +142,7 @@ public class Planner {
         }
 
         PlannerContext ctx = new PlannerContext(metadata);
+        ctx.setCollatorCache(collatorCache);
         if (sortByField != null) {
             ctx.setSortByField(sortByField);
         }

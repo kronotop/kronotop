@@ -25,6 +25,7 @@ import com.kronotop.bucket.bql.ast.BinaryVal;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.index.IndexMaintainer;
+import com.kronotop.bucket.index.IndexValueCodec;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.planner.Operator;
 
@@ -81,7 +82,8 @@ public class IndexScanNode extends AbstractScanNode implements ScanNode {
             IndexScanResult scanResult = ctx.env().documentRetriever().extractFromIndexScanWithValue(setup.indexSubspace(), indexEntry);
             DocumentLocation location = scanResult.location();
             lastKey = indexEntry.getKey();
-            BqlValue indexValue = createBqlValueFromIndexValue(scanResult.rawIndexValue(), index.bsonType(), collation);
+            Object rawIndexValue = IndexValueCodec.decode(scanResult.rawIndexValue(), index.sortDirection(), index.nullPosition());
+            BqlValue indexValue = createBqlValueFromIndexValue(rawIndexValue, index.bsonType(), collation);
             if (effectivePredicate.test(indexValue, parameters)) {
                 location.setIndexKey(lastKey);
                 sink.append(location);

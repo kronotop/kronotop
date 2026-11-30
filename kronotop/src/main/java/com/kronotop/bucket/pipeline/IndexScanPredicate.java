@@ -48,6 +48,11 @@ public record IndexScanPredicate(int id, String selector, Operator op, Operand o
 
         BqlValue resolvedOperand = operand.resolve(parameters);
 
+        // A null or missing field is not equal to any value except null
+        if (bqlValue instanceof NullVal) {
+            return !(resolvedOperand instanceof NullVal);
+        }
+
         // NE
         return switch (resolvedOperand) {
             case StringVal(String expectedValue) -> {

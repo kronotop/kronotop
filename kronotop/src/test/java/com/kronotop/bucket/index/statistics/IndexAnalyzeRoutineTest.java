@@ -83,6 +83,37 @@ class IndexAnalyzeRoutineTest extends BaseBucketHandlerTest {
     }
 
     @Test
+    void shouldBuildHistogramForDescIndex() {
+        // Behavior: IndexAnalyzeRoutine builds a non-empty histogram for a DESC index on an INT32
+        // field that is created after 1000 documents are inserted.
+        SingleFieldIndexDefinition definition = SingleFieldIndexDefinition.create(
+                "test-index", "numeric", BsonType.INT32, SortDirection.DESC, NullPosition.LAST, false, IndexStatus.WAITING);
+
+        List<byte[]> documents = generateRandomDocumentsWithNumericContent("numeric", 1000);
+        insertDocumentsAndGetObjectIds(documents, 50);
+
+        createIndexThenWaitForReadiness(definition);
+
+        DirectorySubspace taskSubspace = IndexTaskUtil.openTasksSubspace(context, SHARD_ID);
+        IndexAnalyzeTask task = new IndexAnalyzeTask(TEST_NAMESPACE, TEST_BUCKET, definition.id(), SHARD_ID);
+        Versionstamp taskId = TaskStorage.create(context, taskSubspace, JSONUtil.writeValueAsBytes(task));
+
+        await().atMost(Duration.ofSeconds(30)).until(() -> {
+            try (Transaction tr = context.getTransactionManager().create()) {
+                return TaskStorage.getDefinition(tr, taskSubspace, taskId) == null;
+            }
+        });
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            BucketMetadata metadata = BucketMetadataUtil.open(context, tr, TEST_NAMESPACE, TEST_BUCKET);
+            byte[] key = IndexUtil.histogramKey(metadata.subspace(), definition.id());
+            byte[] value = tr.get(key).join();
+            List<HistogramBucket> histogram = HistogramCodec.decode(value);
+            assertFalse(histogram.isEmpty());
+        }
+    }
+
+    @Test
     void shouldIndexAnalyzeTaskFailedBecauseNoSuchBucket() {
         DirectorySubspace taskSubspace = IndexTaskUtil.openTasksSubspace(context, SHARD_ID);
         IndexAnalyzeTask task = new IndexAnalyzeTask(TEST_NAMESPACE, "non-existing-bucket", 12345, SHARD_ID);

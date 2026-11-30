@@ -20,6 +20,7 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 
 import java.util.Collections;
@@ -107,16 +108,23 @@ class FullScanContext extends ScanContext {
  * after that prefix.
  */
 class CompoundScanContext extends ScanContext {
+    private final CompoundIndexDefinition index;
     private final List<CompoundIndexScanNode.CompoundIndexScanFilter> filters;
     private final Collation collation;
     private final CollatorCache collatorCache;
 
-    public CompoundScanContext(DirectorySubspace subspace, List<CompoundIndexScanNode.CompoundIndexScanFilter> filters,
+    public CompoundScanContext(DirectorySubspace subspace, CompoundIndexDefinition index,
+                               List<CompoundIndexScanNode.CompoundIndexScanFilter> filters,
                                List<BqlValue> parameters, Collation collation, CollatorCache collatorCache) {
         super(subspace, parameters);
+        this.index = index;
         this.filters = filters;
         this.collation = collation;
         this.collatorCache = collatorCache;
+    }
+
+    public CompoundIndexDefinition index() {
+        return index;
     }
 
     public List<CompoundIndexScanNode.CompoundIndexScanFilter> filters() {

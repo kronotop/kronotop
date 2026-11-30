@@ -81,7 +81,7 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
         state.setScanReversed(shouldReverse);
         SelectorPair selectors = resolveSelectors(ctx, state,
                 () -> SelectorCalculator.calculate(
-                        new CompoundScanContext(indexSubspace, filters, parameters, collation, collatorCache)));
+                        new CompoundScanContext(indexSubspace, index, filters, parameters, collation, collatorCache)));
         AsyncIterable<KeyValue> indexEntries = getRange(tr, ctx, selectors.begin(), selectors.end(), state.getLimit(), shouldReverse);
 
         DocumentLocationSink sink = ctx.sinks().loadOrCreateDocumentLocationSink(id());
@@ -113,12 +113,9 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     private boolean getShouldReverseForCompoundIndex(QueryContext ctx) {
-        if (!ctx.options().isReverse()) {
-            return false;
-        }
         String sortByField = ctx.options().getSortByField();
         if (sortByField == null) {
-            return true;
+            return ctx.options().isReverse();
         }
 
         // If sortByField is an EQ filter field, all values are identical, so reversing is pointless
@@ -126,8 +123,12 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
             return false;
         }
 
-        // If sortByField is the natural sort field (first non-EQ field), reverse for DESC
-        return isFirstNonEqField(sortByField);
+        // If sortByField is the natural sort field (first non-EQ field), reverse when the query
+        // asks for the opposite of the field's own direction
+        if (isFirstNonEqField(sortByField)) {
+            return ctx.options().isReverse() != (index.field(sortByField).sortDirection() == SortDirection.DESC);
+        }
+        return false;
     }
 
     /**
@@ -162,19 +163,26 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     /**
-     * Returns the lower (GT/GTE) and upper (LT/LTE) bound filters of the given range filters.
+     * Returns the lower (GT/GTE) and upper (LT/LTE) bound filters of the given range filters, in
+     * the key order of the index. The filter of a DESC field comes back with its operator flipped,
+     * because a greater value has a smaller key in that field.
      *
+     * @param index        the compound index definition
      * @param rangeFilters the non-EQ filters of a compound index scan
      * @return the bounds; a missing bound is {@code null}
      */
-    static RangeBounds findRangeBounds(List<CompoundIndexScanFilter> rangeFilters) {
+    static RangeBounds findRangeBounds(CompoundIndexDefinition index, List<CompoundIndexScanFilter> rangeFilters) {
         CompoundIndexScanFilter lower = null;
         CompoundIndexScanFilter upper = null;
         for (CompoundIndexScanFilter rf : rangeFilters) {
-            if (rf.op() == Operator.GT || rf.op() == Operator.GTE) {
-                lower = rf;
-            } else if (rf.op() == Operator.LT || rf.op() == Operator.LTE) {
-                upper = rf;
+            Operator op = SelectorCalculator.keySpaceOperator(rf.op(), index.field(rf.selector()).sortDirection());
+            CompoundIndexScanFilter keyFilter = op == rf.op()
+                    ? rf
+                    : new CompoundIndexScanFilter(rf.selector(), op, rf.operand(), rf.bsonType());
+            if (op == Operator.GT || op == Operator.GTE) {
+                lower = keyFilter;
+            } else if (op == Operator.LT || op == Operator.LTE) {
+                upper = keyFilter;
             }
         }
         return new RangeBounds(lower, upper);
@@ -187,7 +195,7 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     /**
-     * Holds the lower and upper bound filters of a compound index range scan.
+     * Holds the lower and upper bound filters of a compound index range scan, in key order.
      */
     record RangeBounds(CompoundIndexScanFilter lower, CompoundIndexScanFilter upper) {
     }

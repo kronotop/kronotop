@@ -33,6 +33,43 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NeOperatorIntegrationTest extends BasePipelineTest {
     @Test
+    void shouldExcludeArrayWithNullElementWhenQueryingNotNull() {
+        // Behavior: Without an index, {'tags': {'$ne': null}} returns the document with tags
+        // [1, 2] and the one with an empty tags array. It does not return the document whose tags
+        // array has a null element, the document with null tags or the document without tags.
+        final String TEST_BUCKET_NAME = "test-bucket-ne-null-array-fullscan";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'tags': [1, null]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Bob', 'tags': [1, 2]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Carol', 'tags': null}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Dave'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Eve', 'tags': []}")
+        );
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'tags': {'$ne': null}}");
+        assertInstanceOf(FullScanNode.class, planWithParams.plan());
+        QueryContext ctx = new QueryContext(getSession(), metadata, QueryOptions.builder().build(), planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+
+        List<String> expectedResult = List.of(
+                "{\"name\": \"Bob\", \"tags\": [1, 2]}",
+                "{\"name\": \"Eve\", \"tags\": []}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
+
+    @Test
     void shouldHandleFullScanNodeWithNullValuesNe() {
         final String TEST_BUCKET_NAME = "test-bucket-fullscan-null-ne";
 

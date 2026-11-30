@@ -18,6 +18,7 @@ package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.CollatorCache;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -34,6 +35,7 @@ public class PlannerContext {
     private final BucketMetadata metadata;
     private String sortByField;
     private Collation collation;
+    private CollatorCache collatorCache;
 
     public PlannerContext(BucketMetadata metadata) {
         this.metadata = metadata;
@@ -61,6 +63,17 @@ public class PlannerContext {
 
     public void setCollation(Collation collation) {
         this.collation = collation;
+    }
+
+    /**
+     * Returns the collator cache that builds collation keys during planning, or null if none was set.
+     */
+    public CollatorCache getCollatorCache() {
+        return collatorCache;
+    }
+
+    public void setCollatorCache(CollatorCache collatorCache) {
+        this.collatorCache = collatorCache;
     }
 
     public int nextId() {

@@ -58,6 +58,7 @@ class SingleFieldAnalyzeStrategy implements IndexAnalyzeStrategy {
     public void filterBsonValues(IndexHolder<?> index, List<Object> values, TreeSet<BsonValue> target) {
         SingleFieldIndexDefinition def = (SingleFieldIndexDefinition) index.definition();
         for (Object value : values) {
+            value = IndexValueCodec.decode(value, def.sortDirection(), def.nullPosition());
             BsonValue bsonValue;
             if (def.bsonType() == BsonType.OBJECT_ID && value instanceof byte[] bytes) {
                 bsonValue = new BsonObjectId(new ObjectId(bytes));

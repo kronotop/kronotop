@@ -125,7 +125,7 @@ public class BucketService extends ShardOwnerService<BucketShard> implements Kro
         routing.registerHook(RoutingEventKind.INITIALIZE_SHARD, new InitializeBucketShardHook());
 
         this.bucketEventsWatcher = new BucketEventsWatcher(context, planCache);
-        this.planner = new Planner(planCache, metrics);
+        this.planner = new Planner(planCache, metrics, collatorCache);
         this.queryExecutor = new QueryExecutor(this);
         this.vectorFlushMaintainer = new VectorFlushMaintainer(context);
         this.vectorSyncMaintainer = new VectorSyncMaintainer(context);

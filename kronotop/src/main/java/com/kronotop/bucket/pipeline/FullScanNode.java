@@ -77,7 +77,7 @@ public class FullScanNode extends AbstractScanNode implements ScanNode {
         DirectorySubspace idIndexSubspace = indexRecord.subspace();
         ExecutionState state = ctx.getOrCreateExecutionState(id());
 
-        boolean shouldReverse = getShouldReverse(ctx, PrimaryIndex.SELECTOR);
+        boolean shouldReverse = getShouldReverse(ctx, index);
         state.setScanReversed(shouldReverse);
 
         SelectorPair selectors = resolveSelectors(ctx, state,

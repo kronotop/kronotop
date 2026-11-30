@@ -633,7 +633,7 @@ public class PipelineRewriter {
                 List<CompoundIndexScanNode.CompoundIndexScanFilter> scanFilters = new ArrayList<>();
                 for (PhysicalFilter filter : compoundScan.filters()) {
                     Operand wrappedOperand = wrapOperand(pipelineCtx, filter.id(), 0, filter.operand());
-                    BsonType bsonType = findCompoundFieldBsonType(definition, filter.selector());
+                    BsonType bsonType = definition.field(filter.selector()).bsonType();
                     scanFilters.add(new CompoundIndexScanNode.CompoundIndexScanFilter(
                             filter.selector(), filter.op(), wrappedOperand, bsonType));
                 }
@@ -672,15 +672,6 @@ public class PipelineRewriter {
             }
             default -> throw new IllegalStateException("Unexpected PhysicalNode: " + plan);
         };
-    }
-
-    private static BsonType findCompoundFieldBsonType(CompoundIndexDefinition definition, String selector) {
-        for (CompoundIndexField field : definition.fields()) {
-            if (field.selector().equals(selector)) {
-                return field.bsonType();
-            }
-        }
-        throw new IllegalStateException("Selector '" + selector + "' not found in compound index '" + definition.name() + "'");
     }
 
     /**

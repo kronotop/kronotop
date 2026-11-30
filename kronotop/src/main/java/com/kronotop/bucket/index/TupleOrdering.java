@@ -44,8 +44,19 @@ public class TupleOrdering {
         return nullPosition == NullPosition.FIRST;
     }
 
+    /**
+     * Returns whether apply leaves a value unchanged for the given ordering. This is true for ASC
+     * with nulls first, which is the order of a packed tuple, and when no ordering is given.
+     */
+    static boolean keepsValue(SortDirection direction, NullPosition nullPosition) {
+        if (direction == null || nullPosition == null) {
+            return true;
+        }
+        return direction == SortDirection.ASC && nullPosition == NullPosition.FIRST;
+    }
+
     public static Object apply(Object value, SortDirection direction, NullPosition nullPosition) {
-        if (direction == SortDirection.ASC && nullPosition == NullPosition.FIRST) {
+        if (keepsValue(direction, nullPosition)) {
             return value;
         }
 

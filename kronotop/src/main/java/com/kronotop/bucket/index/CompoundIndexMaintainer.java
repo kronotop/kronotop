@@ -27,7 +27,6 @@ import org.bson.BsonArray;
 import org.bson.BsonDocument;
 import org.bson.BsonNull;
 import org.bson.BsonValue;
-import org.bson.types.ObjectId;
 
 import java.nio.ByteBuffer;
 import java.util.*;
@@ -45,17 +44,20 @@ import java.util.function.Function;
 public final class CompoundIndexMaintainer extends IndexMaintainer {
 
     /**
-     * Encodes raw field values into the form stored in index keys: ObjectId values become their byte
-     * representation, and String values are replaced by their collation key. Entry writes and
-     * uniqueness checks both use this method, so they always encode the same way.
+     * Encodes raw field values into the form stored in the keys of the given index. Each value is
+     * encoded with the ordering of its own field. Entry writes and uniqueness checks both use this
+     * method, so they always encode the same way.
+     *
+     * @see IndexValueCodec#encode
      */
-    private static List<Object> encodeFieldValues(List<Object> fieldValues, Collation collation, CollatorCache collatorCache) {
+    private static List<Object> encodeFieldValues(CompoundIndex compoundIndex, BucketMetadata metadata,
+                                                  List<Object> fieldValues, CollatorCache collatorCache) {
+        Collation collation = resolveCollation(compoundIndex.definition(), metadata);
+        List<CompoundIndexField> fields = compoundIndex.definition().fields();
         List<Object> encoded = new ArrayList<>(fieldValues.size());
-        for (Object val : fieldValues) {
-            if (val instanceof ObjectId oid) {
-                val = oid.toByteArray();
-            }
-            encoded.add(applyCollation(val, collation, collatorCache));
+        for (int i = 0; i < fieldValues.size(); i++) {
+            CompoundIndexField field = fields.get(i);
+            encoded.add(IndexValueCodec.encode(fieldValues.get(i), field.sortDirection(), field.nullPosition(), collation, collatorCache));
         }
         return encoded;
     }
@@ -77,8 +79,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             List<Object> fieldValues,
             CollatorCache collatorCache
     ) {
-        Collation collation = resolveCollation(compoundIndex.definition(), metadata);
-        return CompoundIndexKeys.entryPrefix(compoundIndex.subspace(), encodeFieldValues(fieldValues, collation, collatorCache));
+        return CompoundIndexKeys.entryPrefix(compoundIndex.subspace(), encodeFieldValues(compoundIndex, metadata, fieldValues, collatorCache));
     }
 
     /**
@@ -101,8 +102,7 @@ public final class CompoundIndexMaintainer extends IndexMaintainer {
             byte[] indexEntry,
             CollatorCache collatorCache
     ) {
-        Collation collation = resolveCollation(compoundIndex.definition(), metadata);
-        List<Object> encoded = encodeFieldValues(fieldValues, collation, collatorCache);
+        List<Object> encoded = encodeFieldValues(compoundIndex, metadata, fieldValues, collatorCache);
         tr.set(CompoundIndexKeys.entryKey(compoundIndex.subspace(), encoded, objectId), indexEntry);
 
         IndexUtil.mutateCardinality(tr, metadata.subspace(), compoundIndex.definition().id(), 1);

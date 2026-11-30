@@ -20,9 +20,12 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.BaseHandlerTest;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.bql.ast.Int32Val;
 import com.kronotop.bucket.bql.ast.Int64Val;
+import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.index.*;
 import com.kronotop.bucket.index.statistics.Histogram;
 import com.kronotop.bucket.index.statistics.HistogramUtil;
@@ -1075,6 +1078,112 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         IndexScanNode scoreNode = new IndexScanNode(2, scoreIndex, scorePredicate);
 
         PlannerContext ctx = new PlannerContext(metadata);
+        PipelineNode selected = SelectivityEstimator.estimate(ctx, new PipelineContext(), List.of(compoundNode, scoreNode));
+
+        assertSame(compoundNode, selected);
+    }
+
+    @Test
+    void shouldEstimateCompoundRangeOnDescField() {
+        // Behavior: On a compound index whose range field is DESC, a GT filter covers the keys
+        // before the operand. With an EQ prefix on the first category, the compound scan gets a
+        // lower estimate than a wide single-field GT scan and is selected.
+        CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
+                "category_price_idx",
+                List.of(
+                        TestIndexDefinitions.compoundField("category", BsonType.INT32, false),
+                        new CompoundIndexField("price", BsonType.INT32, SortDirection.DESC, NullPosition.LAST, false)
+                ),
+                IndexStatus.WAITING);
+        SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
+        createIndexThenWaitForReadiness(compoundDef);
+        createIndexThenWaitForReadiness(scoreIndex);
+        BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
+
+        // Compound histogram keys hold the prices as they are stored in a DESC field
+        TreeSet<BsonValue> values = new TreeSet<>(BSONUtil::compareBsonValues);
+        for (int category = 1; category <= 10; category++) {
+            for (int price = 1; price <= 100; price++) {
+                Object encodedPrice = IndexValueCodec.encode((long) price, SortDirection.DESC, NullPosition.LAST, null, null);
+                values.add(new BsonBinary(Tuple.from((long) category, encodedPrice).pack()));
+            }
+        }
+        Map<Long, IndexStatistics> compoundStats = new HashMap<>();
+        compoundStats.put(compoundDef.id(), new IndexStatistics(1000, HistogramUtil.buildHistogram(values)));
+        metadata.compoundIndexes().updateStatistics(compoundStats);
+
+        Histogram singleHistogram = buildHistogramWithRange(1, 100);
+        Map<Long, IndexStatistics> singleStats = new HashMap<>();
+        singleStats.put(scoreIndex.id(), new IndexStatistics(1000, singleHistogram));
+        metadata.singleFieldIndexes().updateStatistics(singleStats);
+
+        // Compound: category = 1 AND price > 80 -> ~2% percentile -> ~20 rows
+        List<CompoundIndexScanNode.CompoundIndexScanFilter> filters = List.of(
+                new CompoundIndexScanNode.CompoundIndexScanFilter("category", Operator.EQ, lit(new Int32Val(1)), BsonType.INT32),
+                new CompoundIndexScanNode.CompoundIndexScanFilter("price", Operator.GT, lit(new Int32Val(80)), BsonType.INT32)
+        );
+        CompoundIndexScanNode compoundNode = new CompoundIndexScanNode(1, compoundDef, filters);
+
+        // Single: score > 10 -> ~10% percentile -> (1-0.10)*1000 = ~900 rows
+        IndexScanPredicate scorePredicate = new IndexScanPredicate(2, "score", Operator.GT, lit(new Int32Val(10)));
+        IndexScanNode scoreNode = new IndexScanNode(2, scoreIndex, scorePredicate);
+
+        PlannerContext ctx = new PlannerContext(metadata);
+        PipelineNode selected = SelectivityEstimator.estimate(ctx, new PipelineContext(), List.of(compoundNode, scoreNode));
+
+        assertSame(compoundNode, selected);
+    }
+
+    @Test
+    void shouldEstimateCompoundRangeWithCollation() {
+        // Behavior: On a compound index with a collation, the estimate for an EQ prefix on a string
+        // field plus an LT range is built from the collation key of the string. The compound scan
+        // gets a lower estimate than a wide single-field LT scan and is selected.
+        Collation collation = Collation.create("en", 1, null, null, null, null, null, null, null);
+        CollatorCache collatorCache = new CollatorCache();
+        CompoundIndexDefinition compoundDef = CompoundIndexDefinition.create(
+                "category_price_idx",
+                List.of(
+                        TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
+                ),
+                IndexStatus.WAITING,
+                collation);
+        SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
+        createIndexThenWaitForReadiness(compoundDef);
+        createIndexThenWaitForReadiness(scoreIndex);
+        BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
+
+        // Compound histogram keys hold the collation keys of the categories 'a' to 'j'
+        TreeSet<BsonValue> values = new TreeSet<>(BSONUtil::compareBsonValues);
+        for (char category = 'a'; category <= 'j'; category++) {
+            Object collationKey = IndexMaintainer.applyCollation(String.valueOf(category), collation, collatorCache);
+            for (int price = 1; price <= 100; price++) {
+                values.add(new BsonBinary(Tuple.from(collationKey, (long) price).pack()));
+            }
+        }
+        Map<Long, IndexStatistics> compoundStats = new HashMap<>();
+        compoundStats.put(compoundDef.id(), new IndexStatistics(1000, HistogramUtil.buildHistogram(values)));
+        metadata.compoundIndexes().updateStatistics(compoundStats);
+
+        Histogram singleHistogram = buildHistogramWithRange(1, 100);
+        Map<Long, IndexStatistics> singleStats = new HashMap<>();
+        singleStats.put(scoreIndex.id(), new IndexStatistics(1000, singleHistogram));
+        metadata.singleFieldIndexes().updateStatistics(singleStats);
+
+        // Compound: category = 'a' AND price < 50 -> ~5% percentile -> ~50 rows
+        List<CompoundIndexScanNode.CompoundIndexScanFilter> filters = List.of(
+                new CompoundIndexScanNode.CompoundIndexScanFilter("category", Operator.EQ, lit(new StringVal("a")), BsonType.STRING),
+                new CompoundIndexScanNode.CompoundIndexScanFilter("price", Operator.LT, lit(new Int32Val(50)), BsonType.INT32)
+        );
+        CompoundIndexScanNode compoundNode = new CompoundIndexScanNode(1, compoundDef, filters);
+
+        // Single: score < 90 -> ~90% percentile -> ~900 rows
+        IndexScanPredicate scorePredicate = new IndexScanPredicate(2, "score", Operator.LT, lit(new Int32Val(90)));
+        IndexScanNode scoreNode = new IndexScanNode(2, scoreIndex, scorePredicate);
+
+        PlannerContext ctx = new PlannerContext(metadata);
+        ctx.setCollatorCache(collatorCache);
         PipelineNode selected = SelectivityEstimator.estimate(ctx, new PipelineContext(), List.of(compoundNode, scoreNode));
 
         assertSame(compoundNode, selected);

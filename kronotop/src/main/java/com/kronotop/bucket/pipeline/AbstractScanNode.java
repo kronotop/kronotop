@@ -27,6 +27,7 @@ import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
 import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SortDirection;
 import org.bson.BsonType;
 import org.bson.types.ObjectId;
 
@@ -120,7 +121,7 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
         DirectorySubspace indexSubspace = indexRecord.subspace();
         ExecutionState state = ctx.getOrCreateExecutionState(id());
 
-        boolean shouldReverse = getShouldReverse(ctx, index.selector());
+        boolean shouldReverse = getShouldReverse(ctx, index);
         state.setScanReversed(shouldReverse);
 
         return new SingleFieldScanSetup(indexSubspace, state, ctx.getParameters(), shouldReverse);
@@ -150,13 +151,20 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
         return tr.getRange(begin, end, limit, reverse);
     }
 
-    boolean getShouldReverse(QueryContext ctx, String selector) {
-        boolean shouldReverse = ctx.options().isReverse();
-        if (ctx.options().getSortByField() != null) {
-            // Only reverse the scan when the sort field matches the scanned index field
-            shouldReverse = ctx.options().isReverse() && selector.equals(ctx.options().getSortByField());
+    /**
+     * Returns whether the scan of the given index reads its keys in reverse. Without a sort field
+     * the query direction decides. With a sort field, only a scan of that field can be reversed,
+     * and it is reversed when the query asks for the opposite of the index direction.
+     */
+    boolean getShouldReverse(QueryContext ctx, SingleFieldIndexDefinition index) {
+        String sortByField = ctx.options().getSortByField();
+        if (sortByField == null) {
+            return ctx.options().isReverse();
         }
-        return shouldReverse;
+        if (!index.selector().equals(sortByField)) {
+            return false;
+        }
+        return ctx.options().isReverse() != (index.sortDirection() == SortDirection.DESC);
     }
 
     public record SingleFieldScanSetup(DirectorySubspace indexSubspace, ExecutionState state,

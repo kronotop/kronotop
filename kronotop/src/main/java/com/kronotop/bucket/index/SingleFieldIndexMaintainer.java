@@ -26,7 +26,6 @@ import com.kronotop.bucket.*;
 import org.bson.BsonArray;
 import org.bson.BsonNull;
 import org.bson.BsonValue;
-import org.bson.types.ObjectId;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -85,15 +84,15 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
     }
 
     /**
-     * Encodes a raw field value into the form stored in index keys: ObjectId values become their
-     * byte representation, and String values are replaced by their collation key. Uniqueness checks
-     * and entry writes both use this method, so they always encode the same way.
+     * Encodes a raw field value into the form stored in the keys of the given index. Uniqueness
+     * checks and entry writes both use this method, so they always encode the same way.
      *
      * @param definition    the index definition
      * @param metadata      the bucket metadata
      * @param rawValue      the raw field value (maybe null)
      * @param collatorCache the collator cache for collation-aware encoding
      * @return the encoded index value
+     * @see IndexValueCodec#encode
      */
     public static Object encodeIndexValue(
             SingleFieldIndexDefinition definition,
@@ -101,11 +100,8 @@ public final class SingleFieldIndexMaintainer extends IndexMaintainer {
             Object rawValue,
             CollatorCache collatorCache
     ) {
-        if (rawValue instanceof ObjectId objectIdValue) {
-            rawValue = objectIdValue.toByteArray();
-        }
         Collation collation = resolveCollation(definition, metadata);
-        return applyCollation(rawValue, collation, collatorCache);
+        return IndexValueCodec.encode(rawValue, definition.sortDirection(), definition.nullPosition(), collation, collatorCache);
     }
 
     /**

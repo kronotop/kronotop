@@ -404,6 +404,63 @@ class NinOperatorIntegrationTest extends BasePipelineTest {
         assertEquals(expectedResult, actualResult);
     }
 
+    private List<String> queryRolesViaIndex(String bucket, String query) {
+        SingleFieldIndexDefinition roleIndex = TestIndexDefinitions.singleField("role-index", "role", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket, roleIndex);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'admin', 'name': 'Alice'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': null, 'name': 'Bob'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'user', 'name': 'Charlie'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Dave'}")
+        );
+        insertDocumentsAndGetObjectIds(bucket, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, query);
+        assertFalse(planWithParams.plan() instanceof FullScanNode);
+        QueryContext ctx = new QueryContext(getSession(), metadata, QueryOptions.builder().build(), planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+        Collections.sort(actualResult);
+        return actualResult;
+    }
+
+    @Test
+    void shouldMatchNullAndMissingFieldWhenNinListHasNoNullViaIndexScan() {
+        // Behavior: With an index on role, {'role': {'$nin': ['admin', 'guest']}} returns the
+        // document with role 'user', the document with a null role and the document without a
+        // role field. It does not return the document with role 'admin'.
+        List<String> actualResult = queryRolesViaIndex("test-bucket-nin-index-no-null",
+                "{'role': {'$nin': ['admin', 'guest']}}");
+
+        List<String> expectedResult = List.of(
+                "{\"name\": \"Dave\"}",
+                "{\"role\": \"user\", \"name\": \"Charlie\"}",
+                "{\"role\": null, \"name\": \"Bob\"}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
+
+    @Test
+    void shouldExcludeNullAndMissingFieldWhenNinListHasNullViaIndexScan() {
+        // Behavior: With an index on role, {'role': {'$nin': [null, 'admin']}} returns only the
+        // document with role 'user'. It does not return the document with a null role or the
+        // document without a role field.
+        List<String> actualResult = queryRolesViaIndex("test-bucket-nin-index-with-null",
+                "{'role': {'$nin': [null, 'admin']}}");
+
+        List<String> expectedResult = List.of(
+                "{\"role\": \"user\", \"name\": \"Charlie\"}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
+
     @Test
     void shouldHandleNinWithAndOperator() {
         final String TEST_BUCKET_NAME = "test-bucket-nin-with-and";

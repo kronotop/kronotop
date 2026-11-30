@@ -35,11 +35,14 @@ import com.kronotop.bucket.bql.ast.NullVal;
 import com.kronotop.bucket.bql.ast.ObjectIdVal;
 import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.bql.ast.TimestampVal;
+import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.CompoundIndexKeys;
 import com.kronotop.bucket.index.IndexKeys;
-import com.kronotop.bucket.index.IndexMaintainer;
+import com.kronotop.bucket.index.IndexValueCodec;
+import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SingleFieldIndexKeys;
+import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.pipeline.CompoundIndexScanNode.CompoundIndexScanFilter;
 import com.kronotop.bucket.planner.Operator;
 import org.bson.BsonDecimal128;
@@ -141,10 +144,15 @@ class SelectorCalculator {
      */
     private static SelectorPair constructSelectorsForIndexScan(DirectorySubspace indexSubspace, Operator operator, Object operand,
                                                                SingleFieldIndexDefinition definition, Collation collation, CollatorCache collatorCache) {
-        Object indexValue = toIndexValue((BqlValue) operand, definition.bsonType(), collation, collatorCache);
+        Object indexValue = toIndexValue((BqlValue) operand, definition.bsonType(),
+                definition.sortDirection(), definition.nullPosition(), collation, collatorCache);
         byte[] indexKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, indexValue);
+        Object nullValue = IndexValueCodec.encode(null, definition.sortDirection(), definition.nullPosition(), null, null);
+        byte[] nullKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, nullValue);
+        byte[] openBeginKey = openBegin(IndexKeys.entriesPrefix(indexSubspace), nullKey, definition.nullPosition());
+        byte[] openEndKey = openEnd(createIndexEntriesBoundary(indexSubspace), nullKey, definition.nullPosition());
 
-        return switch (operator) {
+        return switch (keySpaceOperator(operator, definition.sortDirection())) {
             case EQ -> {
                 // EQ: scan every key that starts with (ENTRIES, value)
                 KeySelector begin = KeySelector.firstGreaterOrEqual(indexKey);
@@ -156,24 +164,24 @@ class SelectorCalculator {
                 // GT: start after the last entry with this value
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector begin = KeySelector.firstGreaterOrEqual(endKey);
-                KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
+                KeySelector end = KeySelector.firstGreaterOrEqual(openEndKey);
                 yield new SelectorPair(begin, end);
             }
             case GTE -> {
-                // GTE: start at the first entry with this value, end after the last index entry
+                // GTE: start at the first entry with this value, end after the last non-null entry
                 KeySelector begin = KeySelector.firstGreaterOrEqual(indexKey);
-                KeySelector end = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(indexSubspace));
+                KeySelector end = KeySelector.firstGreaterOrEqual(openEndKey);
                 yield new SelectorPair(begin, end);
             }
             case LT -> {
-                // LT: start at the first index entry, end before the first entry with this value
-                KeySelector begin = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
+                // LT: start at the first non-null entry, end before the first entry with this value
+                KeySelector begin = KeySelector.firstGreaterOrEqual(openBeginKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(indexKey);
                 yield new SelectorPair(begin, end);
             }
             case LTE -> {
-                // LTE: start at the first index entry, end after the last entry with this value
-                KeySelector begin = KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(indexSubspace));
+                // LTE: start at the first non-null entry, end after the last entry with this value
+                KeySelector begin = KeySelector.firstGreaterOrEqual(openBeginKey);
                 byte[] endKey = ByteArrayUtil.strinc(indexKey);
                 KeySelector end = KeySelector.firstGreaterOrEqual(endKey);
                 yield new SelectorPair(begin, end);
@@ -185,6 +193,27 @@ class SelectorCalculator {
                 yield new SelectorPair(begin, end);
             }
             default -> throw new UnsupportedOperationException("Index scan not supported for operator: " + operator);
+        };
+    }
+
+    /**
+     * Returns the operator to apply to index keys for an operator on field values. A greater value
+     * has a smaller key in a DESC field, so GT and LT change places, and so do GTE and LTE.
+     *
+     * @param operator  the operator on field values
+     * @param direction the sort direction of the index field
+     * @return the operator on index keys
+     */
+    static Operator keySpaceOperator(Operator operator, SortDirection direction) {
+        if (direction != SortDirection.DESC) {
+            return operator;
+        }
+        return switch (operator) {
+            case GT -> Operator.LT;
+            case GTE -> Operator.LTE;
+            case LT -> Operator.GT;
+            case LTE -> Operator.GTE;
+            default -> operator;
         };
     }
 
@@ -279,13 +308,25 @@ class SelectorCalculator {
 
         BqlValue lowerBound = predicate.resolveLowerBound(parameters);
         BqlValue upperBound = predicate.resolveUpperBound(parameters);
+        boolean includeLower = predicate.includeLower();
+        boolean includeUpper = predicate.includeUpper();
+        if (index.sortDirection() == SortDirection.DESC) {
+            // A greater value has a smaller key in a DESC index, so the bounds change places
+            BqlValue bound = lowerBound;
+            lowerBound = upperBound;
+            upperBound = bound;
+            boolean include = includeLower;
+            includeLower = includeUpper;
+            includeUpper = include;
+        }
 
         // Lower bound
         if (lowerBound != null) {
-            Object lowerIndexValue = toIndexValue(lowerBound, index.bsonType(), collation, collatorCache);
+            Object lowerIndexValue = toIndexValue(lowerBound, index.bsonType(),
+                    index.sortDirection(), index.nullPosition(), collation, collatorCache);
             byte[] lowerKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, lowerIndexValue);
 
-            if (predicate.includeLower()) {
+            if (includeLower) {
                 beginSelector = KeySelector.firstGreaterOrEqual(lowerKey);
             } else {
                 byte[] endKey = ByteArrayUtil.strinc(lowerKey);
@@ -297,10 +338,11 @@ class SelectorCalculator {
 
         // Upper bound
         if (upperBound != null) {
-            Object upperIndexValue = toIndexValue(upperBound, index.bsonType(), collation, collatorCache);
+            Object upperIndexValue = toIndexValue(upperBound, index.bsonType(),
+                    index.sortDirection(), index.nullPosition(), collation, collatorCache);
             byte[] upperKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, upperIndexValue);
 
-            if (predicate.includeUpper()) {
+            if (includeUpper) {
                 // Inclusive: end after the last entry with this value, same as LTE
                 byte[] endKey = ByteArrayUtil.strinc(upperKey);
                 endSelector = KeySelector.firstGreaterOrEqual(endKey);
@@ -335,28 +377,41 @@ class SelectorCalculator {
         }
 
         byte[] eqPrefix = CompoundIndexKeys.entryPrefix(ctx.indexSubspace(), eqValues);
-        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(rangeFilters);
+        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(ctx.index(), rangeFilters);
         CompoundIndexScanFilter lowerFilter = bounds.lower();
         CompoundIndexScanFilter upperFilter = bounds.upper();
 
+        // Without a range filter the scan covers the whole EQ prefix. With a range filter, a
+        // missing bound stops at the null entries of the range field.
+        byte[] openBeginKey = eqPrefix;
+        byte[] openEndKey = ByteArrayUtil.strinc(eqPrefix);
+        CompoundIndexScanFilter rangeFilter = lowerFilter != null ? lowerFilter : upperFilter;
+        if (rangeFilter != null) {
+            CompoundIndexField field = ctx.index().field(rangeFilter.selector());
+            Object nullValue = IndexValueCodec.encode(null, field.sortDirection(), field.nullPosition(), null, null);
+            byte[] nullKey = compoundKey(ctx, eqValues, nullValue);
+            openBeginKey = openBegin(openBeginKey, nullKey, field.nullPosition());
+            openEndKey = openEnd(openEndKey, nullKey, field.nullPosition());
+        }
+
         KeySelector begin;
         if (lowerFilter != null) {
-            byte[] fullKey = compoundBoundKey(ctx, eqValues, lowerFilter);
+            byte[] fullKey = compoundKey(ctx, eqValues, compoundIndexValue(ctx, lowerFilter));
             begin = (lowerFilter.op() == Operator.GT)
                     ? KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey))
                     : KeySelector.firstGreaterOrEqual(fullKey);
         } else {
-            begin = KeySelector.firstGreaterOrEqual(eqPrefix);
+            begin = KeySelector.firstGreaterOrEqual(openBeginKey);
         }
 
         KeySelector end;
         if (upperFilter != null) {
-            byte[] fullKey = compoundBoundKey(ctx, eqValues, upperFilter);
+            byte[] fullKey = compoundKey(ctx, eqValues, compoundIndexValue(ctx, upperFilter));
             end = (upperFilter.op() == Operator.LT)
                     ? KeySelector.firstGreaterOrEqual(fullKey)
                     : KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey));
         } else {
-            end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(eqPrefix));
+            end = KeySelector.firstGreaterOrEqual(openEndKey);
         }
 
         return new SelectorPair(begin, end);
@@ -364,18 +419,47 @@ class SelectorCalculator {
 
     private static Object compoundIndexValue(CompoundScanContext ctx, CompoundIndexScanFilter filter) {
         BqlValue resolved = filter.operand().resolve(ctx.getParameters());
-        return toIndexValue(resolved, filter.bsonType(), ctx.collation(), ctx.collatorCache());
+        CompoundIndexField field = ctx.index().field(filter.selector());
+        return toIndexValue(resolved, filter.bsonType(),
+                field.sortDirection(), field.nullPosition(), ctx.collation(), ctx.collatorCache());
     }
 
-    private static byte[] compoundBoundKey(CompoundScanContext ctx, List<Object> eqValues, CompoundIndexScanFilter filter) {
+    private static byte[] compoundKey(CompoundScanContext ctx, List<Object> eqValues, Object value) {
         List<Object> values = new ArrayList<>(eqValues.size() + 1);
         values.addAll(eqValues);
-        values.add(compoundIndexValue(ctx, filter));
+        values.add(value);
         return CompoundIndexKeys.entryPrefix(ctx.indexSubspace(), values);
     }
 
-    private static Object toIndexValue(BqlValue value, BsonType targetType, Collation collation, CollatorCache collatorCache) {
+    /**
+     * Returns the first key of a range that has no lower bound. Comparison operators never match
+     * null, so the range starts after the null entries when they are at the start of the key order.
+     *
+     * @param rangeBegin   the first key of the range when null entries are included
+     * @param nullKey      the key prefix of the null entries
+     * @param nullPosition the null position of the index field
+     * @return the first key of the range
+     */
+    private static byte[] openBegin(byte[] rangeBegin, byte[] nullKey, NullPosition nullPosition) {
+        return nullPosition == NullPosition.LAST ? rangeBegin : ByteArrayUtil.strinc(nullKey);
+    }
+
+    /**
+     * Returns the key that ends a range that has no upper bound. Comparison operators never match
+     * null, so the range ends before the null entries when they are at the end of the key order.
+     *
+     * @param rangeEnd     the key that ends the range when null entries are included
+     * @param nullKey      the key prefix of the null entries
+     * @param nullPosition the null position of the index field
+     * @return the key that ends the range
+     */
+    private static byte[] openEnd(byte[] rangeEnd, byte[] nullKey, NullPosition nullPosition) {
+        return nullPosition == NullPosition.LAST ? nullKey : rangeEnd;
+    }
+
+    private static Object toIndexValue(BqlValue value, BsonType targetType, SortDirection direction, NullPosition nullPosition,
+                                       Collation collation, CollatorCache collatorCache) {
         Object indexValue = extractIndexValueFromBqlValue(value, targetType);
-        return IndexMaintainer.applyCollation(indexValue, collation, collatorCache);
+        return IndexValueCodec.encode(indexValue, direction, nullPosition, collation, collatorCache);
     }
 }

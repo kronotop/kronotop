@@ -322,6 +322,45 @@ class InOperatorIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldMatchNullAndMissingFieldWhenInListHasNullViaIndexScan() {
+        // Behavior: With an index on role, {'role': {'$in': [null, 'admin']}} returns the
+        // document with role 'admin', the document with a null role and the document without a
+        // role field. It does not return the document with role 'user'.
+        final String TEST_BUCKET_NAME = "test-bucket-in-index-with-null";
+
+        SingleFieldIndexDefinition roleIndex = TestIndexDefinitions.singleField("role-index", "role", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, roleIndex);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'admin', 'name': 'Alice'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': null, 'name': 'Bob'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'user', 'name': 'Charlie'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Dave'}")
+        );
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'role': {'$in': [null, 'admin']}}");
+        assertFalse(planWithParams.plan() instanceof FullScanNode);
+        QueryContext ctx = new QueryContext(getSession(), metadata, QueryOptions.builder().build(), planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+        Collections.sort(actualResult);
+
+        List<String> expectedResult = List.of(
+                "{\"name\": \"Dave\"}",
+                "{\"role\": \"admin\", \"name\": \"Alice\"}",
+                "{\"role\": null, \"name\": \"Bob\"}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
+
+    @Test
     void shouldHandleInWithAndOperator() {
         final String TEST_BUCKET_NAME = "test-bucket-in-with-and";
 

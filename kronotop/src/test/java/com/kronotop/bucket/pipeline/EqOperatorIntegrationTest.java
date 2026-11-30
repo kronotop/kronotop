@@ -27,11 +27,76 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class EqOperatorIntegrationTest extends BasePipelineTest {
+
+    private List<String> queryNullOnTags(String bucket, boolean multiKeyIndex) {
+        BucketMetadata metadata;
+        if (multiKeyIndex) {
+            SingleFieldIndexDefinition tagsIndex = TestIndexDefinitions.singleField("tags-index", "tags", BsonType.INT32, true);
+            metadata = createIndexesAndLoadBucketMetadata(bucket, tagsIndex);
+        } else {
+            metadata = createIndexesAndLoadBucketMetadata(bucket);
+        }
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'tags': [1, null]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Bob', 'tags': [1, 2]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Carol', 'tags': null}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Dave'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Eve', 'tags': []}")
+        );
+        insertDocumentsAndGetObjectIds(bucket, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'tags': {'$eq': null}}");
+        assertEquals(multiKeyIndex, planWithParams.plan() instanceof IndexScanNode);
+        QueryContext ctx = new QueryContext(getSession(), metadata, QueryOptions.builder().build(), planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+        Collections.sort(actualResult);
+        return actualResult;
+    }
+
+    @Test
+    void shouldMatchArrayWithNullElementWhenQueryingNull() {
+        // Behavior: Without an index, {'tags': {'$eq': null}} returns the document whose tags
+        // array has a null element, the document with null tags and the document without tags.
+        // It does not return the document with tags [1, 2] or the one with an empty tags array.
+        List<String> actualResult = queryNullOnTags("test-bucket-eq-null-array-fullscan", false);
+
+        List<String> expectedResult = List.of(
+                "{\"name\": \"Alice\", \"tags\": [1, null]}",
+                "{\"name\": \"Carol\", \"tags\": null}",
+                "{\"name\": \"Dave\"}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
+
+    @Test
+    void shouldMatchArrayWithNullElementWhenQueryingNullViaMultiKeyIndex() {
+        // Behavior: With a multi-key index on tags, {'tags': {'$eq': null}} returns the document
+        // whose tags array has a null element, the document with null tags and the document
+        // without tags. It does not return the document with tags [1, 2] or the one with an
+        // empty tags array.
+        List<String> actualResult = queryNullOnTags("test-bucket-eq-null-array-multikey", true);
+
+        List<String> expectedResult = List.of(
+                "{\"name\": \"Alice\", \"tags\": [1, null]}",
+                "{\"name\": \"Carol\", \"tags\": null}",
+                "{\"name\": \"Dave\"}"
+        );
+        assertEquals(expectedResult, actualResult);
+    }
 
     @Test
     void shouldHandleFullScanNodeWithNullValuesEq() {
