@@ -36,9 +36,11 @@ public class SingleFieldIndexSchema {
     private BsonType bsonType;
 
     @JsonProperty("direction")
+    @JsonDeserialize(using = SortDirectionDeserializer.class)
     private SortDirection sortDirection;
 
     @JsonProperty("nulls")
+    @JsonDeserialize(using = NullPositionDeserializer.class)
     private NullPosition nullPosition;
 
     /**
