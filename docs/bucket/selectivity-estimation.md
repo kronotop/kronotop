@@ -79,8 +79,10 @@ After analysis completes, `BUCKET.INDEX DESCRIBE` shows the collected cardinalit
 2# "id" => (integer) 2
 3# "selector" => "age"
 4# "bson_type" => "INT32"
-5# "status" => "READY"
-6# "collation" =>
+5# "direction" => "ASC"
+6# "nulls" => "FIRST"
+7# "status" => "READY"
+8# "collation" =>
    1# "locale" => (nil)
    2# "strength" => (nil)
    3# "case_level" => (nil)
@@ -90,7 +92,7 @@ After analysis completes, `BUCKET.INDEX DESCRIBE` shows the collected cardinalit
    7# "backwards" => (nil)
    8# "normalization" => (nil)
    9# "max_variable" => (nil)
-7# "statistics" =>
+9# "statistics" =>
    1# "cardinality" => (integer) 50000
 ```
 

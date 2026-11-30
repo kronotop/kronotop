@@ -80,6 +80,8 @@ class BucketIndexDescribeSubcommand implements SubcommandHandler {
         description.put(bulkString("id"), new IntegerRedisMessage(definition.id()));
         description.put(bulkString("selector"), bulkString(definition.selector()));
         description.put(bulkString("bson_type"), bulkString(definition.bsonType().name()));
+        description.put(bulkString("direction"), bulkString(definition.sortDirection().name()));
+        description.put(bulkString("nulls"), bulkString(definition.nullPosition().name()));
         description.put(bulkString("status"), bulkString(definition.status().name()));
         description.put(bulkString("unique"), booleanMessage(definition.unique()));
         description.put(bulkString("collation"), getCollation(definition.collation()));
@@ -109,6 +111,8 @@ class BucketIndexDescribeSubcommand implements SubcommandHandler {
             Map<RedisMessage, RedisMessage> fieldMap = new LinkedHashMap<>();
             fieldMap.put(bulkString("selector"), bulkString(field.selector()));
             fieldMap.put(bulkString("bson_type"), bulkString(field.bsonType().name()));
+            fieldMap.put(bulkString("direction"), bulkString(field.sortDirection().name()));
+            fieldMap.put(bulkString("nulls"), bulkString(field.nullPosition().name()));
             fieldsList.add(new MapRedisMessage(fieldMap));
         }
         description.put(bulkString("fields"), new ArrayRedisMessage(fieldsList));

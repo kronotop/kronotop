@@ -98,6 +98,14 @@ class BucketIndexDescribeSubcommandTest extends BaseIndexHandlerTest {
                     FullBulkStringRedisMessage value = (FullBulkStringRedisMessage) entry.getValue();
                     assertEquals("STRING", value.content().toString(StandardCharsets.UTF_8));
                 }
+                case "direction" -> {
+                    FullBulkStringRedisMessage value = (FullBulkStringRedisMessage) entry.getValue();
+                    assertEquals("ASC", value.content().toString(StandardCharsets.UTF_8));
+                }
+                case "nulls" -> {
+                    FullBulkStringRedisMessage value = (FullBulkStringRedisMessage) entry.getValue();
+                    assertEquals("FIRST", value.content().toString(StandardCharsets.UTF_8));
+                }
                 case "unique" -> {
                     BooleanRedisMessage value = (BooleanRedisMessage) entry.getValue();
                     assertFalse(value.value());
@@ -476,7 +484,7 @@ class BucketIndexDescribeSubcommandTest extends BaseIndexHandlerTest {
         assertInstanceOf(ArrayRedisMessage.class, msg);
 
         List<RedisMessage> children = ((ArrayRedisMessage) msg).children();
-        assertEquals(List.of("index_type", "id", "selector", "bson_type", "status", "unique", "collation", "statistics"),
+        assertEquals(List.of("index_type", "id", "selector", "bson_type", "direction", "nulls", "status", "unique", "collation", "statistics"),
                 new ArrayList<>(pairsToMap(children).keySet()));
 
         Map<String, RedisMessage> fields = pairsToMap(children);
@@ -593,6 +601,50 @@ class BucketIndexDescribeSubcommandTest extends BaseIndexHandlerTest {
             assertInstanceOf(IntegerRedisMessage.class, collation.get(flag), flag + " must be an integer on RESP2");
             assertEquals(0, ((IntegerRedisMessage) collation.get(flag)).value());
         }
+    }
+
+    @Test
+    void shouldDescribeSingleFieldIndexWithExplicitOrdering() {
+        // Behavior: INDEX DESCRIBE on a single field index created with "direction": "desc" and
+        // "nulls": "first" returns direction DESC and nulls FIRST.
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET,
+                "{\"price\": {\"bson_type\": \"int32\", \"name\": \"price-idx\", \"direction\": \"desc\", \"nulls\": \"first\"}}")));
+        refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
+
+        Object msg = run(bucketCmd.indexDescribe(TEST_BUCKET, "price-idx"));
+        assertInstanceOf(ArrayRedisMessage.class, msg);
+
+        Map<String, RedisMessage> fields = pairsToMap(((ArrayRedisMessage) msg).children());
+        assertEquals("DESC", stringValueOf(fields.get("direction")));
+        assertEquals("FIRST", stringValueOf(fields.get("nulls")));
+    }
+
+    @Test
+    void shouldDescribeCompoundIndexWithOrderingPerField() {
+        // Behavior: INDEX DESCRIBE on a compound index returns the ordering of each field. A field
+        // created with "direction": "desc" has direction DESC and nulls LAST. A field created
+        // without both has direction ASC and nulls FIRST.
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET, "{\"$compound\": [{\"name\": \"category-price-idx\", \"fields\": [" +
+                "{\"selector\": \"category\", \"bson_type\": \"string\", \"direction\": \"desc\"}, " +
+                "{\"selector\": \"price\", \"bson_type\": \"int32\"}]}]}")));
+        refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
+
+        Object msg = run(bucketCmd.indexDescribe(TEST_BUCKET, "category-price-idx"));
+        assertInstanceOf(ArrayRedisMessage.class, msg);
+
+        Map<String, RedisMessage> fields = pairsToMap(((ArrayRedisMessage) msg).children());
+        List<RedisMessage> indexFields = ((ArrayRedisMessage) fields.get("fields")).children();
+        assertEquals(2, indexFields.size());
+
+        Map<String, RedisMessage> first = pairsToMap(((ArrayRedisMessage) indexFields.get(0)).children());
+        assertEquals("category", stringValueOf(first.get("selector")));
+        assertEquals("DESC", stringValueOf(first.get("direction")));
+        assertEquals("LAST", stringValueOf(first.get("nulls")));
+
+        Map<String, RedisMessage> second = pairsToMap(((ArrayRedisMessage) indexFields.get(1)).children());
+        assertEquals("price", stringValueOf(second.get("selector")));
+        assertEquals("ASC", stringValueOf(second.get("direction")));
+        assertEquals("FIRST", stringValueOf(second.get("nulls")));
     }
 
     @Test

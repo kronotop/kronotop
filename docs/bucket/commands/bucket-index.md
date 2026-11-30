@@ -403,6 +403,8 @@ Returns a map. The fields depend on the index type.
 | `id`         | integer | Index identifier.                                                         |
 | `selector`   | string  | The field selector the index is built on.                                 |
 | `bson_type`  | string  | The BSON type of indexed values.                                          |
+| `direction`  | string  | Sort order of the index entries: `ASC` or `DESC`.                         |
+| `nulls`      | string  | Where `null` and missing values are kept: `FIRST` or `LAST`.              |
 | `status`     | string  | Current index status. See [Index Lifecycle](../index.md#index-lifecycle). |
 | `unique`     | boolean | Whether the index enforces value uniqueness.                              |
 | `collation`  | map     | Collation configuration (see below). Empty when no collation is set.      |
@@ -410,15 +412,15 @@ Returns a map. The fields depend on the index type.
 
 **Compound index** (`index_type` is `compound`):
 
-| Field        | Type    | Description                                                                             |
-|--------------|---------|-----------------------------------------------------------------------------------------|
-| `index_type` | string  | `compound`.                                                                             |
-| `id`         | integer | Index identifier.                                                                       |
-| `fields`     | array   | The indexed fields in index order. Each entry is a map with `selector` and `bson_type`. |
-| `status`     | string  | Current index status. See [Index Lifecycle](../index.md#index-lifecycle).               |
-| `unique`     | boolean | Whether the index enforces value uniqueness.                                            |
-| `collation`  | map     | Collation configuration (see below). Empty when no collation is set.                    |
-| `statistics` | map     | Index statistics including `cardinality`.                                               |
+| Field        | Type    | Description                                                                                                   |
+|--------------|---------|---------------------------------------------------------------------------------------------------------------|
+| `index_type` | string  | `compound`.                                                                                                   |
+| `id`         | integer | Index identifier.                                                                                             |
+| `fields`     | array   | The indexed fields in index order. Each entry is a map with `selector`, `bson_type`, `direction` and `nulls`. |
+| `status`     | string  | Current index status. See [Index Lifecycle](../index.md#index-lifecycle).                                     |
+| `unique`     | boolean | Whether the index enforces value uniqueness.                                                                  |
+| `collation`  | map     | Collation configuration (see below). Empty when no collation is set.                                          |
+| `statistics` | map     | Index statistics including `cardinality`.                                                                     |
 
 **Vector index** (`index_type` is `vector`):
 
@@ -464,15 +466,18 @@ Index errors:
 ### Examples
 
 ```kronotop
-> BUCKET.INDEX DESCRIBE users "selector:username.bsonType:STRING"
-index_type -> "single_field"
-id -> 2
-selector -> "username"
-bson_type -> "STRING"
-status -> "WAITING"
-unique -> (false)
-collation -> {}
-statistics -> {cardinality -> 0}
+> BUCKET.INDEX DESCRIBE products selector:price.bsonType:INT32
+ 1# "index_type" => "single_field"
+ 2# "id" => (integer) 7099490473468064747
+ 3# "selector" => "price"
+ 4# "bson_type" => "INT32"
+ 5# "direction" => "DESC"
+ 6# "nulls" => "LAST"
+ 7# "status" => "READY"
+ 8# "unique" => (false)
+ 9# "collation" => (empty map)
+10# "statistics" =>
+   1# "cardinality" => (integer) 7
 ```
 
 **RESP2 clients**
@@ -482,24 +487,28 @@ followed by its value, `unique` and the collation flags are sent as `1` or `0`, 
 `statistics` and compound `fields` entries become flat arrays too:
 
 ```kronotop
-> BUCKET.INDEX DESCRIBE users "selector:username.bsonType:STRING"
+> BUCKET.INDEX DESCRIBE products selector:price.bsonType:INT32
  1) "index_type"
  2) "single_field"
  3) "id"
- 4) (integer) 2
+ 4) (integer) 7099490473468064747
  5) "selector"
- 6) "username"
+ 6) "price"
  7) "bson_type"
- 8) "STRING"
- 9) "status"
-10) "WAITING"
-11) "unique"
-12) (integer) 0
-13) "collation"
-14) (empty array)
-15) "statistics"
-16) 1) "cardinality"
-    2) (integer) 0
+ 8) "INT32"
+ 9) "direction"
+10) "DESC"
+11) "nulls"
+12) "LAST"
+13) "status"
+14) "READY"
+15) "unique"
+16) (integer) 0
+17) "collation"
+18) (empty array)
+19) "statistics"
+20) 1) "cardinality"
+    2) (integer) 7
 ```
 
 ---
@@ -630,14 +639,13 @@ Bucket errors:
 
 ```kronotop
 > BUCKET.INDEX TASKS users "selector:username.bsonType:STRING"
-"5K8G4R000000000000000000" -> {
-  kind -> "BUILD"
-  cursor -> "5K8G4R000000000000000500"
-  lower -> "0000000000000000000000000"
-  upper -> "5K8G4R000000000000001000"
-  status -> "RUNNING"
-  error -> ""
-}
+1# "5K8G4R000000000000000000" =>
+   1# "kind" => "BUILD"
+   2# "cursor" => "5K8G4R000000000000000500"
+   3# "lower" => "0000000000000000000000000"
+   4# "upper" => "5K8G4R000000000000001000"
+   5# "status" => "RUNNING"
+   6# "error" => ""
 ```
 
 **RESP2 clients**
