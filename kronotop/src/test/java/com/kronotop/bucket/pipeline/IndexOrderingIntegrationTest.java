@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * Integration tests for queries on indexes with each sort direction and null position.
@@ -577,5 +578,32 @@ class IndexOrderingIntegrationTest extends BasePipelineTest {
         List<String> actualResult = runQuery(metadata, "{}", "price", sortByPrice(SortDirection.ASC).build());
 
         assertEquals(prices(50, 101, 829, 990, 1000, null), actualResult);
+    }
+
+    @Test
+    void shouldPutNullFirstWhenSortingDescendingOnAscIndexWithNullsLast() {
+        // Behavior: With an ASC index on price that puts nulls last, {} with SORTBY price DESC
+        // reads the index in reverse. It returns the null price at the start and then the prices
+        // from the highest to the lowest.
+        BucketMetadata metadata = createPriceBucket("test-asc-nulls-last-sortby-desc", SortDirection.ASC, NullPosition.LAST, true);
+
+        List<String> actualResult = runQuery(metadata, "{}", "price", sortByPrice(SortDirection.DESC).build());
+
+        assertEquals(prices(null, 1000, 990, 829, 101, 50), actualResult);
+    }
+
+    @Test
+    void shouldPutNullFirstInsideCategoryOnCompoundIndexWhenDescNullsFirst() {
+        // Behavior: With a compound index on (category ASC, price DESC with nulls first) and no
+        // SORTBY, {'category': 'a'} scans the compound index. It returns the document of category
+        // 'a' whose price is null at the start and then the other documents of category 'a' from
+        // the highest price to the lowest.
+        BucketMetadata metadata = createCategoryPriceBucket("test-compound-desc-nulls-first-order", SortDirection.DESC, NullPosition.FIRST, true);
+        String query = "{'category': 'a'}";
+        assertInstanceOf(CompoundIndexScanNode.class, createPlanWithParams(metadata, query).plan());
+
+        List<String> actualResult = runQuery(metadata, query, null, QueryOptions.builder().build());
+
+        assertEquals(categoryPrices(null, 1000, 990, 829, 101, 50), actualResult);
     }
 }
