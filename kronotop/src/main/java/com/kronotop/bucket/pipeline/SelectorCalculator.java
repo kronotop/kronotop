@@ -35,10 +35,12 @@ import com.kronotop.bucket.bql.ast.NullVal;
 import com.kronotop.bucket.bql.ast.ObjectIdVal;
 import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.bql.ast.TimestampVal;
+import com.kronotop.bucket.index.CompoundIndexKeys;
 import com.kronotop.bucket.index.IndexKeys;
 import com.kronotop.bucket.index.IndexMaintainer;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SingleFieldIndexKeys;
+import com.kronotop.bucket.pipeline.CompoundIndexScanNode.CompoundIndexScanFilter;
 import com.kronotop.bucket.planner.Operator;
 import org.bson.BsonDecimal128;
 import org.bson.BsonDouble;
@@ -48,13 +50,15 @@ import org.bson.BsonType;
 import org.bson.BsonValue;
 import org.bson.types.Decimal128;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Calculates the FoundationDB {@link KeySelector} pairs that cover a whole full scan, single predicate
- * index scan or range scan. Secondary index keys are {@code (ENTRIES, value, objectId)} and primary
- * (_id) index keys are {@code (ENTRIES, objectId)}. {@link CursorManager} resumes a scan inside this
- * range.
+ * Calculates the FoundationDB {@link KeySelector} pair that covers a whole scan. It supports full
+ * scans, single predicate index scans, range scans and compound index scans. Secondary index keys
+ * are {@code (ENTRIES, value, objectId)}, primary (_id) index keys are {@code (ENTRIES, objectId)}
+ * and compound index keys are {@code (ENTRIES, val1, ..., valN, objectId)}. {@link CursorManager}
+ * resumes a scan inside the range that this class returns.
  */
 class SelectorCalculator {
 
@@ -70,6 +74,7 @@ class SelectorCalculator {
             case FullScanContext ctx -> calculateFullScanSelectors(ctx);
             case IndexScanContext ctx -> calculateIndexScanSelectors(ctx);
             case RangeScanContext ctx -> calculateRangeScanSelectors(ctx);
+            case CompoundScanContext ctx -> calculateCompoundScanSelectors(ctx);
             default -> throw new KronotopException("Unknown context type");
         };
     }
@@ -136,8 +141,7 @@ class SelectorCalculator {
      */
     private static SelectorPair constructSelectorsForIndexScan(DirectorySubspace indexSubspace, Operator operator, Object operand,
                                                                SingleFieldIndexDefinition definition, Collation collation, CollatorCache collatorCache) {
-        Object indexValue = extractIndexValueFromBqlValue((BqlValue) operand, definition.bsonType());
-        indexValue = IndexMaintainer.applyCollation(indexValue, collation, collatorCache);
+        Object indexValue = toIndexValue((BqlValue) operand, definition.bsonType(), collation, collatorCache);
         byte[] indexKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, indexValue);
 
         return switch (operator) {
@@ -278,8 +282,7 @@ class SelectorCalculator {
 
         // Lower bound
         if (lowerBound != null) {
-            Object lowerIndexValue = extractIndexValueFromBqlValue(lowerBound, index.bsonType());
-            lowerIndexValue = IndexMaintainer.applyCollation(lowerIndexValue, collation, collatorCache);
+            Object lowerIndexValue = toIndexValue(lowerBound, index.bsonType(), collation, collatorCache);
             byte[] lowerKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, lowerIndexValue);
 
             if (predicate.includeLower()) {
@@ -294,8 +297,7 @@ class SelectorCalculator {
 
         // Upper bound
         if (upperBound != null) {
-            Object upperIndexValue = extractIndexValueFromBqlValue(upperBound, index.bsonType());
-            upperIndexValue = IndexMaintainer.applyCollation(upperIndexValue, collation, collatorCache);
+            Object upperIndexValue = toIndexValue(upperBound, index.bsonType(), collation, collatorCache);
             byte[] upperKey = SingleFieldIndexKeys.entryPrefix(indexSubspace, upperIndexValue);
 
             if (predicate.includeUpper()) {
@@ -311,5 +313,69 @@ class SelectorCalculator {
         }
 
         return new SelectorPair(beginSelector, endSelector);
+    }
+
+    /**
+     * Returns the selectors for a compound index scan. The values of the EQ filters form the key
+     * prefix, and the scan covers every key with that prefix. A range filter on the field after
+     * the prefix moves the begin selector, the end selector, or both.
+     *
+     * @param ctx the compound scan context with the filters
+     * @return the begin and end selectors
+     */
+    private static SelectorPair calculateCompoundScanSelectors(CompoundScanContext ctx) {
+        List<Object> eqValues = new ArrayList<>();
+        List<CompoundIndexScanFilter> rangeFilters = new ArrayList<>();
+        for (CompoundIndexScanFilter filter : ctx.filters()) {
+            if (filter.op() == Operator.EQ) {
+                eqValues.add(compoundIndexValue(ctx, filter));
+            } else {
+                rangeFilters.add(filter);
+            }
+        }
+
+        byte[] eqPrefix = CompoundIndexKeys.entryPrefix(ctx.indexSubspace(), eqValues);
+        CompoundIndexScanNode.RangeBounds bounds = CompoundIndexScanNode.findRangeBounds(rangeFilters);
+        CompoundIndexScanFilter lowerFilter = bounds.lower();
+        CompoundIndexScanFilter upperFilter = bounds.upper();
+
+        KeySelector begin;
+        if (lowerFilter != null) {
+            byte[] fullKey = compoundBoundKey(ctx, eqValues, lowerFilter);
+            begin = (lowerFilter.op() == Operator.GT)
+                    ? KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey))
+                    : KeySelector.firstGreaterOrEqual(fullKey);
+        } else {
+            begin = KeySelector.firstGreaterOrEqual(eqPrefix);
+        }
+
+        KeySelector end;
+        if (upperFilter != null) {
+            byte[] fullKey = compoundBoundKey(ctx, eqValues, upperFilter);
+            end = (upperFilter.op() == Operator.LT)
+                    ? KeySelector.firstGreaterOrEqual(fullKey)
+                    : KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey));
+        } else {
+            end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(eqPrefix));
+        }
+
+        return new SelectorPair(begin, end);
+    }
+
+    private static Object compoundIndexValue(CompoundScanContext ctx, CompoundIndexScanFilter filter) {
+        BqlValue resolved = filter.operand().resolve(ctx.getParameters());
+        return toIndexValue(resolved, filter.bsonType(), ctx.collation(), ctx.collatorCache());
+    }
+
+    private static byte[] compoundBoundKey(CompoundScanContext ctx, List<Object> eqValues, CompoundIndexScanFilter filter) {
+        List<Object> values = new ArrayList<>(eqValues.size() + 1);
+        values.addAll(eqValues);
+        values.add(compoundIndexValue(ctx, filter));
+        return CompoundIndexKeys.entryPrefix(ctx.indexSubspace(), values);
+    }
+
+    private static Object toIndexValue(BqlValue value, BsonType targetType, Collation collation, CollatorCache collatorCache) {
+        Object indexValue = extractIndexValueFromBqlValue(value, targetType);
+        return IndexMaintainer.applyCollation(indexValue, collation, collatorCache);
     }
 }

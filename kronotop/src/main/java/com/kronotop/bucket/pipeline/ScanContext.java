@@ -27,7 +27,7 @@ import java.util.List;
 
 /**
  * Input for building the selectors that cover a whole scan. Each scan strategy (index scan, full
- * scan, range scan) has its own subclass.
+ * scan, range scan, compound index scan) has its own subclass.
  */
 abstract class ScanContext {
     private final DirectorySubspace indexSubspace;
@@ -99,6 +99,36 @@ class IndexScanContext extends ScanContext {
 class FullScanContext extends ScanContext {
     public FullScanContext(DirectorySubspace subspace) {
         super(subspace);
+    }
+}
+
+/**
+ * Input for a compound index scan with an equality prefix and an optional range on the field
+ * after that prefix.
+ */
+class CompoundScanContext extends ScanContext {
+    private final List<CompoundIndexScanNode.CompoundIndexScanFilter> filters;
+    private final Collation collation;
+    private final CollatorCache collatorCache;
+
+    public CompoundScanContext(DirectorySubspace subspace, List<CompoundIndexScanNode.CompoundIndexScanFilter> filters,
+                               List<BqlValue> parameters, Collation collation, CollatorCache collatorCache) {
+        super(subspace, parameters);
+        this.filters = filters;
+        this.collation = collation;
+        this.collatorCache = collatorCache;
+    }
+
+    public List<CompoundIndexScanNode.CompoundIndexScanFilter> filters() {
+        return filters;
+    }
+
+    public Collation collation() {
+        return collation;
+    }
+
+    public CollatorCache collatorCache() {
+        return collatorCache;
     }
 }
 

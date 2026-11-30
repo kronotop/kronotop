@@ -16,12 +16,10 @@
 
 package com.kronotop.bucket.pipeline;
 
-import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.async.AsyncIterable;
 import com.apple.foundationdb.directory.DirectorySubspace;
-import com.apple.foundationdb.tuple.ByteArrayUtil;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
@@ -32,7 +30,6 @@ import com.kronotop.volume.EntryMetadata;
 import org.bson.BsonType;
 import org.bson.types.ObjectId;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,8 +37,9 @@ import java.util.Map;
 /**
  * Pipeline scan node that runs a single FoundationDB range scan on a compound index subspace.
  *
- * <p>It splits the filters into an equality prefix and an optional range on the field after that
- * prefix, then builds the begin and end KeySelectors for a single {@code getRange} call.</p>
+ * <p>The filters form an equality prefix and an optional range on the field after that prefix.
+ * {@link SelectorCalculator} builds the begin and end KeySelectors from them, and the node reads
+ * the range with a single {@code getRange} call.</p>
  */
 public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode {
     private final CompoundIndexDefinition index;
@@ -82,7 +80,8 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
         boolean shouldReverse = getShouldReverseForCompoundIndex(ctx);
         state.setScanReversed(shouldReverse);
         SelectorPair selectors = resolveSelectors(ctx, state,
-                () -> buildFreshSelectors(indexSubspace, parameters, collation, collatorCache));
+                () -> SelectorCalculator.calculate(
+                        new CompoundScanContext(indexSubspace, filters, parameters, collation, collatorCache)));
         AsyncIterable<KeyValue> indexEntries = getRange(tr, ctx, selectors.begin(), selectors.end(), state.getLimit(), shouldReverse);
 
         DocumentLocationSink sink = ctx.sinks().loadOrCreateDocumentLocationSink(id());
@@ -111,72 +110,6 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
             ctx.env().cursorManager().savePosition(state, lastKey);
         }
         state.setExhausted(counter <= 0);
-    }
-
-    private SelectorPair buildFreshSelectors(DirectorySubspace indexSubspace, List<BqlValue> parameters,
-                                             Collation collation, CollatorCache collatorCache) {
-        List<Object> eqValues = new ArrayList<>();
-        List<CompoundIndexScanFilter> rangeFilters = new ArrayList<>();
-
-        for (CompoundIndexScanFilter filter : filters) {
-            if (filter.op() == Operator.EQ) {
-                BqlValue resolved = filter.operand().resolve(parameters);
-                Object value = SelectorCalculator.extractIndexValueFromBqlValue(resolved, filter.bsonType());
-                value = IndexMaintainer.applyCollation(value, collation, collatorCache);
-                eqValues.add(value);
-            } else {
-                rangeFilters.add(filter);
-            }
-        }
-
-        if (rangeFilters.isEmpty()) {
-            return buildAllEqSelectors(indexSubspace, eqValues);
-        }
-        return buildRangeSelectors(indexSubspace, eqValues, rangeFilters, parameters, collation, collatorCache);
-    }
-
-    private SelectorPair buildAllEqSelectors(DirectorySubspace indexSubspace, List<Object> eqValues) {
-        byte[] prefix = CompoundIndexKeys.entryPrefix(indexSubspace, eqValues);
-        KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
-        KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
-        return new SelectorPair(begin, end);
-    }
-
-    private SelectorPair buildRangeSelectors(
-            DirectorySubspace indexSubspace,
-            List<Object> eqValues,
-            List<CompoundIndexScanFilter> rangeFilters,
-            List<BqlValue> parameters,
-            Collation collation,
-            CollatorCache collatorCache) {
-
-        byte[] eqPrefix = CompoundIndexKeys.entryPrefix(indexSubspace, eqValues);
-
-        RangeBounds bounds = findRangeBounds(rangeFilters);
-        CompoundIndexScanFilter lowerFilter = bounds.lower();
-        CompoundIndexScanFilter upperFilter = bounds.upper();
-
-        KeySelector begin;
-        if (lowerFilter != null) {
-            byte[] fullKey = packEqPrefixPlusValue(indexSubspace, eqValues, lowerFilter, parameters, collation, collatorCache);
-            begin = (lowerFilter.op() == Operator.GT)
-                    ? KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey))
-                    : KeySelector.firstGreaterOrEqual(fullKey);
-        } else {
-            begin = KeySelector.firstGreaterOrEqual(eqPrefix);
-        }
-
-        KeySelector end;
-        if (upperFilter != null) {
-            byte[] fullKey = packEqPrefixPlusValue(indexSubspace, eqValues, upperFilter, parameters, collation, collatorCache);
-            end = (upperFilter.op() == Operator.LT)
-                    ? KeySelector.firstGreaterOrEqual(fullKey)
-                    : KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(fullKey));
-        } else {
-            end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(eqPrefix));
-        }
-
-        return new SelectorPair(begin, end);
     }
 
     private boolean getShouldReverseForCompoundIndex(QueryContext ctx) {
@@ -226,22 +159,6 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
             }
         }
         return false;
-    }
-
-    private byte[] packEqPrefixPlusValue(
-            DirectorySubspace indexSubspace,
-            List<Object> eqValues,
-            CompoundIndexScanFilter filter,
-            List<BqlValue> parameters,
-            Collation collation,
-            CollatorCache collatorCache) {
-        BqlValue resolved = filter.operand().resolve(parameters);
-        Object val = SelectorCalculator.extractIndexValueFromBqlValue(resolved, filter.bsonType());
-        val = IndexMaintainer.applyCollation(val, collation, collatorCache);
-        List<Object> values = new ArrayList<>(eqValues.size() + 1);
-        values.addAll(eqValues);
-        values.add(val);
-        return CompoundIndexKeys.entryPrefix(indexSubspace, values);
     }
 
     /**
