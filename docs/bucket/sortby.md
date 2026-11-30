@@ -19,8 +19,8 @@ If no suitable index exists, the query is rejected at planning time with an acti
 
 When the SORTBY field has a matching index and the optimizer selects it, the index itself provides the sort order.
 
-- `ASC` reads the index forward.
-- `DESC` reverses the FoundationDB scan direction.
+- The index is read forward or backward, whichever gives the requested order. `ASC` and `DESC` both work on any
+  index, whatever its own [sort order](single-field-index.md#sort-order-and-null-position) is.
 - The cursor checkpoint tracks the position in the index, so each `BUCKET.ADVANCE` call picks up where the previous
   batch ended.
 - **Global ordering is guaranteed.** Documents across all batches form a single, consistently sorted sequence.
@@ -289,11 +289,16 @@ documents with `DESC`.
 
 ## Null and Missing Field Handling
 
-When a document is missing the SORTBY field, or the field is explicitly `null`, the sort key is treated as `BsonNull`.
+When a document is missing the `SORTBY` field, or the field is explicitly `null`, the document is sorted as a null.
+Where the nulls appear depends on the null position of the index that provides the sort order:
 
-- `BsonNull` has type order 0 (the lowest rank in the type bracket ordering).
-- In `ASC` order, nulls sort **first**.
-- In `DESC` order, nulls sort **last**.
+- Sorting in the index's own direction keeps the null position of the index.
+- Sorting in the opposite direction flips it.
+
+With the default null positions, nulls sort **first** in `ASC` order and **last** in `DESC` order. An index created
+with a different `nulls` value reverses this. For example, an ascending index with `"nulls": "last"` puts nulls
+**last** in `ASC` order and **first** in `DESC` order. See
+[Sort order and null position](single-field-index.md#sort-order-and-null-position).
 
 See [type-bracketing.md](type-bracketing.md) for the full type order and comparison rules.
 

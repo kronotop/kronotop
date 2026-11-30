@@ -44,8 +44,8 @@ The schema is a JSON object that can contain single-field indexes, compound inde
 
 ```
 {
-  "<field>": { "bson_type": "<type>" [, "multi_key": true] [, "unique": true] [, "name": "<name>"] },
-  "$compound": [ { "fields": [ { "selector": "<field>", "bson_type": "<type>" }, ... ] [, "unique": true] [, "name": "<name>"] } ]
+  "<field>": { "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] [, "multi_key": true] [, "unique": true] [, "name": "<name>"] },
+  "$compound": [ { "fields": [ { "selector": "<field>", "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] }, ... ] [, "unique": true] [, "name": "<name>"] } ]
 }
 ```
 
@@ -96,6 +96,8 @@ Each top-level key (other than `$compound`) is a field selector. The value defin
 | Property    | Type    | Required | Description                                                                                                                        |
 |-------------|---------|----------|------------------------------------------------------------------------------------------------------------------------------------|
 | `bson_type` | string  | Yes      | The BSON type of the field values. See [Supported BSON Types](#supported-bson-types).                                              |
+| `direction` | string  | No       | Sort order of the index entries: `asc` or `desc`. Default: `asc`.                                                                  |
+| `nulls`     | string  | No       | Where `null` and missing values are kept: `first` or `last`. Default: `first` for `asc`, `last` for `desc`.                        |
 | `multi_key` | boolean | No       | When `true`, creates a multi-key index for array fields. Each array element generates a separate index entry. Default: `false`.    |
 | `unique`    | boolean | No       | When `true`, rejects any document whose value on this field already exists. Cannot be combined with `multi_key`. Default: `false`. |
 | `name`      | string  | No       | Custom name for the index. If omitted, a name is auto-generated from the selector and type.                                        |
@@ -121,11 +123,13 @@ The `$compound` key holds an array of compound index definitions. Each definitio
 
 Each field in the `fields` array supports:
 
-| Property    | Type    | Required | Description                                                                           |
-|-------------|---------|----------|---------------------------------------------------------------------------------------|
-| `selector`  | string  | Yes      | Dot-notation path to the field.                                                       |
-| `bson_type` | string  | Yes      | The BSON type of the field values. See [Supported BSON Types](#supported-bson-types). |
-| `multi_key` | boolean | No       | When `true`, creates a multi-key index entry per array element. Default: `false`.     |
+| Property    | Type    | Required | Description                                                                                                 |
+|-------------|---------|----------|-------------------------------------------------------------------------------------------------------------|
+| `selector`  | string  | Yes      | Dot-notation path to the field.                                                                             |
+| `bson_type` | string  | Yes      | The BSON type of the field values. See [Supported BSON Types](#supported-bson-types).                       |
+| `direction` | string  | No       | Sort order of this field in the index: `asc` or `desc`. Default: `asc`.                                     |
+| `nulls`     | string  | No       | Where `null` and missing values are kept: `first` or `last`. Default: `first` for `asc`, `last` for `desc`. |
+| `multi_key` | boolean | No       | When `true`, creates a multi-key index entry per array element. Default: `false`.                           |
 
 The compound index definition also supports:
 
@@ -178,6 +182,8 @@ Index errors:
 | `ERR`      | `An index on field '<field>' already exists` | -     |
 | `ERR`      | `Invalid index schema`                       | -     |
 | `ERR`      | `Unknown BSON type: '<type>'`                | -     |
+| `ERR`      | `Unknown sort direction: '<value>'`          | -     |
+| `ERR`      | `Unknown null position: '<value>'`           | -     |
 | `ERR`      | `A unique index cannot be multi-key`         | -     |
 
 ### Examples
@@ -217,6 +223,13 @@ OK
 OK
 ```
 
+**Create a descending index that keeps nulls first:**
+
+```kronotop
+> BUCKET.INDEX CREATE products '{"price": {"bson_type": "double", "direction": "desc", "nulls": "first"}}'
+OK
+```
+
 **Index a nested field using dot notation:**
 
 ```kronotop
@@ -252,6 +265,20 @@ OK
     "fields": [
       {"selector": "category", "bson_type": "string"},
       {"selector": "price", "bson_type": "double"}
+    ]
+  }]
+}'
+OK
+```
+
+**Create a compound index with a descending field:**
+
+```kronotop
+> BUCKET.INDEX CREATE products '{
+  "$compound": [{
+    "fields": [
+      {"selector": "category", "bson_type": "string"},
+      {"selector": "price", "bson_type": "double", "direction": "desc"}
     ]
   }]
 }'

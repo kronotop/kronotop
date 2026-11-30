@@ -93,6 +93,30 @@ field collides on the `null` key.
 
 A unique index cannot be multi-key. See [Constraints](#constraints).
 
+### Sort order and null position
+
+An index keeps its entries in ascending order by default. Set `direction` to `desc` to keep them in descending order:
+
+```kronotop
+BUCKET.INDEX CREATE products '{"price": {"bson_type": "double", "direction": "desc"}}'
+```
+
+A query that uses this index without `SORTBY` returns the highest price first.
+
+A missing field and an explicit `null` are both indexed as `null`. `nulls` sets where these entries are kept, `first`
+or `last`:
+
+```kronotop
+BUCKET.INDEX CREATE products '{"price": {"bson_type": "double", "direction": "desc", "nulls": "first"}}'
+```
+
+If `nulls` is omitted, an ascending index keeps nulls first and a descending index keeps them last. The values of
+`direction` and `nulls` are not case-sensitive.
+
+Range operators (`$gt`, `$gte`, `$lt`, `$lte`) never return documents with a `null` or missing field, whatever the
+null position is. `SORTBY` works in both directions on any index. See
+[Null and Missing Field Handling](sortby.md#null-and-missing-field-handling) for where nulls appear in sorted results.
+
 See [BUCKET.INDEX CREATE](commands/bucket-index.md#bucketindex-create) for the full command reference.
 
 ## Supported operators

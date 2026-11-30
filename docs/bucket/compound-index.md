@@ -80,6 +80,23 @@ BUCKET.INDEX CREATE products '{
 Each element in the `tags` array is indexed as a separate entry. At most one field in a compound index may have
 `multi_key` enabled.
 
+Each field can set its own `direction` and `nulls`:
+
+```kronotop
+BUCKET.INDEX CREATE products '{
+  "$compound": [{
+    "fields": [
+      {"selector": "category", "bson_type": "string"},
+      {"selector": "price", "bson_type": "double", "direction": "desc", "nulls": "first"}
+    ]
+  }]
+}'
+```
+
+This index keeps categories in ascending order. Inside each category it keeps nulls first, then prices from the
+highest to the lowest. The values and defaults are the same as for a single-field index. See
+[Sort order and null position](single-field-index.md#sort-order-and-null-position).
+
 Compound indexes support an optional `collation` at the index level for locale-aware string ordering:
 
 ```kronotop
