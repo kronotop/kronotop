@@ -96,8 +96,8 @@ public class PredicateEvaluator {
         boolean fieldMissingOrNull = (bsonValue == null || bsonValue.isNull());
         boolean operandIsNull = resolvedOperand instanceof NullVal;
 
-        // Null is only meaningful in EQ / NE context
-        if (operandIsNull) {
+        // Null is only meaningful in EQ / NE context. An array is compared element by element below.
+        if (operandIsNull && (fieldMissingOrNull || !bsonValue.isArray())) {
             if (fieldMissingOrNull) {
                 return filter.op() == Operator.EQ;
             }
