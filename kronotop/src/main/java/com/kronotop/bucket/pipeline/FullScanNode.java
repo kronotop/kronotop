@@ -21,7 +21,6 @@ import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.async.AsyncIterable;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.bucket.bql.ast.BqlValue;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
 import com.kronotop.bucket.index.PrimaryIndex;
 import com.kronotop.bucket.index.SingleFieldIndex;
@@ -80,10 +79,9 @@ public class FullScanNode extends AbstractScanNode implements ScanNode {
 
         boolean shouldReverse = getShouldReverse(ctx, PrimaryIndex.SELECTOR);
         state.setScanReversed(shouldReverse);
-        SortDirection effectiveDirection = getEffectiveSortDirection(ctx, shouldReverse);
 
-        FullScanContext fullScanCtx = new FullScanContext(id(), idIndexSubspace, state, effectiveDirection);
-        SelectorPair selectors = SelectorCalculator.calculate(fullScanCtx);
+        SelectorPair selectors = resolveSelectors(ctx, state,
+                () -> SelectorCalculator.calculate(new FullScanContext(idIndexSubspace)));
 
         AsyncIterable<KeyValue> indexEntries = getRange(
                 tr, ctx,
@@ -93,26 +91,23 @@ public class FullScanNode extends AbstractScanNode implements ScanNode {
                 shouldReverse
         );
 
-        // Collect all document locations
         List<DocumentLocation> locations = new ArrayList<>();
         for (KeyValue indexEntry : indexEntries) {
             DocumentLocation location = ctx.env().documentRetriever().extractDocumentLocationFromIndexScan(idIndexSubspace, indexEntry);
+            location.setIndexKey(indexEntry.getKey());
             locations.add(location);
         }
 
-        state.setSelector(selectors);
         state.setExhausted(locations.isEmpty());
 
         if (locations.isEmpty()) {
             return;
         }
+        ctx.env().cursorManager().savePosition(state, locations.getLast().indexKey());
 
-        // Batch retrieve all documents
         List<ByteBuffer> documents = ctx.env().documentRetriever().retrieveDocuments(locations);
 
-        // Filter and write results
         PersistedEntrySink sink = ctx.sinks().loadOrCreatePersistedEntrySink(id());
-        ObjectId lastObjectId = null;
         List<BqlValue> parameters = ctx.getParameters();
         DocumentView view = new DocumentView();
 
@@ -127,16 +122,11 @@ public class FullScanNode extends AbstractScanNode implements ScanNode {
                         objectId,
                         location.shardId(),
                         location.entryMetadata(),
-                        document
+                        document,
+                        location.indexKey()
                 );
                 sink.append(entry);
             }
-            lastObjectId = objectId;
-        }
-
-        // Save checkpoint at the end
-        if (lastObjectId != null) {
-            ctx.env().cursorManager().saveObjectIdCheckpoint(ctx, id(), lastObjectId, shouldReverse);
         }
     }
 }

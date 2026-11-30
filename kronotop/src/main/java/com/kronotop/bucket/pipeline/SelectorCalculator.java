@@ -19,40 +19,49 @@ package com.kronotop.bucket.pipeline;
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.KronotopException;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.NumericWidening;
-import com.kronotop.bucket.bql.ast.*;
-import com.kronotop.bucket.index.SortDirection;
+import com.kronotop.bucket.bql.ast.BinaryVal;
+import com.kronotop.bucket.bql.ast.BooleanVal;
+import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.bql.ast.DateTimeVal;
+import com.kronotop.bucket.bql.ast.Decimal128Val;
+import com.kronotop.bucket.bql.ast.DoubleVal;
+import com.kronotop.bucket.bql.ast.Int32Val;
+import com.kronotop.bucket.bql.ast.Int64Val;
+import com.kronotop.bucket.bql.ast.NullVal;
+import com.kronotop.bucket.bql.ast.ObjectIdVal;
+import com.kronotop.bucket.bql.ast.StringVal;
+import com.kronotop.bucket.bql.ast.TimestampVal;
 import com.kronotop.bucket.index.IndexKeys;
 import com.kronotop.bucket.index.IndexMaintainer;
-import com.kronotop.bucket.index.IndexSubspaceMagic;
-import com.kronotop.bucket.index.PrimaryIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SingleFieldIndexKeys;
 import com.kronotop.bucket.planner.Operator;
-import org.bson.*;
+import org.bson.BsonDecimal128;
+import org.bson.BsonDouble;
+import org.bson.BsonInt32;
+import org.bson.BsonInt64;
+import org.bson.BsonType;
+import org.bson.BsonValue;
 import org.bson.types.Decimal128;
-import org.bson.types.ObjectId;
 
 import java.util.List;
 
 /**
- * Calculates the FoundationDB {@link KeySelector} pairs for full scans, single predicate index scans
- * and range scans. Secondary index keys are {@code (ENTRIES, value, objectId)} and primary (_id) index
- * keys are {@code (ENTRIES, objectId)}. With a cursor state, the scan resumes after the last processed
- * position: a forward scan moves the begin selector, a reverse scan moves the end selector, and the
- * other selector stays the same.
+ * Calculates the FoundationDB {@link KeySelector} pairs that cover a whole full scan, single predicate
+ * index scan or range scan. Secondary index keys are {@code (ENTRIES, value, objectId)} and primary
+ * (_id) index keys are {@code (ENTRIES, objectId)}. {@link CursorManager} resumes a scan inside this
+ * range.
  */
 class SelectorCalculator {
-    private static final CursorManager cursorManager = new CursorManager();
 
     /**
-     * Returns the begin and end selectors for the given scan context.
+     * Returns the begin and end selectors that cover the whole scan of the given context.
      *
-     * @param context the scan context with the predicate and cursor state
+     * @param context the scan context with the predicate
      * @return the begin and end selectors
      * @throws KronotopException if the context type is not supported
      */
@@ -66,134 +75,51 @@ class SelectorCalculator {
     }
 
     /**
-     * Returns the selectors for a range scan. A new scan uses the predicate bounds, and a continuation
-     * resumes from the cursor position.
+     * Returns the selectors for a range scan, built from the predicate bounds.
      *
-     * @param ctx the range scan context with the bounds, direction and cursor state
+     * @param ctx the range scan context with the bounds
      * @return the begin and end selectors
      */
     private static SelectorPair calculateRangeScanSelectors(RangeScanContext ctx) {
-        if (ctx.state().isEmpty()) {
-            return constructRangeScanSelectors(
-                    ctx.indexSubspace(),
-                    ctx.predicate(),
-                    ctx.getParameters(),
-                    ctx.index(),
-                    ctx.collation(),
-                    ctx.collatorCache()
-            );
-        }
-        return createContinuationSelectors(
-                ctx.state(),
-                ctx.nodeId(),
-                ctx.getSortDirection(),
+        return constructRangeScanSelectors(
                 ctx.indexSubspace(),
-                ctx.isReverse(),
-                ctx.index()
+                ctx.predicate(),
+                ctx.getParameters(),
+                ctx.index(),
+                ctx.collation(),
+                ctx.collatorCache()
         );
     }
 
     /**
-     * Returns the cursor key: {@code (ENTRIES, objectId)} for the primary index and
-     * {@code (ENTRIES, value, objectId)} for a secondary index.
-     */
-    private static byte[] buildCursorKey(DirectorySubspace indexSubspace, SingleFieldIndexDefinition definition, Object indexValue, ObjectId objectId) {
-        if (PrimaryIndex.isPrimary(definition)) {
-            // For the primary index, indexValue is the ObjectId
-            return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), indexValue));
-        }
-        return SingleFieldIndexKeys.entryKey(indexSubspace, indexValue, objectId.toByteArray());
-    }
-
-    /**
-     * Returns the selectors that resume a scan from the cursor position. A reverse scan moves the end
-     * selector and a forward scan moves the begin selector. The other selector stays the same.
-     */
-    private static SelectorPair createContinuationSelectors(
-            ExecutionState state,
-            int nodeId,
-            SortDirection sortDirection,
-            DirectorySubspace indexSubspace,
-            boolean isReverse,
-            SingleFieldIndexDefinition definition
-    ) {
-        CursorManager.CursorPosition position = cursorManager.getLastProcessedPosition(state, nodeId, sortDirection);
-        Object indexValue = extractIndexValueFromBqlValue(position.indexValue());
-        byte[] cursorKeyBytes = buildCursorKey(indexSubspace, definition, indexValue, position.objectId());
-
-        if (isReverse) {
-            return new SelectorPair(state.getSelector().begin(), KeySelector.firstGreaterOrEqual(cursorKeyBytes));
-        }
-        return new SelectorPair(KeySelector.firstGreaterThan(cursorKeyBytes), state.getSelector().end());
-    }
-
-    /**
-     * Returns the selectors for a scan over the whole index. A forward continuation resumes from the
-     * lower bound of the cursor state, and a reverse continuation resumes from the upper bound.
+     * Returns the selectors for a scan over the whole index.
      *
-     * @param ctx the full scan context with the direction and cursor state
+     * @param ctx the full scan context
      * @return the begin and end selectors
      */
     private static SelectorPair calculateFullScanSelectors(FullScanContext ctx) {
-        byte[] basePrefix = IndexKeys.entriesPrefix(ctx.indexSubspace());
-        KeySelector beginSelector;
-        KeySelector endSelector;
-
-        boolean isReverse = ctx.isReverse();
-        boolean isInitialScan = ctx.state().isEmpty();
-
-        if (isReverse) {
-            // Reverse scan: runs from the last entry back to the first
-            beginSelector = KeySelector.firstGreaterOrEqual(basePrefix);
-
-            if (isInitialScan) {
-                endSelector = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(ctx.indexSubspace()));
-            } else {
-                if (ctx.state().getUpper() != null) {
-                    endSelector = cursorManager.createSelectorFromBound(ctx.indexSubspace(), ctx.state().getUpper());
-                } else {
-                    endSelector = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(ctx.indexSubspace()));
-                }
-            }
-        } else {
-            // Forward scan: runs from the first entry to the last
-            beginSelector = isInitialScan
-                    ? KeySelector.firstGreaterOrEqual(basePrefix)
-                    : cursorManager.createSelectorFromBound(ctx.indexSubspace(), ctx.state().getLower());
-
-            endSelector = KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(ctx.indexSubspace()));
-        }
-
-        return new SelectorPair(beginSelector, endSelector);
+        return new SelectorPair(
+                KeySelector.firstGreaterOrEqual(IndexKeys.entriesPrefix(ctx.indexSubspace())),
+                KeySelector.firstGreaterOrEqual(createIndexEntriesBoundary(ctx.indexSubspace()))
+        );
     }
 
     /**
-     * Returns the selectors for an index scan with one predicate. A new scan uses the operator and
-     * operand, and a continuation resumes from the cursor position with the original filter bound. NE
-     * scans the whole index and filters the results.
+     * Returns the selectors for an index scan with one predicate. NE scans the whole index and
+     * filters the results.
      *
-     * @param ctx the index scan context with the predicate, direction and cursor state
+     * @param ctx the index scan context with the predicate
      * @return the begin and end selectors
      */
     private static SelectorPair calculateIndexScanSelectors(IndexScanContext ctx) {
-        if (ctx.state().isEmpty()) {
-            BqlValue resolvedOperand = ctx.predicate().operand().resolve(ctx.getParameters());
-            return constructSelectorsForIndexScan(
-                    ctx.indexSubspace(),
-                    ctx.predicate().op(),
-                    resolvedOperand,
-                    ctx.index(),
-                    ctx.collation(),
-                    ctx.collatorCache());
-        }
-        return createContinuationSelectors(
-                ctx.state(),
-                ctx.nodeId(),
-                ctx.getSortDirection(),
+        BqlValue resolvedOperand = ctx.predicate().operand().resolve(ctx.getParameters());
+        return constructSelectorsForIndexScan(
                 ctx.indexSubspace(),
-                ctx.isReverse(),
-                ctx.index()
-        );
+                ctx.predicate().op(),
+                resolvedOperand,
+                ctx.index(),
+                ctx.collation(),
+                ctx.collatorCache());
     }
 
     /**

@@ -16,7 +16,6 @@
 
 package com.kronotop.bucket.pipeline;
 
-import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.volume.EntryMetadata;
 import org.bson.types.ObjectId;
 
@@ -27,7 +26,7 @@ public record PersistedEntry(
         int shardId,
         EntryMetadata entryMetadata,
         ByteBuffer document,
-        BqlValue cursorIndexValue
+        byte[] indexKey
 ) implements DocumentRef {
 
     public PersistedEntry(

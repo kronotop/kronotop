@@ -23,7 +23,6 @@ import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.IndexMaintainer;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
-import org.bson.types.ObjectId;
 
 import java.util.List;
 
@@ -52,38 +51,31 @@ public class RangeScanNode extends AbstractScanNode implements ScanNode {
         List<BqlValue> parameters = setup.parameters();
         Collation collation = IndexMaintainer.resolveCollation(index, ctx.metadata());
 
-        RangeScanContext rangeScanCtx = new RangeScanContext(
-                id(),
-                setup.indexSubspace(),
-                setup.state(),
-                setup.effectiveDirection(),
-                predicate,
-                index,
-                parameters,
-                collation,
-                ctx.env().collatorCache()
-        );
-        SelectorPair selectors = SelectorCalculator.calculate(rangeScanCtx);
+        SelectorPair selectors = resolveSelectors(ctx, setup.state(), () -> SelectorCalculator.calculate(
+                new RangeScanContext(
+                        setup.indexSubspace(),
+                        predicate,
+                        index,
+                        parameters,
+                        collation,
+                        ctx.env().collatorCache()
+                )));
 
         AsyncIterable<KeyValue> indexEntries = getRange(tr, ctx, selectors.begin(), selectors.end(), setup.state().getLimit(), setup.shouldReverse());
 
         DocumentLocationSink sink = ctx.sinks().loadOrCreateDocumentLocationSink(id());
-        BqlValue lastIndexValue = null;
-        ObjectId lastObjectId = null;
+        byte[] lastKey = null;
         int counter = 0;
         for (KeyValue indexEntry : indexEntries) {
-            IndexScanResult scanResult = ctx.env().documentRetriever().extractFromIndexScanWithValue(setup.indexSubspace(), indexEntry);
-            DocumentLocation location = scanResult.location();
-            lastObjectId = location.objectId();
-            lastIndexValue = createBqlValueFromIndexValue(scanResult.rawIndexValue(), index.bsonType(), collation);
-            location.setCursorIndexValue(lastIndexValue);
+            DocumentLocation location = ctx.env().documentRetriever().extractDocumentLocationFromIndexScan(setup.indexSubspace(), indexEntry);
+            lastKey = indexEntry.getKey();
+            location.setIndexKey(lastKey);
             sink.append(location);
             counter++;
         }
-        if (lastObjectId != null) {
-            ctx.env().cursorManager().saveIndexScanCheckpoint(ctx, id(), lastIndexValue, lastObjectId, setup.shouldReverse());
+        if (lastKey != null) {
+            ctx.env().cursorManager().savePosition(setup.state(), lastKey);
         }
-        setup.state().setSelector(selectors);
         setup.state().setExhausted(counter <= 0);
     }
 

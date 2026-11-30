@@ -34,34 +34,32 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 /**
  * Tests for primary index (_id) sorting with DESC direction.
  *
- * <p><b>Bug Fixed:</b> Queries like {@code {"_id": {"$gt": "..."}}} with {@code sortby _id desc}
- * would freeze/hang indefinitely while ASC worked fine.</p>
+ * <p>These tests cover a fixed bug: queries like {@code {"_id": {"$gt": "..."}}} with
+ * {@code sortby _id desc} used to hang forever, while ASC worked.</p>
  *
- * <p><b>Root Cause:</b> In {@code SelectorCalculator}, cursor continuation keys were constructed
- * incorrectly for the primary index. The code built cursor tuples as:
+ * <p>The cause was in {@code SelectorCalculator}, which built cursor continuation keys incorrectly
+ * for the primary index. The code built cursor tuples as:
  * <pre>
  *   Tuple.from(ENTRIES, indexValue, versionstamp)
  * </pre>
- * This works for secondary indexes where the key structure is {@code (ENTRIES, value, versionstamp)},
- * but for the primary index (_id), the key structure is just {@code (ENTRIES, versionstamp)}.
- * Since indexValue IS the versionstamp for _id, this created {@code (ENTRIES, vs, vs)} instead of
+ * This works for secondary indexes, where the key structure is {@code (ENTRIES, value, versionstamp)}.
+ * For the primary index (_id), the key structure is only {@code (ENTRIES, versionstamp)}, and
+ * indexValue is the versionstamp itself, so the code created {@code (ENTRIES, vs, vs)} instead of
  * {@code (ENTRIES, vs)}.</p>
  *
- * <p><b>Effect:</b> The malformed cursor key caused {@code firstGreaterOrEqual} to resolve to the
- * NEXT key instead of the current key. In DESC mode, this made the range include the same documents
- * repeatedly, causing an infinite loop during pagination.</p>
+ * <p>With the malformed cursor key, {@code firstGreaterOrEqual} resolved to the next key instead of
+ * the current key. In DESC mode the range then included the same documents again and again, and
+ * pagination looped forever.</p>
  *
- * <p><b>Fix:</b> {@code SelectorCalculator.buildCursorKey()} checks {@code PrimaryIndex.isPrimary(definition)}.
- * It builds {@code (ENTRIES, objectId)} for the primary index and {@code (ENTRIES, value, objectId)} for
- * secondary indexes.</p>
- *
+ * <p>The scan now resumes from the last index key that it read, so no cursor key is rebuilt for
+ * any index type.</p>
  */
 class PrimaryIndexDescSortingTest extends BasePipelineTest {
 
     @Test
     void shouldSortByIdDescWithGtOperator() {
         // Behavior: Query with _id > X and SORTBY _id DESC returns documents in descending _id order.
-        // This covers cursor continuation in SelectorCalculator.buildCursorKey() for the primary index.
+        // This covers cursor continuation on the primary index.
         final String BUCKET = "test-id-gt-desc";
 
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);
@@ -108,9 +106,8 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
     @Test
     void shouldSortByIdDescWithGtOperatorAndSmallBatch() {
         // Behavior: Query with _id > X, SORTBY _id DESC, and small BATCH triggers cursor continuation.
-        // Small batches force cursor continuation, so SelectorCalculator.buildCursorKey() must build
-        // (ENTRIES, objectId) for the primary index and (ENTRIES, value, objectId) for secondary indexes.
-        // A wrong cursor key makes pagination loop forever.
+        // Small batches force cursor continuation, so each page must resume after the last index key
+        // that the scan read. A wrong resume key makes pagination loop forever.
         final String BUCKET = "test-id-gt-desc-pagination";
 
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);

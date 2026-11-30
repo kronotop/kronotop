@@ -20,32 +20,25 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.bql.ast.BqlValue;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 
 import java.util.Collections;
 import java.util.List;
 
 /**
- * Base context for scan operations providing index subspace, execution state, and sort direction.
- * Subclasses specialize for different scan strategies (index scan, full scan, range scan).
+ * Input for building the selectors that cover a whole scan. Each scan strategy (index scan, full
+ * scan, range scan) has its own subclass.
  */
 abstract class ScanContext {
-    private final int nodeId;
     private final DirectorySubspace indexSubspace;
-    private final ExecutionState state;
-    private final SortDirection sortDirection;
     private final List<BqlValue> parameters;
 
-    protected ScanContext(int nodeId, DirectorySubspace indexSubspace, ExecutionState state, SortDirection sortDirection) {
-        this(nodeId, indexSubspace, state, sortDirection, Collections.emptyList());
+    protected ScanContext(DirectorySubspace indexSubspace) {
+        this(indexSubspace, Collections.emptyList());
     }
 
-    protected ScanContext(int nodeId, DirectorySubspace indexSubspace, ExecutionState state, SortDirection sortDirection, List<BqlValue> parameters) {
-        this.nodeId = nodeId;
+    protected ScanContext(DirectorySubspace indexSubspace, List<BqlValue> parameters) {
         this.indexSubspace = indexSubspace;
-        this.state = state;
-        this.sortDirection = sortDirection;
         this.parameters = parameters;
     }
 
@@ -57,34 +50,6 @@ abstract class ScanContext {
     }
 
     /**
-     * Returns the execution state tracking cursor position and bounds.
-     */
-    public ExecutionState state() {
-        return state;
-    }
-
-    /**
-     * Returns the sort direction (ASC or DESC) for this scan.
-     */
-    public SortDirection getSortDirection() {
-        return sortDirection;
-    }
-
-    /**
-     * Returns true if scanning in descending order (DESC).
-     */
-    public boolean isReverse() {
-        return sortDirection == SortDirection.DESC;
-    }
-
-    /**
-     * Returns the pipeline node ID for cursor checkpoint tracking.
-     */
-    public int nodeId() {
-        return nodeId;
-    }
-
-    /**
      * Returns the parameter list for resolving Param operands.
      */
     public List<BqlValue> getParameters() {
@@ -93,7 +58,7 @@ abstract class ScanContext {
 }
 
 /**
- * Context for index scan operations with equality or comparison predicates on a single field index.
+ * Input for an index scan with an equality or comparison predicate on a single field index.
  */
 class IndexScanContext extends ScanContext {
     private final IndexScanPredicate predicate;
@@ -101,10 +66,10 @@ class IndexScanContext extends ScanContext {
     private final Collation collation;
     private final CollatorCache collatorCache;
 
-    public IndexScanContext(int nodeId, DirectorySubspace subspace, ExecutionState state, SortDirection sortDirection,
-                            IndexScanPredicate predicate, SingleFieldIndexDefinition indexDefinition, List<BqlValue> parameters,
+    public IndexScanContext(DirectorySubspace subspace, IndexScanPredicate predicate,
+                            SingleFieldIndexDefinition indexDefinition, List<BqlValue> parameters,
                             Collation collation, CollatorCache collatorCache) {
-        super(nodeId, subspace, state, sortDirection, parameters);
+        super(subspace, parameters);
         this.predicate = predicate;
         this.index = indexDefinition;
         this.collation = collation;
@@ -129,16 +94,16 @@ class IndexScanContext extends ScanContext {
 }
 
 /**
- * Context for full scan operations traversing all entries in the primary index.
+ * Input for a full scan, which reads every entry of the primary index.
  */
 class FullScanContext extends ScanContext {
-    public FullScanContext(int nodeId, DirectorySubspace subspace, ExecutionState state, SortDirection sortDirection) {
-        super(nodeId, subspace, state, sortDirection);
+    public FullScanContext(DirectorySubspace subspace) {
+        super(subspace);
     }
 }
 
 /**
- * Context for range scan operations with bounded predicates (e.g., $gt/$lt combinations).
+ * Input for a range scan with a bounded predicate, for example a $gt and $lt combination.
  */
 class RangeScanContext extends ScanContext {
     private final RangeScanPredicate predicate;
@@ -146,10 +111,10 @@ class RangeScanContext extends ScanContext {
     private final Collation collation;
     private final CollatorCache collatorCache;
 
-    public RangeScanContext(int nodeId, DirectorySubspace subspace, ExecutionState state, SortDirection sortDirection,
-                            RangeScanPredicate predicate, SingleFieldIndexDefinition index, List<BqlValue> parameters,
+    public RangeScanContext(DirectorySubspace subspace, RangeScanPredicate predicate,
+                            SingleFieldIndexDefinition index, List<BqlValue> parameters,
                             Collation collation, CollatorCache collatorCache) {
-        super(nodeId, subspace, state, sortDirection, parameters);
+        super(subspace, parameters);
         this.predicate = predicate;
         this.index = index;
         this.collation = collation;

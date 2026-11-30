@@ -28,19 +28,20 @@ import java.util.*;
 /**
  * Logical OR operation in the query execution pipeline.
  * <p>
- * When a query contains an OR condition (e.g., {@code {$or: [{age: 25}, {city: "NYC"}]}}),
- * each branch executes independently and UnionNode merges their results so each matching
+ * When a query contains an OR condition, for example {@code {$or: [{age: 25}, {city: "NYC"}]}},
+ * each branch executes independently and UnionNode merges the results so that each matching
  * document appears exactly once. Merging uses {@link Roaring64Bitmap}: each child produces
  * a set of entry handles and the sets are combined with bitwise OR.
  * <p>
- * Children may report results in different forms. Some produce {@link PersistedEntrySink}
- * (full document data), others produce {@link DocumentLocationSink} (location pointers that
- * still need document retrieval). UnionNode fetches documents for the location-only entries
- * it keeps.
+ * Children may report results in different forms. Some produce a {@link PersistedEntrySink}
+ * with full document data. Others produce a {@link DocumentLocationSink} with location pointers,
+ * and those documents still have to be retrieved. UnionNode fetches the documents for the
+ * location-only entries that it keeps.
  * <p>
- * Excess entries beyond the requested limit are not buffered. The children that produced
- * them have their cursor checkpoints restored and re-scan on the next ADVANCE call.
- * Cross-advance deduplication (by handle, or by ObjectId for updates) prevents duplicates.
+ * Excess entries beyond the requested limit are not buffered. The cursor checkpoints of the
+ * children that produced them are restored, and those children scan again on the next ADVANCE
+ * call. Deduplication across ADVANCE calls (by handle, or by ObjectId for updates) prevents
+ * duplicates.
  *
  * @see LogicalNode for the logical node contract
  */
@@ -139,12 +140,12 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
     }
 
     /**
-     * Applies deduplication filter to remove already-returned entries.
+     * Removes the entries that were already returned from the union of the child bitmaps.
      * <p>
-     * For update operations, deduplication uses ObjectId (stable across updates) instead of
-     * entry handles (which change when documents are rewritten to new storage locations).
+     * For update operations, deduplication uses the ObjectId, which is stable across updates.
+     * Entry handles change when a document is rewritten to a new storage location.
      *
-     * @return filtered union bitmap
+     * @return the filtered union bitmap
      */
     private Roaring64Bitmap applyDeduplicationFilter(QueryContext ctx, ExecutionState state, ChildCollectionResult collected) {
         Roaring64Bitmap union = orAll(collected.bitmaps());
@@ -186,12 +187,12 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
     }
 
     /**
-     * Writes kept results to the sink and rewinds children that produced excess entries.
+     * Writes the kept results to the sink and rewinds the children that produced excess entries.
      * <p>
-     * Splits the union bitmap into kept (within capacity) and excess handles. Documents
-     * are retrieved only for kept handles. Children contributing excess entries have their
-     * cursor checkpoints restored to pre-execution state so they re-scan on the next
-     * ADVANCE call.
+     * The union bitmap is split into kept handles, which fit in the remaining capacity, and
+     * excess handles. Documents are retrieved only for the kept handles. A child that
+     * contributed excess entries gets back the cursor checkpoint it had before execution, so
+     * it scans again on the next ADVANCE call.
      */
     private void writeResultsAndRewindChildren(QueryContext ctx, ExecutionState state, PersistedEntrySink sink,
                                                Roaring64Bitmap union, Map<Long, DocumentPointer> result,
@@ -199,7 +200,6 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
         boolean needsInMemorySort = ctx.options().getSortByField() != null;
         int remainingCapacity = needsInMemorySort ? Integer.MAX_VALUE : ctx.effectiveBatch() - sink.size();
 
-        // Split handles into kept vs excess
         Roaring64Bitmap keptHandles = new Roaring64Bitmap();
         Roaring64Bitmap excessHandles = new Roaring64Bitmap();
 
@@ -214,7 +214,6 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
             }
         }
 
-        // Retrieve documents only for kept handles
         List<Long> handlesNeedingRetrieval = new ArrayList<>();
         List<DocumentLocation> locationsNeedingRetrieval = new ArrayList<>();
 
@@ -236,8 +235,7 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
             }
         }
 
-        // Write kept entries to sink
-        keptIt = keptHandles.getLongIterator();
+        keptIt =keptHandles.getLongIterator();
         while (keptIt.hasNext()) {
             long handle = keptIt.next();
             DocumentPointer pointer = result.get(handle);
@@ -281,11 +279,12 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
     }
 
     /**
-     * Restores pre-execution cursor checkpoints for children that contributed excess entries.
+     * Restores the cursor checkpoints from before execution for the children that contributed
+     * excess entries.
      * <p>
-     * On the next ADVANCE call, these children re-scan from their restored positions.
-     * Previously returned entries are filtered by deduplication before document retrieval,
-     * so only excess entries are actually processed.
+     * On the next ADVANCE call, these children scan again from the restored positions.
+     * Deduplication filters out the entries that were already returned before document
+     * retrieval, so only the excess entries are processed.
      */
     private void rewindChildrenWithExcess(QueryContext ctx, ExecutionState unionState,
                                           Roaring64Bitmap[] childBitmaps, Roaring64Bitmap excessHandles) {
@@ -301,19 +300,16 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
                 continue;
             }
 
-            // Check if this child contributed any excess entries
             Roaring64Bitmap childExcess = Roaring64Bitmap.and(childBitmap, excessHandles);
             if (childExcess.isEmpty()) {
                 continue;
             }
 
-            // Restore this child's pre-execution checkpoint
             ExecutionState.SavedCursorCheckpoint checkpoint = saved.get(child.id());
             if (checkpoint != null) {
                 ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
-                childState.setLower(checkpoint.lower());
-                childState.setUpper(checkpoint.upper());
                 childState.setSelector(checkpoint.selector());
+                childState.setResumeKey(checkpoint.resumeKey());
                 childState.setExhausted(false);
             }
         }
@@ -345,21 +341,13 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
         ExecutionState state = ctx.getOrCreateExecutionState(id());
         PersistedEntrySink sink = ctx.sinks().loadOrCreatePersistedEntrySink(id());
 
-        // Check if all children are exhausted
         if (checkAndPropagateExhaustion(ctx)) {
             return;
         }
 
-        // Collect results from all child nodes
         ChildCollectionResult collected = collectChildResults(ctx);
-
-        // Apply cross-advance deduplication filter
         Roaring64Bitmap union = applyDeduplicationFilter(ctx, state, collected);
-
-        // Write results and rewind children for excess
         writeResultsAndRewindChildren(ctx, state, sink, union, collected.result(), collected.bitmaps());
-
-        // Cleanup: Release memory from child sinks
         clearChildSinks(ctx);
     }
 
@@ -376,10 +364,10 @@ public class UnionNode extends AbstractLogicalNode implements LogicalNode {
     }
 
     /**
-     * Holds whatever metadata is known for one document during union execution. The same
-     * document may arrive from several children as a persisted entry, a location, or both;
-     * this accumulates both so the union can prefer the persisted entry when present and fall
-     * back to retrieval by location otherwise.
+     * Holds the metadata that is known for one document during union execution. The same
+     * document may arrive from several children as a persisted entry, a location, or both.
+     * The pointer keeps both, so the union uses the persisted entry when there is one and
+     * retrieves the document by location otherwise.
      */
     private static class DocumentPointer {
         private DocumentLocation location;

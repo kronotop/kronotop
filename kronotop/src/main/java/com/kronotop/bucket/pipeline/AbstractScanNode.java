@@ -24,7 +24,6 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.bql.ast.*;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
 import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
@@ -34,6 +33,7 @@ import org.bson.types.ObjectId;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 public abstract class AbstractScanNode extends AbstractPipelineNode implements ScanNode {
 
@@ -42,24 +42,23 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
     }
 
     /**
-     * Converts a raw FoundationDB Tuple element to a typed {@link BqlValue} based on the
+     * Converts a raw FoundationDB Tuple element to the {@link BqlValue} subtype that matches the
      * BSON type declared in the index definition.
      *
-     * <p>Index keys are structured as {@code BqlValue | Versionstamp}. This method
-     * takes the value portion (tuple position 1) and wraps it in the matching {@link BqlValue}
-     * subtype. The conversion is necessary because FoundationDB's Tuple layer uses its own
-     * type system (e.g. all integers are stored as longs, Decimal128 as strings).
+     * <p>Index keys are structured as {@code BqlValue | Versionstamp}, and the value is at tuple
+     * position 1. The conversion is needed because the FoundationDB Tuple layer has its own type
+     * system. For example, it stores every integer as a long and Decimal128 as a string.
      *
      * <p>Type mappings that differ from the BSON type:
      * <ul>
-     *   <li>{@code INT32}: FoundationDB stores as long, narrowed to int here</li>
-     *   <li>{@code DECIMAL128}: stored as string in the Tuple layer, parsed to BigDecimal</li>
-     *   <li>{@code OBJECT_ID}: stored as 12-byte array, reconstructed into {@link ObjectIdVal}</li>
-     *   <li>{@code BINARY}: yields {@link VersionstampVal} when the value is a
+     *   <li>{@code INT32}: FoundationDB stores it as a long, and it is narrowed to int here</li>
+     *   <li>{@code DECIMAL128}: stored as a string in the Tuple layer, parsed to BigDecimal</li>
+     *   <li>{@code OBJECT_ID}: stored as a 12-byte array, rebuilt as {@link ObjectIdVal}</li>
+     *   <li>{@code BINARY}: becomes {@link VersionstampVal} when the value is a
      *       {@link Versionstamp} (primary _id index), otherwise {@link BinaryVal}</li>
-     *   <li>{@code STRING}: yields {@link BinaryVal} when the index has a collation,
+     *   <li>{@code STRING}: becomes {@link BinaryVal} when the index has a collation,
      *       because the index stores the collation key bytes</li>
-     *   <li>{@code NULL} or a {@code null} value: returns {@link NullVal}</li>
+     *   <li>{@code NULL} or a {@code null} value: becomes {@link NullVal}</li>
      * </ul>
      *
      * @param value     the raw value extracted from tuple position 1 (may be {@code null})
@@ -67,7 +66,6 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
      * @param collation the index collation, or {@code null} if the index has none
      * @return the typed BqlValue wrapper
      * @throws IllegalArgumentException if the BSON type is not supported for indexing
-     * @see RangeScanNode
      * @see IndexScanNode
      */
     BqlValue createBqlValueFromIndexValue(Object value, BsonType bsonType, Collation collation) {
@@ -124,9 +122,24 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
 
         boolean shouldReverse = getShouldReverse(ctx, index.selector());
         state.setScanReversed(shouldReverse);
-        SortDirection effectiveDirection = getEffectiveSortDirection(ctx, shouldReverse);
 
-        return new SingleFieldScanSetup(indexSubspace, state, ctx.getParameters(), shouldReverse, effectiveDirection);
+        return new SingleFieldScanSetup(indexSubspace, state, ctx.getParameters(), shouldReverse);
+    }
+
+    /**
+     * Returns the selectors for the next page of this scan. The first call stores the scan range
+     * in the execution state.
+     *
+     * @param ctx          the query context
+     * @param state        the execution state of this node, with the scan direction already set
+     * @param initialRange builds the selectors that cover the whole scan
+     * @return the begin and end selectors for the next page
+     */
+    protected SelectorPair resolveSelectors(QueryContext ctx, ExecutionState state, Supplier<SelectorPair> initialRange) {
+        if (state.getSelector() == null) {
+            state.setSelector(initialRange.get());
+        }
+        return ctx.env().cursorManager().selectors(state);
     }
 
     protected AsyncIterable<KeyValue> getRange(Transaction tr, QueryContext ctx,
@@ -146,12 +159,7 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
         return shouldReverse;
     }
 
-    SortDirection getEffectiveSortDirection(QueryContext ctx, boolean shouldReverse) {
-        return shouldReverse ? ctx.options().getSortDirection() : SortDirection.ASC;
-    }
-
-    record SingleFieldScanSetup(DirectorySubspace indexSubspace, ExecutionState state,
-                                List<BqlValue> parameters, boolean shouldReverse,
-                                SortDirection effectiveDirection) {
+    public record SingleFieldScanSetup(DirectorySubspace indexSubspace, ExecutionState state,
+                                List<BqlValue> parameters, boolean shouldReverse) {
     }
 }

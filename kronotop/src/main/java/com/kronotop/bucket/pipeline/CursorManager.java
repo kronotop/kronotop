@@ -17,165 +17,53 @@
 package com.kronotop.bucket.pipeline;
 
 import com.apple.foundationdb.KeySelector;
-import com.apple.foundationdb.directory.DirectorySubspace;
-import com.kronotop.bucket.bql.ast.BqlValue;
-import com.kronotop.bucket.bql.ast.ObjectIdVal;
-import com.kronotop.bucket.index.SortDirection;
-import com.kronotop.bucket.planner.Operator;
-import org.bson.types.ObjectId;
-
-import static com.kronotop.bucket.pipeline.IndexUtil.getKeySelector;
 
 /**
- * Saves and restores scan positions between paginated requests.
- *
- * <p>Tracks the scan position on primary (_id -> ObjectId) and secondary (BqlValue | ObjectId)
- * indexes.</p>
- *
- * <p>Scan direction is controlled by the caller via the {@code scanReversed} flag passed to
- * checkpoint methods. This flag reflects the <em>effective</em> scan direction, which only
- * equals the query's sort direction when the sort field matches the scanned index. Forward
- * scans set a lower bound (GT); reverse scans set an upper bound (LT).</p>
+ * Saves and restores the position of a scan between paginated requests. The position is the last
+ * index key that the scan read, so it works the same way for every index type.
  */
 public class CursorManager {
 
     /**
-     * Saves a checkpoint for single field index scan operations.
+     * Returns the selectors for the next page of a scan.
      *
-     * <p>Stores the current scan position using the compound key {@code [BqlValue, ObjectId]}
-     * so the query can resume from this exact position in later pagination requests. The
-     * {@code scanReversed} parameter controls the effective scan direction, which may differ
-     * from the query's sort direction when the sort field does not match the scanned index.</p>
-     *
-     * @param ctx            the query context containing execution state and options
-     * @param nodeId         the identifier of the pipeline node being checkpointed
-     * @param lastIndexValue the last processed BQL value from the single field index
-     * @param lastObjectId   the ObjectId of the last processed entry for precise positioning
-     * @param scanReversed   the effective scan direction; {@code true} sets an upper bound (LT),
-     *                       {@code false} sets a lower bound (GT)
+     * @param state the execution state with the scan range, the scan direction and the last read key
+     * @return the scan range, cut at the last read key so that the scan continues after it
      */
-    void saveIndexScanCheckpoint(
-            QueryContext ctx,
-            int nodeId,
-            BqlValue lastIndexValue,
-            ObjectId lastObjectId,
-            boolean scanReversed
-    ) {
-        // Set cursor bounds based on the effective scan direction
-        Operator cursorOperator = scanReversed ? Operator.LT : Operator.GT;
-
-        Bound cursorBound;
-        // Single Field Index Key Structure -> BqlValue | ObjectId
-        // For single field indexes, store BqlValue and set ObjectId on Bound
-        cursorBound = new Bound(cursorOperator, lastIndexValue);
-        cursorBound.setObjectId(lastObjectId);
-
-        ExecutionState state = ctx.getOrCreateExecutionState(nodeId);
-        if (scanReversed) {
-            // For reverse scans: set upper bound (LT) to continue before the last processed
-            state.setUpper(cursorBound);
-        } else {
-            // For forward scans: set lower bound (GT) to continue after last processed
-            state.setLower(cursorBound);
+    SelectorPair selectors(ExecutionState state) {
+        SelectorPair range = state.getSelector();
+        byte[] resumeKey = state.getResumeKey();
+        if (resumeKey == null) {
+            return range;
         }
+        if (state.isScanReversed()) {
+            return new SelectorPair(range.begin(), KeySelector.firstGreaterOrEqual(resumeKey));
+        }
+        return new SelectorPair(KeySelector.firstGreaterThan(resumeKey), range.end());
     }
 
     /**
-     * Saves an ObjectId-only checkpoint for scan operations that don't track a single field index value.
+     * Saves the last index key that the scan read.
      *
-     * <p>Used by both full scan (primary _id index) and compound index scan nodes. Stores the
-     * current scan position so the query can resume from this exact ObjectId in later pagination
-     * requests. The {@code scanReversed} parameter controls the effective scan direction, which
-     * may differ from the query's sort direction when the sort field does not match the scanned index.</p>
-     *
-     * @param ctx          the query context containing execution state and options
-     * @param nodeId       the identifier of the pipeline node being checkpointed
-     * @param lastObjectId the ObjectId of the last processed entry for precise positioning
-     * @param scanReversed the effective scan direction; {@code true} sets an upper bound (LT),
-     *                     {@code false} sets a lower bound (GT)
+     * @param state   the execution state of the scan node
+     * @param lastKey the last read index key
      */
-    void saveObjectIdCheckpoint(QueryContext ctx, int nodeId, ObjectId lastObjectId, boolean scanReversed) {
-        // Set cursor bounds based on the effective scan direction
-        Operator cursorOperator = scanReversed ? Operator.LT : Operator.GT;
-
-        Bound cursorBound;
-        // Primary Index structure -> ObjectId
-        // For primary index, use ObjectIdVal and keep ObjectId null in Bound
-        cursorBound = new Bound(cursorOperator, new ObjectIdVal(lastObjectId));
-
-        ExecutionState state = ctx.getOrCreateExecutionState(nodeId);
-        if (scanReversed) {
-            // For reverse scans: set upper bound (LT) to continue before the last processed
-            state.setUpper(cursorBound);
-        } else {
-            // For forward scans: set lower bound (GT) to continue after last processed
-            state.setLower(cursorBound);
-        }
+    void savePosition(ExecutionState state, byte[] lastKey) {
+        state.setResumeKey(lastKey);
     }
 
     /**
-     * Returns the last processed cursor position so a scan can resume.
+     * Moves the scan position back to the given entry after the scan read more entries than it kept.
      *
-     * <p>Forward scans (ASC) read the lower bound (GT); reverse scans (DESC) read the upper
-     * bound (LT). A valid position needs both the bound and its ObjectId; otherwise the cursor
-     * is treated as corrupted.</p>
-     *
-     * @param state         the execution state containing cursor bounds
-     * @param nodeId        the identifier of the pipeline node
-     * @param sortDirection ASC for forward scans, DESC for reverse scans
-     * @return the last processed cursor position containing node ID, index value, and ObjectId
-     * @throws IllegalStateException if the bound or its ObjectId is missing
+     * @param ctx           the query context
+     * @param nodeId        the id of the scan node
+     * @param lastKeptEntry the last entry that stays in the result; an entry without an index key
+     *                      leaves the position unchanged
      */
-    CursorPosition getLastProcessedPosition(ExecutionState state, int nodeId, SortDirection sortDirection) {
-        // Check both lower and upper bounds for cursor position info
-        Bound cursorBound = sortDirection == SortDirection.DESC ? state.getUpper() : state.getLower();
-        if (cursorBound != null && cursorBound.objectId() != null) {
-            return new CursorPosition(nodeId, cursorBound.value(), cursorBound.objectId());
+    void rewindCursor(QueryContext ctx, int nodeId, DocumentRef lastKeptEntry) {
+        byte[] indexKey = lastKeptEntry.indexKey();
+        if (indexKey != null) {
+            savePosition(ctx.getOrCreateExecutionState(nodeId), indexKey);
         }
-        throw new IllegalStateException("Cursor has been corrupted");
-    }
-
-    /**
-     * Builds a FoundationDB KeySelector from a cursor bound for primary index (_id) pagination.
-     *
-     * <p>The _id index stores ObjectId values directly. The bound's ObjectId is unwrapped from
-     * its ObjectIdVal, packed to a byte array, and passed to IndexUtil for KeySelector construction.</p>
-     *
-     * @param idIndexSubspace the primary index (_id) subspace in FoundationDB
-     * @param bound           the cursor bound containing position and operator information
-     * @return a KeySelector for resuming from the bound position
-     * @throws IllegalArgumentException if bound is null
-     * @throws IllegalStateException    if the bound value is not an ObjectIdVal (required for _id index)
-     */
-    KeySelector createSelectorFromBound(DirectorySubspace idIndexSubspace, Bound bound) {
-        if (bound == null) {
-            throw new IllegalArgumentException("Bound cannot be null");
-        }
-
-        Object boundValue = bound.value();
-        if (boundValue instanceof ObjectIdVal(ObjectId value)) {
-            boundValue = value.toByteArray(); // Convert ObjectId to byte array for tuple packing
-        } else {
-            throw new IllegalStateException("Bound value must be ObjectIdVal, got: " + boundValue.getClass().getSimpleName());
-        }
-
-        return getKeySelector(idIndexSubspace, bound, boundValue);
-    }
-
-    /**
-     * Rewinds the cursor to the position of the given entry after over-fetching.
-     * Dispatches to the appropriate checkpoint method based on whether the entry
-     * carries a single field index value.
-     */
-    void rewindCursor(QueryContext ctx, int nodeId, DocumentRef lastKeptEntry, boolean scanReversed) {
-        BqlValue indexValue = lastKeptEntry.cursorIndexValue();
-        if (indexValue != null) {
-            saveIndexScanCheckpoint(ctx, nodeId, indexValue, lastKeptEntry.objectId(), scanReversed);
-        } else {
-            saveObjectIdCheckpoint(ctx, nodeId, lastKeptEntry.objectId(), scanReversed);
-        }
-    }
-
-    record CursorPosition(int nodeId, BqlValue indexValue, ObjectId objectId) {
     }
 }

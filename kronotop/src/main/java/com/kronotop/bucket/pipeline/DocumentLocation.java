@@ -16,7 +16,6 @@
 
 package com.kronotop.bucket.pipeline;
 
-import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.volume.EntryMetadata;
 import org.bson.types.ObjectId;
 
@@ -24,13 +23,14 @@ import javax.annotation.Nonnull;
 import java.util.Objects;
 
 /**
- * Represents document location information for retrieval from storage.
+ * Holds the location of a document in storage: its ObjectId, shard id and entry metadata. An
+ * entry that a scan read also carries the index key it was read from.
  */
 public class DocumentLocation implements DocumentRef {
     private final ObjectId objectId;
     private final int shardId;
     private final EntryMetadata entryMetadata;
-    private BqlValue cursorIndexValue;
+    private byte[] indexKey;
 
     public DocumentLocation(
             @Nonnull ObjectId objectId,
@@ -61,11 +61,11 @@ public class DocumentLocation implements DocumentRef {
     }
 
     @Override
-    public BqlValue cursorIndexValue() {
-        return cursorIndexValue;
+    public byte[] indexKey() {
+        return indexKey;
     }
 
-    public void setCursorIndexValue(BqlValue cursorIndexValue) {
-        this.cursorIndexValue = cursorIndexValue;
+    public void setIndexKey(byte[] indexKey) {
+        this.indexKey = indexKey;
     }
 }

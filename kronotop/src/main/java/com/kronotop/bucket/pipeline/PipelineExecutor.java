@@ -35,7 +35,8 @@ Cooper: No. It's necessary.
  * <p>
  * The FDB getRange limit is separate from the user-facing BATCH. It starts at the batch size and
  * grows when residual filtering returns few results, within a per-transaction time budget
- * (see {@link ScanBudget}). This cuts round-trips for low-selectivity queries without runaway scans.
+ * (see {@link ScanBudget}). This cuts round trips for low-selectivity queries, and the budget
+ * stops runaway scans.
  */
 public class PipelineExecutor {
     private static final long TX_TIME_BUDGET_NANOS = Duration.ofSeconds(4).toNanos();
@@ -49,9 +50,9 @@ public class PipelineExecutor {
     /**
      * Recursively executes a pipeline node and its chain.
      * <p>
-     * Dispatches to the node's own execute/transform method, then follows the
-     * {@code next} pointer to continue the chain. For logical nodes, recursively
-     * executes non-exhausted children first.
+     * It calls the execute or transform method of the node, then follows the {@code next}
+     * pointer to continue the chain. For a logical node, it first executes the children that
+     * are not exhausted, also recursively.
      *
      * @param tr   the FoundationDB transaction for data access
      * @param ctx  the query context tracking execution state
@@ -98,14 +99,14 @@ public class PipelineExecutor {
     }
 
     /**
-     * Shared adaptive budgeting loop used by scan and union visitors.
+     * Runs the adaptive budgeting loop that the scan and union visitors share.
      * <p>
-     * Iteratively executes the node in growing batches until the batch size is
-     * satisfied, the data source is exhausted, or the time budget runs out.
-     * Two optional hooks customize per-node-type behavior:
-     * {@code beforeExecute} runs each iteration before execution (e.g., distributing
-     * limits to union children), and {@code onLimitReached} runs when results meet
-     * or exceed the batch size (e.g., trimming excess entries and rewinding cursors).
+     * The loop executes the node in growing batches until the results fill the batch size,
+     * the data source is exhausted, or the time budget runs out. Two optional hooks change
+     * the behavior for each node type. {@code beforeExecute} runs in each iteration before
+     * execution, for example to distribute limits to union children. {@code onLimitReached}
+     * runs when the results reach or exceed the batch size, for example to trim excess
+     * entries and rewind cursors.
      *
      * @param tr             the FoundationDB transaction
      * @param ctx            the query context
@@ -166,8 +167,7 @@ public class PipelineExecutor {
         DocumentRef lastKept = sink.entries().get(limit - 1);
         sink.trimTo(limit);
 
-        ExecutionState scanState = ctx.getOrCreateExecutionState(scanNode.id());
-        ctx.env().cursorManager().rewindCursor(ctx, scanNode.id(), lastKept, scanState.isScanReversed());
+        ctx.env().cursorManager().rewindCursor(ctx, scanNode.id(), lastKept);
     }
 
     private int getLastNodeId(PipelineNode node) {
@@ -211,7 +211,6 @@ public class PipelineExecutor {
         }
 
         if (childrenStillHasData.isEmpty()) {
-            // All children are exhausted
             return;
         }
 
@@ -240,9 +239,8 @@ public class PipelineExecutor {
         for (PipelineNode child : unionNode.children()) {
             ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
             checkpoints.put(child.id(), new ExecutionState.SavedCursorCheckpoint(
-                    childState.getLower(),
-                    childState.getUpper(),
-                    childState.getSelector()
+                    childState.getSelector(),
+                    childState.getResumeKey()
             ));
         }
         unionState.setSavedChildCheckpoints(checkpoints);
@@ -306,9 +304,8 @@ public class PipelineExecutor {
     }
 
     /**
-     * Entry point for query execution. Dispatches to the appropriate visitor
-     * based on the root node type. A null plan (from PhysicalFalse) produces
-     * no results.
+     * Executes the query plan of the given context. The type of the root node selects the
+     * visitor. A null plan, which comes from PhysicalFalse, produces no results.
      *
      * @param tr  the FoundationDB transaction for all data access
      * @param ctx the query context containing the plan and execution options

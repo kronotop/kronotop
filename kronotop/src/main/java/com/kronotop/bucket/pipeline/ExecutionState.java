@@ -24,47 +24,33 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Mutable, per-node state that a pipeline node carries across paginated executions.
+ * Mutable state that one pipeline node keeps across paginated executions.
  * <p>
- * Every node in the query pipeline owns one instance, stored inside the cursor so it
- * survives between ADVANCE calls. The state captures where a scan left off (bounds and
- * selectors), how many results the node may still produce (limit), whether the
- * underlying data source is fully consumed (exhausted flag), and which documents have
- * already been emitted (for deduplication across pages). Union nodes additionally
- * snapshot their children's checkpoints before execution so they can rewind a child
- * that overproduced.
+ * Every node in the query pipeline owns one instance. It is stored inside the cursor, so it
+ * survives between ADVANCE calls. The state holds where a scan left off (the scan range and the
+ * last read index key), how many results the node may still produce (limit), whether the
+ * underlying data source is fully consumed (exhausted flag), and which documents were already
+ * returned (for deduplication across pages). A union node also saves the checkpoints of its
+ * children before execution, so it can rewind a child that produced too many entries.
  *
  * @see QueryContext#getOrCreateExecutionState(int)
  */
 public class ExecutionState {
     private final AtomicInteger limit = new AtomicInteger();
-    private volatile Bound lower;
-    private volatile Bound upper;
     private volatile boolean exhausted;
     private volatile SelectorPair selector;
+    private volatile byte[] resumeKey;
     private volatile Roaring64Bitmap returnedHandles;
     private volatile Set<ObjectId> returnedObjectIds;
     private volatile Map<Integer, SavedCursorCheckpoint> savedChildCheckpoints;
     private volatile boolean scanReversed;
 
-    public boolean isEmpty() {
-        return upper == null && lower == null;
+    public byte[] getResumeKey() {
+        return resumeKey;
     }
 
-    public Bound getUpper() {
-        return upper;
-    }
-
-    public void setUpper(Bound upper) {
-        this.upper = upper;
-    }
-
-    public Bound getLower() {
-        return lower;
-    }
-
-    public void setLower(Bound lower) {
-        this.lower = lower;
+    public void setResumeKey(byte[] resumeKey) {
+        this.resumeKey = resumeKey;
     }
 
     public int getLimit() {
@@ -124,9 +110,9 @@ public class ExecutionState {
     }
 
     /**
-     * Snapshot of a child node's cursor position taken before a union execution round,
-     * used to rewind the child if it produces more entries than the union budget allows.
+     * Cursor position of a child node, saved before a union execution round. The union restores
+     * it to rewind the child when the child produces more entries than the union budget allows.
      */
-    public record SavedCursorCheckpoint(Bound lower, Bound upper, SelectorPair selector) {
+    public record SavedCursorCheckpoint(SelectorPair selector, byte[] resumeKey) {
     }
 }

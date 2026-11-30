@@ -20,13 +20,13 @@ import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.async.AsyncIterable;
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.bql.ast.BinaryVal;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.index.IndexMaintainer;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.planner.Operator;
-import org.bson.types.ObjectId;
 
 import java.util.List;
 
@@ -55,18 +55,15 @@ public class IndexScanNode extends AbstractScanNode implements ScanNode {
         List<BqlValue> parameters = setup.parameters();
         Collation collation = IndexMaintainer.resolveCollation(index, ctx.metadata());
 
-        IndexScanContext indexScanCtx = new IndexScanContext(
-                id(),
-                setup.indexSubspace(),
-                setup.state(),
-                setup.effectiveDirection(),
-                predicate,
-                index,
-                parameters,
-                collation,
-                ctx.env().collatorCache()
-        );
-        SelectorPair selectors = SelectorCalculator.calculate(indexScanCtx);
+        SelectorPair selectors = resolveSelectors(ctx, setup.state(), () -> SelectorCalculator.calculate(
+                new IndexScanContext(
+                        setup.indexSubspace(),
+                        predicate,
+                        index,
+                        parameters,
+                        collation,
+                        ctx.env().collatorCache()
+                )));
 
         AsyncIterable<KeyValue> indexEntries = getRange(
                 tr, ctx,
@@ -77,35 +74,40 @@ public class IndexScanNode extends AbstractScanNode implements ScanNode {
         );
 
         DocumentLocationSink sink = ctx.sinks().loadOrCreateDocumentLocationSink(id());
-        BqlValue lastIndexValue = null;
-        ObjectId lastObjectId = null;
+        byte[] lastKey = null;
         int counter = 0;
-        IndexScanPredicate effectivePredicate = predicate;
-        if (collation != null && predicate.op() == Operator.NE) {
-            BqlValue resolved = predicate.operand().resolve(parameters);
-            if (resolved instanceof StringVal(String str)) {
-                byte[] collationKey = ctx.env().collatorCache()
-                        .acquire(collation).getCollationKey(str).toByteArray();
-                effectivePredicate = new IndexScanPredicate(
-                        predicate.id(), predicate.selector(), predicate.op(),
-                        new Operand.Literal(new BinaryVal(collationKey)));
-            }
-        }
+        IndexScanPredicate effectivePredicate = collationAwarePredicate(parameters, collation, ctx.env().collatorCache());
         for (KeyValue indexEntry : indexEntries) {
             IndexScanResult scanResult = ctx.env().documentRetriever().extractFromIndexScanWithValue(setup.indexSubspace(), indexEntry);
             DocumentLocation location = scanResult.location();
-            lastObjectId = location.objectId();
-            lastIndexValue = createBqlValueFromIndexValue(scanResult.rawIndexValue(), index.bsonType(), collation);
-            if (effectivePredicate.test(lastIndexValue, parameters)) {
-                location.setCursorIndexValue(lastIndexValue);
+            lastKey = indexEntry.getKey();
+            BqlValue indexValue = createBqlValueFromIndexValue(scanResult.rawIndexValue(), index.bsonType(), collation);
+            if (effectivePredicate.test(indexValue, parameters)) {
+                location.setIndexKey(lastKey);
                 sink.append(location);
             }
             counter++;
         }
-        if (lastObjectId != null) {
-            ctx.env().cursorManager().saveIndexScanCheckpoint(ctx, id(), lastIndexValue, lastObjectId, setup.shouldReverse());
+        if (lastKey != null) {
+            ctx.env().cursorManager().savePosition(setup.state(), lastKey);
         }
-        setup.state().setSelector(selectors);
         setup.state().setExhausted(counter <= 0);
+    }
+
+    /**
+     * Returns the predicate that tests the values read from the index. An index with a collation
+     * stores collation keys, so the string operand of NE is replaced by its collation key.
+     */
+    private IndexScanPredicate collationAwarePredicate(List<BqlValue> parameters, Collation collation, CollatorCache collatorCache) {
+        if (collation == null || predicate.op() != Operator.NE) {
+            return predicate;
+        }
+        if (!(predicate.operand().resolve(parameters) instanceof StringVal(String str))) {
+            return predicate;
+        }
+        byte[] collationKey = (byte[]) IndexMaintainer.applyCollation(str, collation, collatorCache);
+        return new IndexScanPredicate(
+                predicate.id(), predicate.selector(), predicate.op(),
+                new Operand.Literal(new BinaryVal(collationKey)));
     }
 }

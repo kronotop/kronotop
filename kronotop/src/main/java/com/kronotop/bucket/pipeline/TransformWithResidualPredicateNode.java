@@ -20,15 +20,15 @@ import java.nio.ByteBuffer;
 import java.util.List;
 
 /**
- * Pipeline node that applies residual predicates to filter documents after index retrieval.
- * Residual predicates are query conditions that cannot be evaluated using indexes alone,
- * such as $elemMatch operators or conditions on non-indexed fields.
+ * Pipeline node that filters documents with a residual predicate after index retrieval. A
+ * residual predicate is a query condition that indexes alone cannot evaluate, such as an
+ * $elemMatch operator or a condition on a field without an index.
  *
- * <p>This node processes documents from its parent sink and writes only those that
- * satisfy the residual predicate to a new sink. It handles two sink types:
+ * <p>The node reads the documents of its parent sink and writes the ones that satisfy the
+ * residual predicate to a new sink. It handles two sink types:
  * <ul>
- *   <li>{@link PersistedEntrySink} - documents already in memory, filtered directly</li>
- *   <li>{@link DocumentLocationSink} - document locations requiring batch retrieval before filtering</li>
+ *   <li>{@link PersistedEntrySink}: the documents are already in memory and are filtered directly</li>
+ *   <li>{@link DocumentLocationSink}: the documents are retrieved in one batch and then filtered</li>
  * </ul>
  */
 public class TransformWithResidualPredicateNode extends AbstractPipelineNode implements TransformationNode {
@@ -74,11 +74,9 @@ public class TransformWithResidualPredicateNode extends AbstractPipelineNode imp
                         break;
                     }
 
-                    // Batch retrieve all documents
                     List<ByteBuffer> documents = ctx.env().documentRetriever()
                             .retrieveDocuments(documentLocationSink.entries());
 
-                    // Filter and write
                     for (int i = 0; i < documents.size(); i++) {
                         ByteBuffer document = documents.get(i);
                         DocumentLocation location = documentLocationSink.entries().get(i);
@@ -89,7 +87,7 @@ public class TransformWithResidualPredicateNode extends AbstractPipelineNode imp
                                     location.shardId(),
                                     location.entryMetadata(),
                                     document,
-                                    location.cursorIndexValue()
+                                    location.indexKey()
                             );
                             newSink.append(entry);
                         }

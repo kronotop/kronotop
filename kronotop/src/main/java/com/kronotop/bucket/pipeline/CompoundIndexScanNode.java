@@ -38,10 +38,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Pipeline scan node that performs a single FoundationDB range scan on a compound index subspace.
+ * Pipeline scan node that runs a single FoundationDB range scan on a compound index subspace.
  *
- * <p>Partitions filters into an equality prefix and an optional range on the field following that
- * prefix, then constructs begin/end KeySelectors for a single {@code getRange} call.</p>
+ * <p>It splits the filters into an equality prefix and an optional range on the field after that
+ * prefix, then builds the begin and end KeySelectors for a single {@code getRange} call.</p>
  */
 public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode {
     private final CompoundIndexDefinition index;
@@ -79,21 +79,14 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
         Collation collation = IndexMaintainer.resolveCollation(index, ctx.metadata());
         CollatorCache collatorCache = ctx.env().collatorCache();
 
-        SelectorPair selectors;
-        if (!state.isEmpty()) {
-            // Continuation: use pre-computed selectors saved from the previous page
-            selectors = state.getSelector();
-        } else {
-            selectors = buildFreshSelectors(indexSubspace, parameters, collation, collatorCache);
-        }
-
         boolean shouldReverse = getShouldReverseForCompoundIndex(ctx);
         state.setScanReversed(shouldReverse);
+        SelectorPair selectors = resolveSelectors(ctx, state,
+                () -> buildFreshSelectors(indexSubspace, parameters, collation, collatorCache));
         AsyncIterable<KeyValue> indexEntries = getRange(tr, ctx, selectors.begin(), selectors.end(), state.getLimit(), shouldReverse);
 
         DocumentLocationSink sink = ctx.sinks().loadOrCreateDocumentLocationSink(id());
-        ObjectId lastObjectId = null;
-        byte[] lastKeyBytes = null;
+        byte[] lastKey = null;
         int counter = 0;
         int fieldCount = index.fields().size();
 
@@ -108,38 +101,20 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
             EntryMetadata entryMetadata = EntryMetadata.decode(indexEntryData.entryMetadata());
 
             DocumentLocation location = new DocumentLocation(objectId, shardId, entryMetadata);
+            lastKey = kv.getKey();
+            location.setIndexKey(lastKey);
             sink.append(location);
-            lastObjectId = objectId;
-            lastKeyBytes = kv.getKey();
             counter++;
         }
 
-        if (lastObjectId != null) {
-            // Save ObjectId checkpoint (makes state.isEmpty() return false for next call)
-            ctx.env().cursorManager().saveObjectIdCheckpoint(ctx, id(), lastObjectId, shouldReverse);
-            // Pre-compute continuation selectors for the next page
-            SelectorPair continuationSelectors;
-            if (shouldReverse) {
-                continuationSelectors = new SelectorPair(
-                        selectors.begin(),
-                        KeySelector.firstGreaterOrEqual(lastKeyBytes)
-                );
-            } else {
-                continuationSelectors = new SelectorPair(
-                        KeySelector.firstGreaterThan(lastKeyBytes),
-                        selectors.end()
-                );
-            }
-            state.setSelector(continuationSelectors);
-        } else {
-            state.setSelector(selectors);
+        if (lastKey != null) {
+            ctx.env().cursorManager().savePosition(state, lastKey);
         }
         state.setExhausted(counter <= 0);
     }
 
     private SelectorPair buildFreshSelectors(DirectorySubspace indexSubspace, List<BqlValue> parameters,
                                              Collation collation, CollatorCache collatorCache) {
-        // Partition filters into EQ prefix and range filters
         List<Object> eqValues = new ArrayList<>();
         List<CompoundIndexScanFilter> rangeFilters = new ArrayList<>();
 
@@ -219,42 +194,29 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
         }
 
         // If sortByField is the natural sort field (first non-EQ field), reverse for DESC
-        String naturalSortField = determineNaturalSortField(sortByField);
-        return naturalSortField != null;
+        return isFirstNonEqField(sortByField);
     }
 
     /**
-     * Determines whether the compound index provides natural sort order for the given field.
+     * Returns whether the given field is the first index field without an EQ filter.
      *
-     * <p>Walks the index fields in order: fields with EQ filters form an equality prefix
-     * (constant values, trivially sorted). The first non-EQ field is naturally sorted by
-     * tuple ordering. Returns the field name if sortByField matches any EQ-prefix field
-     * or the first non-EQ field; null otherwise.</p>
+     * <p>The index fields are checked in order. Fields with an EQ filter form an equality prefix:
+     * their values are constant, so they are trivially sorted. The first non-EQ field is sorted
+     * naturally by tuple ordering. The fields after it are not naturally sorted.</p>
      */
-    private String determineNaturalSortField(String sortByField) {
-        // Build filter-op lookup from the 'filters' list.
+    private boolean isFirstNonEqField(String sortByField) {
         Map<String, Operator> filterOps = new HashMap<>();
         for (CompoundIndexScanFilter filter : filters) {
             filterOps.put(filter.selector(), filter.op());
         }
 
         for (CompoundIndexField field : index.fields()) {
-            Operator op = filterOps.get(field.selector());
-            if (op == Operator.EQ) {
-                // Part of EQ prefix, trivially sorted
-                if (field.selector().equals(sortByField)) {
-                    return sortByField;
-                }
-            } else {
-                // First non-EQ field, naturally sorted by tuple ordering
-                if (field.selector().equals(sortByField)) {
-                    return sortByField;
-                }
-                // Beyond this point, fields are not naturally sorted
-                return null;
+            if (filterOps.get(field.selector()) != Operator.EQ) {
+                // First non-EQ field: the only field after the EQ prefix that is naturally sorted
+                return field.selector().equals(sortByField);
             }
         }
-        return null;
+        return false;
     }
 
     private boolean isEqFilterField(String field) {

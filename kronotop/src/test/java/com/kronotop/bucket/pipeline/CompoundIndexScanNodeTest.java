@@ -1036,6 +1036,52 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         }
     }
 
+    @Test
+    void shouldReturnEveryMatchAcrossPagesWhenResidualFilterTrimsBatch() {
+        // Behavior: Compound index (a:INT32, b:INT32) with query {a:{$gt:5}, b:2} and BATCH 2. The two
+        // entries with the lowest a do not match b=2, so the first read returns nothing and the scan
+        // reads all six matching entries in the next read. The executor keeps two of them and moves
+        // the scan position back. The following pages return the other four, so each matching
+        // document comes back exactly once.
+        final String bucket = "compound-residual-trim";
+
+        CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_ab", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
+        ), IndexStatus.WAITING);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'a': 6, 'b': 1}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 7, 'b': 1}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 10, 'b': 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 11, 'b': 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 12, 'b': 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 13, 'b': 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 14, 'b': 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{'a': 15, 'b': 2}")
+        );
+        insertDocumentsAndGetObjectIds(bucket, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'a': {'$gt': 5}, 'b': 2}");
+        QueryOptions options = QueryOptions.builder().batch(2).build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
+
+        List<ByteBuffer> allResults = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            while (true) {
+                List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+                if (results.isEmpty()) {
+                    break;
+                }
+                allResults.addAll(results);
+            }
+        }
+        assertEquals(6, allResults.size());
+        assertEquals(Set.of(10, 11, 12, 13, 14, 15), extractIntegerFieldFromResults(allResults, "a"));
+    }
+
     private Set<String> extractNamesFromResults(List<ByteBuffer> results, String field) {
         Set<String> values = new HashSet<>();
         for (ByteBuffer documentBuffer : results) {
