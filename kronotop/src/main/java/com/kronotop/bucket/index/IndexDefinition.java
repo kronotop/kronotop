@@ -38,4 +38,12 @@ public sealed interface IndexDefinition permits SingleFieldIndexDefinition, Comp
     default Collation collation() {
         return null;
     }
+
+    default SortDirection sortDirection() {
+        return null;
+    }
+
+    default NullPosition nullPosition() {
+        return null;
+    }
 }
