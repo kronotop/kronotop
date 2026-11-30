@@ -831,4 +831,80 @@ class BucketIndexCreateSubcommandTest extends BaseIndexHandlerTest {
         assertErrorReply("ERR Wrong number of arguments for 'BUCKET.INDEX CREATE' command",
                 runRaw(channel, BucketCommandBuilder.CommandType.BUCKET_INDEX, List.of("CREATE", "test-bucket", "{\"username\": {\"bson_type\": \"string\"}}", "NAMESPACE", "ns", "EXTRA")));
     }
+
+    @Test
+    void shouldCreateSingleFieldIndexWithDefaultOrdering() {
+        // Behavior: A single field index created without "direction" and "nulls" is ascending
+        // and keeps nulls first.
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET, "{\"price\": {\"bson_type\": \"int32\"}}")));
+
+        SingleFieldIndexDefinition definition = loadIndexDefinition("price");
+        assertEquals(SortDirection.ASC, definition.sortDirection());
+        assertEquals(NullPosition.FIRST, definition.nullPosition());
+    }
+
+    @Test
+    void shouldPlaceNullsLastByDefaultOnDescSingleFieldIndex() {
+        // Behavior: A single field index created with "direction": "desc" and without "nulls"
+        // is descending and keeps nulls last.
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET, "{\"price\": {\"bson_type\": \"int32\", \"direction\": \"desc\"}}")));
+
+        SingleFieldIndexDefinition definition = loadIndexDefinition("price");
+        assertEquals(SortDirection.DESC, definition.sortDirection());
+        assertEquals(NullPosition.LAST, definition.nullPosition());
+    }
+
+    @Test
+    void shouldCreateSingleFieldIndexWithExplicitOrdering() {
+        // Behavior: A single field index created with "direction": "DESC" and "nulls": "First"
+        // is descending and keeps nulls first. The letter case of the values does not matter.
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET, "{\"price\": {\"bson_type\": \"int32\", \"direction\": \"DESC\", \"nulls\": \"First\"}}")));
+
+        SingleFieldIndexDefinition definition = loadIndexDefinition("price");
+        assertEquals(SortDirection.DESC, definition.sortDirection());
+        assertEquals(NullPosition.FIRST, definition.nullPosition());
+    }
+
+    @Test
+    void shouldCreateCompoundIndexWithOrderingPerField() {
+        // Behavior: Each field of a compound index gets its own ordering. A field with
+        // "direction": "desc" is descending with nulls last, a field with "direction": "asc" and
+        // "nulls": "last" is ascending with nulls last, and a field without both is ascending
+        // with nulls first.
+        String schema = "{\"$compound\": [{\"fields\": [" +
+                "{\"selector\": \"category\", \"bson_type\": \"string\", \"direction\": \"desc\"}, " +
+                "{\"selector\": \"price\", \"bson_type\": \"int32\", \"direction\": \"asc\", \"nulls\": \"last\"}, " +
+                "{\"selector\": \"stock\", \"bson_type\": \"int32\"}]}]}";
+        assertOK(run(bucketCmd.indexCreate(TEST_BUCKET, schema)));
+
+        BucketMetadata metadata = TransactionUtil.execute(context,
+                tr -> BucketMetadataUtil.reload(context, tr, TEST_NAMESPACE, TEST_BUCKET)
+        );
+        Collection<CompoundIndex> compounds = metadata.compoundIndexes().getIndexes(IndexSelectionPolicy.ALL);
+        assertEquals(1, compounds.size());
+        List<CompoundIndexField> fields = compounds.iterator().next().definition().fields();
+        assertEquals(3, fields.size());
+        assertEquals(SortDirection.DESC, fields.get(0).sortDirection());
+        assertEquals(NullPosition.LAST, fields.get(0).nullPosition());
+        assertEquals(SortDirection.ASC, fields.get(1).sortDirection());
+        assertEquals(NullPosition.LAST, fields.get(1).nullPosition());
+        assertEquals(SortDirection.ASC, fields.get(2).sortDirection());
+        assertEquals(NullPosition.FIRST, fields.get(2).nullPosition());
+    }
+
+    @Test
+    void shouldReturnErrorForUnknownSortDirection() {
+        // Behavior: BUCKET.INDEX CREATE with "direction": "UP" returns an unknown sort direction
+        // error that quotes the value as the client sent it.
+        assertErrorReply("ERR Unknown sort direction: 'UP'",
+                run(bucketCmd.indexCreate(TEST_BUCKET, "{\"price\": {\"bson_type\": \"int32\", \"direction\": \"UP\"}}")));
+    }
+
+    @Test
+    void shouldReturnErrorForUnknownNullPosition() {
+        // Behavior: BUCKET.INDEX CREATE with "nulls": "Middle" returns an unknown null position
+        // error that quotes the value as the client sent it.
+        assertErrorReply("ERR Unknown null position: 'Middle'",
+                run(bucketCmd.indexCreate(TEST_BUCKET, "{\"price\": {\"bson_type\": \"int32\", \"nulls\": \"Middle\"}}")));
+    }
 }
