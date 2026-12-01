@@ -121,7 +121,7 @@ class RangeScanNodeBatchingTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gte': 20, '$lte': 48}}");
-        QueryOptions config = QueryOptions.builder().sortDirection(SortDirection.DESC).batch(2).build();
+        QueryOptions config = QueryOptions.builder().sortBy("age", SortDirection.DESC).batch(2).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<List<String>> expectedResult = new ArrayList<>();

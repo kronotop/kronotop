@@ -113,7 +113,7 @@ class AdaptiveScanBudgetTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'rare'}");
-        QueryOptions config = QueryOptions.builder().batch(5).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(5).sortBy("_id", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<Integer> allAges = new ArrayList<>();

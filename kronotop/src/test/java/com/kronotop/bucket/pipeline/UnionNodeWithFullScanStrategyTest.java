@@ -116,7 +116,7 @@ class UnionNodeWithFullScanStrategyTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{ $or: [ { 'age': { '$gt': 25 } }, { 'name': { '$eq': 'John' } } ] }");
-        QueryOptions config = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().sortBy("_id", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<String> expectedResult = List.of(
@@ -288,7 +288,7 @@ class UnionNodeWithFullScanStrategyTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{ $or: [ { 'age': { '$gt': 25 } }, { 'name': { '$eq': 'John' } } ] }");
 
         try (Transaction tr = createTransaction()) {
-            QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+            QueryOptions config = QueryOptions.builder().batch(2).sortBy("_id", SortDirection.DESC).build();
             QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
             int iterationCount = 0;

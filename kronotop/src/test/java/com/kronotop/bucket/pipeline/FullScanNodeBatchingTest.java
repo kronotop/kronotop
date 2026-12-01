@@ -137,7 +137,7 @@ class FullScanNodeBatchingTest extends BasePipelineTest {
 
         // Create pipeline executor with batch=2 and query age > 22
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gt': 22}}");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("_id", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         // Expected calculations for REVERSE order:

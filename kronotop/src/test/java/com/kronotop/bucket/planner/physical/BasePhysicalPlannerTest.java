@@ -19,8 +19,10 @@ package com.kronotop.bucket.planner.physical;
 import com.kronotop.BaseStandaloneInstanceTest;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ast.*;
+import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.planner.logical.LogicalNode;
 import com.kronotop.bucket.planner.logical.LogicalPlanner;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +64,7 @@ class BasePhysicalPlannerTest extends BaseStandaloneInstanceTest {
         LogicalNode logicalPlan = logicalPlanner.plan(expr);
         PlannerContext context = new PlannerContext(metadata);
         if (sortByField != null) {
-            context.setSortByField(sortByField);
+            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
         }
         if (collation != null) {
             context.setCollation(collation);

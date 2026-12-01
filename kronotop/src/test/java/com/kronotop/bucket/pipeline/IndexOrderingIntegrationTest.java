@@ -98,7 +98,7 @@ class IndexOrderingIntegrationTest extends BasePipelineTest {
     }
 
     private QueryOptions.Builder sortByPrice(SortDirection direction) {
-        return QueryOptions.builder().sortByField("price").sortDirection(direction);
+        return QueryOptions.builder().sortBy("price", direction);
     }
 
     private List<String> runQuery(BucketMetadata metadata, String query, String sortByField, QueryOptions options) {

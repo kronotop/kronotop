@@ -194,7 +194,7 @@ class AndOperatorWithFullScanStrategyTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{ $and: [ { 'age': { '$gte': 10 } }, { 'category': { '$eq': 'electronics' } } ] }");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("_id", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<ByteBuffer> allResults = new ArrayList<>();

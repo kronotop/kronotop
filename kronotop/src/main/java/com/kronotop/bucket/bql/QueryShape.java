@@ -17,6 +17,7 @@
 package com.kronotop.bucket.bql;
 
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.internal.shapehash.BaseShapeHash;
 
@@ -31,8 +32,8 @@ import java.util.List;
  * Other values are not included. The order of children in $and/$or and the order of values in
  * $in/$nin/$all do not change the shape.</p>
  *
- * <p>The expression is hashed with FNV-1a. The SORTBY field and the collation, when given, are
- * added to that hash.</p>
+ * <p>The expression is hashed with FNV-1a. The SORTBY fields with their directions and the
+ * collation, when given, are added to that hash.</p>
  */
 public final class QueryShape extends BaseShapeHash {
 
@@ -50,32 +51,19 @@ public final class QueryShape extends BaseShapeHash {
     }
 
     /**
-     * Computes a 64-bit shape hash that includes the SORTBY field.
-     * Queries with different sort fields may produce different plans and must have distinct cache keys.
+     * Computes a 64-bit shape hash that includes the SORTBY fields and the per-query collation.
      *
-     * @param expr        the BQL expression to compute the shape for
-     * @param sortByField the SORTBY field name, or null if no sorting is requested
-     * @return a 64-bit hash representing the query shape including sort context
+     * @param expr      the BQL expression to compute the shape for
+     * @param sortBy    the SORTBY fields in the given order, or an empty list if no sorting is requested
+     * @param collation the per-query collation, or null if not specified
+     * @return the shape hash, which changes with the name, direction and order of the sort fields
      */
-    public static long compute(BqlExpr expr, String sortByField) {
+    public static long compute(BqlExpr expr, List<SortField> sortBy, Collation collation) {
         long shapeHash = compute(expr);
-        if (sortByField != null) {
-            return 31 * shapeHash + sortByField.hashCode();
+        for (SortField sortField : sortBy) {
+            shapeHash = 31 * shapeHash + sortField.field().hashCode();
+            shapeHash = 31 * shapeHash + sortField.direction().ordinal();
         }
-        return shapeHash;
-    }
-
-    /**
-     * Computes a 64-bit shape hash that includes the SORTBY field and per-query collation.
-     * Queries with different collations may produce different plans and must have distinct cache keys.
-     *
-     * @param expr        the BQL expression to compute the shape for
-     * @param sortByField the SORTBY field name, or null if no sorting is requested
-     * @param collation   the per-query collation, or null if not specified
-     * @return a 64-bit hash representing the query shape including sort and collation context
-     */
-    public static long compute(BqlExpr expr, String sortByField, Collation collation) {
-        long shapeHash = compute(expr, sortByField);
         if (collation != null) {
             return 31 * shapeHash + collation.hashCode();
         }

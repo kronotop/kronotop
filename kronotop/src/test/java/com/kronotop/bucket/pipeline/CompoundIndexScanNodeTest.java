@@ -595,53 +595,6 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
     }
 
     @Test
-    void shouldReturnAllEqResultsInReverseOrder() {
-        // Behavior: Compound index (name:STRING, age:INT32) with all-EQ query and sortDirection=DESC
-        // should return matching documents in reverse insertion order.
-        final String bucket = "compound-all-eq-reverse";
-
-        CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
-                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
-        ), IndexStatus.WAITING);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
-                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
-
-        List<byte[]> documents = List.of(
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 1}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 2}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 3}")
-        );
-        insertDocumentsAndGetObjectIds(bucket, documents);
-
-        // Forward order
-        PlanWithParams forwardPlan = createPlanWithParams(metadata, "{'name': 'Alice', 'age': 25}");
-        QueryOptions forwardOptions = QueryOptions.builder().build();
-        QueryContext forwardCtx = new QueryContext(getSession(), metadata, forwardOptions, forwardPlan.plan(), forwardPlan.parameters());
-
-        List<String> forwardResults;
-        try (Transaction tr = createTransaction()) {
-            List<ByteBuffer> results = readExecutor.execute(tr, forwardCtx);
-            forwardResults = results.stream().map(TestUtil::bsonToJsonWithoutId).toList();
-        }
-
-        // Reverse order
-        PlanWithParams reversePlan = createPlanWithParams(metadata, "{'name': 'Alice', 'age': 25}");
-        QueryOptions reverseOptions = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
-        QueryContext reverseCtx = new QueryContext(getSession(), metadata, reverseOptions, reversePlan.plan(), reversePlan.parameters());
-
-        List<String> reverseResults;
-        try (Transaction tr = createTransaction()) {
-            List<ByteBuffer> results = readExecutor.execute(tr, reverseCtx);
-            reverseResults = results.stream().map(TestUtil::bsonToJsonWithoutId).toList();
-        }
-
-        assertEquals(3, forwardResults.size());
-        assertEquals(3, reverseResults.size());
-        assertEquals(forwardResults, reverseResults.reversed());
-    }
-
-    @Test
     void shouldReturnEqPrefixPlusRangeInReverseOrder() {
         // Behavior: Compound index (name:STRING, age:INT32) with EQ prefix + range and sortDirection=DESC
         // should return ages in descending order.
@@ -663,7 +616,7 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(bucket, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'name': 'Alice', 'age': {'$gte': 20, '$lte': 30}}");
-        QueryOptions options = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions options = QueryOptions.builder().sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {
@@ -672,62 +625,6 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
             List<Integer> ages = extractOrderedIntegerField(results, "age");
             assertEquals(List.of(30, 25, 20), ages);
         }
-    }
-
-    @Test
-    void shouldHandleCursorContinuationWithReverse() {
-        // Behavior: Compound index scan with all-EQ query, BATCH, and sortDirection=DESC should
-        // paginate correctly in reverse order across multiple batches.
-        final String bucket = "compound-cursor-reverse";
-
-        CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_name_age", List.of(
-                TestIndexDefinitions.compoundField("name", BsonType.STRING, false),
-                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
-        ), IndexStatus.WAITING);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
-                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
-
-        List<byte[]> documents = List.of(
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 1}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 2}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 3}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 4}"),
-                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 25, 'seq': 5}")
-        );
-        insertDocumentsAndGetObjectIds(bucket, documents);
-
-        // Forward: collect all results
-        PlanWithParams forwardPlan = createPlanWithParams(metadata, "{'name': 'Alice', 'age': 25}");
-        QueryOptions forwardOptions = QueryOptions.builder().batch(2).build();
-        QueryContext forwardCtx = new QueryContext(getSession(), metadata, forwardOptions, forwardPlan.plan(), forwardPlan.parameters());
-
-        List<String> allForward = new ArrayList<>();
-        try (Transaction tr = createTransaction()) {
-            while (true) {
-                List<ByteBuffer> results = readExecutor.execute(tr, forwardCtx);
-                if (results.isEmpty()) break;
-                results.forEach(r -> allForward.add(TestUtil.bsonToJsonWithoutId(r)));
-            }
-        }
-
-        // Reverse: collect all results
-        PlanWithParams reversePlan = createPlanWithParams(metadata, "{'name': 'Alice', 'age': 25}");
-        QueryOptions reverseOptions = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
-        QueryContext reverseCtx = new QueryContext(getSession(), metadata, reverseOptions, reversePlan.plan(), reversePlan.parameters());
-
-        List<String> allReverse = new ArrayList<>();
-        try (Transaction tr = createTransaction()) {
-            while (true) {
-                List<ByteBuffer> results = readExecutor.execute(tr, reverseCtx);
-                if (results.isEmpty()) break;
-                allReverse.add(TestUtil.bsonToJsonWithoutId(results.getFirst()));
-                allReverse.addAll(results.stream().skip(1).map(TestUtil::bsonToJsonWithoutId).toList());
-            }
-        }
-
-        assertEquals(5, allForward.size());
-        assertEquals(5, allReverse.size());
-        assertEquals(allForward, allReverse.reversed());
     }
 
     @Test
@@ -754,7 +651,7 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(bucket, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'name': 'Alice', 'age': {'$gte': 20, '$lte': 24}}");
-        QueryOptions options = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions options = QueryOptions.builder().batch(2).sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
         List<Integer> allAges = new ArrayList<>();
@@ -793,7 +690,7 @@ class CompoundIndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(bucket, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'a': 1, 'b': 2, 'c': {'$gte': 10, '$lte': 40}}");
-        QueryOptions options = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions options = QueryOptions.builder().sortBy("c", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {

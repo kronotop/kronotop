@@ -28,6 +28,7 @@ import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketService;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.ast.BqlExpr;
@@ -35,6 +36,7 @@ import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.IndexSubspaceMagic;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.commands.BucketCommandBuilder;
 import com.kronotop.commands.BucketCreateArgs;
 import com.kronotop.server.Session;
@@ -149,7 +151,7 @@ public class BasePipelineTest extends BaseHandlerTest {
         BqlExpr expr = BqlParser.parse(query);
         List<BqlValue> parameters = ParameterExtractor.extract(expr);
 
-        PipelineNode plan = bucketService.getPlanner().plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl, sortByField);
+        PipelineNode plan = bucketService.getPlanner().plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl, toSortBy(sortByField));
         return new PlanWithParams(plan, parameters);
     }
 
@@ -157,8 +159,12 @@ public class BasePipelineTest extends BaseHandlerTest {
         BqlExpr expr = BqlParser.parse(query);
         List<BqlValue> parameters = ParameterExtractor.extract(expr);
 
-        PipelineNode plan = bucketService.getPlanner().plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl, sortByField, collation);
+        PipelineNode plan = bucketService.getPlanner().plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl, toSortBy(sortByField), collation);
         return new PlanWithParams(plan, parameters);
+    }
+
+    private List<SortField> toSortBy(String sortByField) {
+        return sortByField == null ? List.of() : List.of(new SortField(sortByField, SortDirection.ASC));
     }
 
     // Helper method to extract names from results

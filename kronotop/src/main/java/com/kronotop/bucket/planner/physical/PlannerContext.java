@@ -19,7 +19,9 @@ package com.kronotop.bucket.planner.physical;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
+import com.kronotop.bucket.SortField;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -33,7 +35,7 @@ public class PlannerContext {
     // Java int overflow semantics apply.
     private final AtomicInteger nextId = new AtomicInteger(1);
     private final BucketMetadata metadata;
-    private String sortByField;
+    private List<SortField> sortBy = List.of();
     private Collation collation;
     private CollatorCache collatorCache;
 
@@ -46,15 +48,22 @@ public class PlannerContext {
     }
 
     /**
-     * Returns the field to sort by, or null if not specified.
+     * Returns the SORTBY fields in the given order, or an empty list if not specified.
+     */
+    public List<SortField> getSortBy() {
+        return sortBy;
+    }
+
+    public void setSortBy(List<SortField> sortBy) {
+        this.sortBy = sortBy;
+    }
+
+    /**
+     * Returns the name of the first SORTBY field, or null if not specified.
      * Used by the planner to prefer indexes matching the sort field.
      */
     public String getSortByField() {
-        return sortByField;
-    }
-
-    public void setSortByField(String sortByField) {
-        this.sortByField = sortByField;
+        return sortBy.isEmpty() ? null : sortBy.getFirst().field();
     }
 
     public Collation getCollation() {

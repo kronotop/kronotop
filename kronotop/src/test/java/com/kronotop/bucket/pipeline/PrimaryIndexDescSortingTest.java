@@ -83,8 +83,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
         assertInstanceOf(IndexScanNode.class, planWithParams.plan(), "Should use IndexScanNode for _id query");
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("_id")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("_id", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -127,8 +126,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
 
         // Use batch=3 to force pagination (9 matching docs / 3 = 3 batches)
         QueryOptions options = QueryOptions.builder()
-                .sortByField("_id")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("_id", SortDirection.DESC)
                 .batch(3)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
@@ -171,8 +169,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, query, "_id");
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("_id")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("_id", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -214,8 +211,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, query, "_id");
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("_id")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("_id", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -254,8 +250,7 @@ class PrimaryIndexDescSortingTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, query, "_id");
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("_id")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("_id", SortDirection.ASC)
                 .batch(3)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());

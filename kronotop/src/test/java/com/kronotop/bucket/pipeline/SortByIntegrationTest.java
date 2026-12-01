@@ -61,8 +61,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gte': 0}}");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -98,8 +97,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gte': 0}}");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("age", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -146,8 +144,7 @@ class SortByIntegrationTest extends BasePipelineTest {
                 "Should prefer createdAt index because it matches SORTBY field");
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("createdAt")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("createdAt", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -191,8 +188,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'name': 'Alice', 'age': {'$gte': 0}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -234,8 +230,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'name': 'Alice', 'age': {'$gte': 0}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("age", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -281,8 +276,7 @@ class SortByIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata,
                 "{'name': 'Alice', 'age': {'$gte': 20, '$lte': 24}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("age", SortDirection.DESC)
                 .batch(2)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
@@ -337,8 +331,7 @@ class SortByIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata,
                 "{'a': 1, 'b': 2, 'c': {'$gte': 10, '$lte': 40}}", "c");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("c")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("c", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -383,8 +376,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'bugs'}", "priority");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("priority")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("priority", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -426,8 +418,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'bugs'}", "priority");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("priority")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("priority", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -471,8 +462,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'bugs'}", "priority");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("priority")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("priority", SortDirection.DESC)
                 .batch(1)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
@@ -516,8 +506,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'bugs'}", "priority");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("priority")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("priority", SortDirection.DESC)
                 .batch(2)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
@@ -571,8 +560,7 @@ class SortByIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata,
                 "{'category': 'bugs', 'status': 'open'}", "priority");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("priority")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("priority", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -618,8 +606,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'category': 'bugs'}", "created_at");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("created_at")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("created_at", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -660,8 +647,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$ne': 20}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -721,8 +707,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$nin': [20, 40]}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -761,8 +746,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$nin': [20, 40]}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("age", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -804,8 +788,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$in': [30, 10, 50]}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -845,8 +828,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$in': [30, 10, 50]}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("age", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -889,8 +871,7 @@ class SortByIntegrationTest extends BasePipelineTest {
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$in': [10, 30, 50]}}", "age");
         QueryOptions options = QueryOptions.builder()
-                .sortByField("age")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("age", SortDirection.ASC)
                 .batch(2)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());

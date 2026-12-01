@@ -17,6 +17,7 @@
 
 package com.kronotop.bucket.handlers.protocol;
 
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.handlers.CollationHelper;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.internal.ProtocolMessageUtil;

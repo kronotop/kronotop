@@ -147,7 +147,7 @@ class FullScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gt': 22}}");
-        QueryOptions config = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().sortBy("_id", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {

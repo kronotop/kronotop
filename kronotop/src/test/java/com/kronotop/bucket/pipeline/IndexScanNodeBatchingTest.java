@@ -237,7 +237,7 @@ class IndexScanNodeBatchingTest extends BasePipelineTest {
 
         // Query for age >= 33 with reverse order, which should match 11 documents (ages 33-43) in reverse order (43-33)
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gte': 33}}");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {
@@ -395,7 +395,7 @@ class IndexScanNodeBatchingTest extends BasePipelineTest {
 
         // Create pipeline executor with batch=2 and query age > 22
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gt': 22}}");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         // Expected calculations for REVERSE order:

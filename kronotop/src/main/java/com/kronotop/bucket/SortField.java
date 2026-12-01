@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.kronotop.bucket.handlers.protocol;
+package com.kronotop.bucket;
 
 import com.kronotop.bucket.index.SortDirection;
 

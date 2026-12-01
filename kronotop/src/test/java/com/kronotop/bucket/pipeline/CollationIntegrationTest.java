@@ -1258,8 +1258,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1307,8 +1306,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("name", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1360,8 +1358,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         assertInstanceOf(CompoundIndexScanNode.class, planWithParams.plan());
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1412,8 +1409,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         assertInstanceOf(CompoundIndexScanNode.class, planWithParams.plan());
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("name", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1461,8 +1457,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1511,8 +1506,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1784,8 +1778,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1834,8 +1827,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.DESC)
+                .sortBy("name", SortDirection.DESC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1885,8 +1877,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1937,8 +1928,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -1988,8 +1978,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -2039,8 +2028,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -2129,8 +2117,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
@@ -2181,8 +2168,7 @@ class CollationIntegrationTest extends BasePipelineTest {
         PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query));
 
         QueryOptions options = QueryOptions.builder()
-                .sortByField("name")
-                .sortDirection(SortDirection.ASC)
+                .sortBy("name", SortDirection.ASC)
                 .build();
         QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 

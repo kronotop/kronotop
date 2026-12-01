@@ -26,7 +26,6 @@ import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.handlers.protocol.BucketOperation;
 import com.kronotop.bucket.handlers.protocol.QueryArguments;
-import com.kronotop.bucket.handlers.protocol.SortField;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
 import com.kronotop.bucket.index.VectorIndex;
 import com.kronotop.bucket.pipeline.PipelineNode;
@@ -362,16 +361,14 @@ public abstract class AbstractBucketHandler implements Handler {
 
         builder.limit(arguments.getLimit());
 
-        SortField sortBy = arguments.singleSortBy();
-        if (sortBy != null) {
-            builder.sortByField(sortBy.field());
-            builder.sortDirection(sortBy.direction());
+        for (SortField sortField : arguments.getSortBy()) {
+            if (sortField.field().equals(arguments.getResultSortBy())) {
+                throw new KronotopException("SORTBY and RESULTSORT cannot use the same field: '" + sortField.field() + "'");
+            }
+            builder.sortBy(sortField.field(), sortField.direction());
         }
 
         if (arguments.getResultSortBy() != null) {
-            if (sortBy != null && arguments.getResultSortBy().equals(sortBy.field())) {
-                throw new KronotopException("SORTBY and RESULTSORT cannot use the same field: '" + sortBy.field() + "'");
-            }
             builder.resultSortField(arguments.getResultSortBy());
             builder.resultSortDirection(arguments.getResultSortDirection());
         }
@@ -455,9 +452,8 @@ public abstract class AbstractBucketHandler implements Handler {
         List<BqlValue> parameters = ParameterExtractor.extract(expr);
 
         boolean usePlanCache = !disablePlanCache && planCacheEnabled;
-        SortField sortBy = arguments.singleSortBy();
         PipelineNode plan = service.getPlanner().plan(context, metadata, expr, parameters, usePlanCache,
-                planCacheMaxTtl, sortBy == null ? null : sortBy.field(), arguments.getCollation()
+                planCacheMaxTtl, arguments.getSortBy(), arguments.getCollation()
         );
         QueryContext ctx = new QueryContext(session, metadata, options, plan, parameters);
 

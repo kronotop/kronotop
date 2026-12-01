@@ -268,7 +268,7 @@ class IndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$eq': 20 } }");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<List<String>> expectedResult = new ArrayList<>();
@@ -317,7 +317,7 @@ class IndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'name': {'$eq': 'John' } }");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("name", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<List<String>> expectedResult = new ArrayList<>();
@@ -366,7 +366,7 @@ class IndexScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$ne': 21 } }");
-        QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().batch(2).sortBy("age", SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         List<List<String>> expectedResult = new ArrayList<>();
@@ -600,7 +600,7 @@ class IndexScanNodeTest extends BasePipelineTest {
         // Execute query with SortDirection=DESC
         String query = String.format("{'%s': {'$%s': %s}}", fieldName, operator.toLowerCase(), queryValue);
         PlanWithParams planWithParams = createPlanWithParams(metadata, query);
-        QueryOptions config = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().sortBy(fieldName, SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {

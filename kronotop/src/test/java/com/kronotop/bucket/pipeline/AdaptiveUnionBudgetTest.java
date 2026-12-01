@@ -19,7 +19,6 @@ package com.kronotop.bucket.pipeline;
 import com.apple.foundationdb.Transaction;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import org.bson.BsonType;
@@ -106,58 +105,6 @@ class AdaptiveUnionBudgetTest extends BasePipelineTest {
         assertEquals(10, uniqueAges.size(), "Should have no duplicate documents");
 
         // Rare at step=500: 0, 500, 1000, ..., 4500
-        for (int age : allAges) {
-            assertEquals(0, age % 500, "Age should be a multiple of 500 for rare category, got: " + age);
-        }
-    }
-
-    @Test
-    void shouldFindAllMatchesWithLowSelectivityUnionReverse() {
-        // Behavior: Same low-selectivity union test in reverse sort order.
-        final String TEST_BUCKET_NAME = "test-adaptive-union-low-selectivity-reverse";
-
-        SingleFieldIndexDefinition roleIndex = TestIndexDefinitions.singleField(
-                "role-index", "role", BsonType.STRING, false);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, roleIndex);
-
-        List<byte[]> documents = createDocumentsForUnionTest(5000, 10);
-        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
-
-        PlanWithParams planWithParams = createPlanWithParams(metadata,
-                "{'$and': [{'role': {'$in': ['admin', 'user']}}, {'category': 'rare'}]}");
-        assertInstanceOf(UnionNode.class, planWithParams.plan());
-
-        QueryOptions config = QueryOptions.builder().batch(5).sortDirection(SortDirection.DESC).build();
-        QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
-
-        List<Integer> allAges = new ArrayList<>();
-        int iterations = 0;
-
-        while (true) {
-            try (Transaction tr = createTransaction()) {
-                List<ByteBuffer> results = readExecutor.execute(tr, ctx);
-                iterations++;
-
-                if (results.isEmpty()) {
-                    break;
-                }
-
-                assertTrue(results.size() <= 5, "Each batch should return at most 5 documents");
-
-                Set<Integer> batchAges = extractIntegerFieldFromResults(results, "age");
-                allAges.addAll(batchAges);
-
-                if (iterations > 20) {
-                    fail("Too many iterations");
-                }
-            }
-        }
-
-        assertEquals(10, allAges.size(), "Should find all 10 matching documents");
-
-        Set<Integer> uniqueAges = new HashSet<>(allAges);
-        assertEquals(10, uniqueAges.size(), "No duplicates");
-
         for (int age : allAges) {
             assertEquals(0, age % 500, "Age should be a multiple of 500 for rare category, got: " + age);
         }

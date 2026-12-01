@@ -151,7 +151,7 @@ class IndexScanNodeUpdateTest extends BasePipelineTest {
         {
             PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gt': 22}}");
             UpdateOptions update = UpdateOptions.builder().set("name", new BsonString("Donald")).build();
-            QueryOptions options = QueryOptions.builder().batch(1).sortDirection(SortDirection.DESC).update(update).build();
+            QueryOptions options = QueryOptions.builder().batch(1).sortBy("age", SortDirection.DESC).update(update).build();
             QueryContext updateCtx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
 
             while (true) {

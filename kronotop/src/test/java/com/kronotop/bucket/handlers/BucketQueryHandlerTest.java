@@ -1781,6 +1781,23 @@ class BucketQueryHandlerTest extends BaseBucketHandlerTest {
     }
 
     @Test
+    void shouldThrowErrorWhenResultSortUsesAnySortByField() {
+        // Behavior: SORTBY has two fields and RESULTSORT targets the second one. The query fails and the
+        // error names that field.
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.query(TEST_BUCKET, "{}",
+                new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC").resultSort("age", "ASC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        assertInstanceOf(ErrorRedisMessage.class, msg);
+        ErrorRedisMessage errorMessage = (ErrorRedisMessage) msg;
+        assertEquals("ERR SORTBY and RESULTSORT cannot use the same field: 'age'", errorMessage.content());
+    }
+
+    @Test
     void shouldMatchStringFieldWithRegex() {
         // Behavior: $regex selects documents whose string field matches the pattern, via a full-scan residual filter.
         List<byte[]> documents = List.of(

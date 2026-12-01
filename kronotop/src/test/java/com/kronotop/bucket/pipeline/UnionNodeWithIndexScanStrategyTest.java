@@ -20,7 +20,6 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.TestUtil;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import org.bson.BsonBoolean;
@@ -647,51 +646,6 @@ class UnionNodeWithIndexScanStrategyTest extends BasePipelineTest {
     }
 
     @Test
-    void shouldHandleOrQueryWithTwoFieldsReverse() {
-        // Behavior: $or with two indexed fields and SortDirection.DESC returns results
-        // in reverse versionstamp order.
-
-        final String TEST_BUCKET_NAME = "test-bucket-or-query-two-fields-reverse";
-
-        SingleFieldIndexDefinition priceIndex = TestIndexDefinitions.singleField("price-index", "price", BsonType.INT32, false);
-        SingleFieldIndexDefinition quantityIndex = TestIndexDefinitions.singleField("quantity-index", "quantity", BsonType.INT32, false);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, priceIndex, quantityIndex);
-
-        List<byte[]> documents = List.of(
-                BSONUtil.jsonToDocumentThenBytes("{'price': 20, 'quantity': 20, 'category': 'Book'}"),
-                BSONUtil.jsonToDocumentThenBytes("{'price': 23, 'quantity': 23, 'category': 'Electronics'}"),
-                BSONUtil.jsonToDocumentThenBytes("{'price': 25, 'quantity': 25, 'category': 'Furniture'}"),
-                BSONUtil.jsonToDocumentThenBytes("{'price': 35, 'quantity': 35, 'category': 'Clothing'}"),
-                BSONUtil.jsonToDocumentThenBytes("{'price': 45, 'quantity': 45, 'category': 'Food'}")
-        );
-
-        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
-
-        PlanWithParams planWithParams = createPlanWithParams(metadata, "{ $or: [ { 'price': { '$gt': 35 } }, { 'quantity': { '$lte': 35 } } ] }");
-        QueryOptions options = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
-        QueryContext readCtx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
-
-        List<String> expectedResult = List.of(
-                "{\"price\": 45, \"quantity\": 45, \"category\": \"Food\"}",
-                "{\"price\": 35, \"quantity\": 35, \"category\": \"Clothing\"}",
-                "{\"price\": 25, \"quantity\": 25, \"category\": \"Furniture\"}",
-                "{\"price\": 23, \"quantity\": 23, \"category\": \"Electronics\"}",
-                "{\"price\": 20, \"quantity\": 20, \"category\": \"Book\"}"
-        );
-
-        try (Transaction tr = createTransaction()) {
-            List<ByteBuffer> results = readExecutor.execute(tr, readCtx);
-            List<String> actualResult = new ArrayList<>();
-            for (ByteBuffer buffer : results) {
-                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
-            }
-            assertEquals(expectedResult.size(), actualResult.size());
-            assertTrue(actualResult.containsAll(expectedResult));
-            assertTrue(expectedResult.containsAll(actualResult));
-        }
-    }
-
-    @Test
     void shouldHandleOrQueryWithLargeDatasetBatchAnalysis() {
         // Behavior: Large dataset (200 docs) with $or on two indexed fields and batch=2.
         // Paginated iteration must return all matching documents without duplicates.
@@ -787,112 +741,6 @@ class UnionNodeWithIndexScanStrategyTest extends BasePipelineTest {
 
             assertEquals(fullResults.size(), totalRetrieved,
                     String.format("Batch iteration (%d) should match full query (%d)", totalRetrieved, fullResults.size()));
-
-            assertEquals(expectedIterations, actualIterations,
-                    String.format("Should need exactly %d iterations for %d docs with batch=2", expectedIterations, totalRetrieved));
-        }
-    }
-
-    @Test
-    void shouldHandleOrQueryWithLargeDatasetBatchAnalysisReverse() {
-        // Behavior: Large dataset (200 docs) with $or on two indexed fields, batch=2,
-        // and SortDirection.DESC. Paginated iteration must return all matching documents
-        // in reverse order without duplicates.
-
-        final String TEST_BUCKET_NAME = "test-union-index-large-dataset-batch-reverse";
-
-        SingleFieldIndexDefinition priceIndex = TestIndexDefinitions.singleField("price-index", "price", BsonType.INT32, false);
-        SingleFieldIndexDefinition quantityIndex = TestIndexDefinitions.singleField("quantity-index", "quantity", BsonType.INT32, false);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, priceIndex, quantityIndex);
-
-        // Insert 200 documents with controlled distribution for OR query: price > 250 OR quantity <= 250
-        List<byte[]> documents = new ArrayList<>();
-
-        // Group 1: price <= 250, quantity <= 250 (matches quantity branch only) - 20 documents
-        for (int i = 1; i <= 20; i++) {
-            int price = 200 + (i % 51);
-            int quantity = 200 + (i % 51);
-            documents.add(BSONUtil.jsonToDocumentThenBytes(String.format("{'price': %d, 'quantity': %d}", price, quantity)));
-        }
-
-        // Group 2: price > 250, quantity <= 250 (matches both branches) - 20 documents
-        for (int i = 1; i <= 20; i++) {
-            int price = 251 + i;
-            int quantity = 200 + (i % 51);
-            documents.add(BSONUtil.jsonToDocumentThenBytes(String.format("{'price': %d, 'quantity': %d}", price, quantity)));
-        }
-
-        // Group 3: price > 250, quantity > 250 (matches price branch only) - 140 documents
-        for (int i = 1; i <= 140; i++) {
-            int price = 251 + (i % 100);
-            int quantity = 251 + (i % 100);
-            documents.add(BSONUtil.jsonToDocumentThenBytes(String.format("{'price': %d, 'quantity': %d}", price, quantity)));
-        }
-
-        // Group 4: price <= 250, quantity > 250 (matches neither) - 20 documents
-        for (int i = 1; i <= 20; i++) {
-            int price = 200 + (i % 51);
-            int quantity = 251 + (i % 50);
-            documents.add(BSONUtil.jsonToDocumentThenBytes(String.format("{'price': %d, 'quantity': %d}", price, quantity)));
-        }
-
-        assertEquals(200, documents.size(), "Should have exactly 200 documents");
-        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
-
-        // Execute query with batch=2, SortDirection=DESC and analyze each batch
-        PlanWithParams planWithParams = createPlanWithParams(metadata, "{ $or: [ { 'price': { '$gt': 250 } }, { 'quantity': { '$lte': 250 } } ] }");
-
-        try (Transaction tr = createTransaction()) {
-            QueryOptions config = QueryOptions.builder().batch(2).sortDirection(SortDirection.DESC).build();
-            QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
-
-            int iterationCount = 0;
-            int totalRetrieved = 0;
-            List<String> allBatchContents = new ArrayList<>();
-
-            while (true) {
-                iterationCount++;
-                List<ByteBuffer> batchResults = readExecutor.execute(tr, ctx);
-
-                if (batchResults.isEmpty()) {
-                    break;
-                }
-
-                for (ByteBuffer buffer : batchResults) {
-                    buffer.rewind();
-                    String json = TestUtil.bsonToJsonWithoutId(buffer);
-                    allBatchContents.add(json);
-                    totalRetrieved++;
-                }
-            }
-
-            int actualIterations = iterationCount - 1;
-            int expectedIterations = totalRetrieved / 2;
-
-            // Verify each retrieved document matches the OR condition
-            for (String json : allBatchContents) {
-                int priceStart = json.indexOf("\"price\": ") + 9;
-                int priceEnd = json.indexOf(",", priceStart);
-                int price = Integer.parseInt(json.substring(priceStart, priceEnd).trim());
-
-                int qtyStart = json.indexOf("\"quantity\": ") + 12;
-                int qtyEnd = json.indexOf("}", qtyStart);
-                int quantity = Integer.parseInt(json.substring(qtyStart, qtyEnd).trim());
-
-                assertTrue(price > 250 || quantity <= 250,
-                        String.format("Document should match OR condition: %s", json));
-            }
-
-            // Verify total against full query
-            QueryOptions fullConfig = QueryOptions.builder().batch(200).build();
-            QueryContext fullCtx = new QueryContext(getSession(), metadata, fullConfig, planWithParams.plan(), planWithParams.parameters());
-            List<ByteBuffer> fullResults = readExecutor.execute(tr, fullCtx);
-
-            assertEquals(fullResults.size(), totalRetrieved,
-                    String.format("Batch iteration (%d) should match full query (%d)", totalRetrieved, fullResults.size()));
-
-            assertTrue(totalRetrieved >= 150,
-                    String.format("Should have at least 150 matches, got %d", totalRetrieved));
 
             assertEquals(expectedIterations, actualIterations,
                     String.format("Should need exactly %d iterations for %d docs with batch=2", expectedIterations, totalRetrieved));

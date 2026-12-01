@@ -244,7 +244,7 @@ class RangeScanNodeTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, rangeQuery);
-        QueryOptions config = QueryOptions.builder().sortDirection(SortDirection.DESC).build();
+        QueryOptions config = QueryOptions.builder().sortBy(fieldName, SortDirection.DESC).build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 
         try (Transaction tr = createTransaction()) {

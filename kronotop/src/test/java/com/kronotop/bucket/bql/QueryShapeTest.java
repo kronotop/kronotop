@@ -16,9 +16,13 @@
 
 package com.kronotop.bucket.bql;
 
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.ast.BqlExpr;
+import com.kronotop.bucket.index.SortDirection;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -257,5 +261,35 @@ class QueryShapeTest {
         long shape1 = QueryShape.compute(parse(String.format("{\"_id\": {\"$in\": [\"%s\", \"%s\"]}}", id1.toHexString(), id2.toHexString())));
         long shape2 = QueryShape.compute(parse(String.format("{\"_id\": {\"$in\": [\"%s\", \"%s\"]}}", id2.toHexString(), id1.toHexString())));
         assertEquals(shape1, shape2);
+    }
+
+    @Test
+    void shouldProduceSameShapeForSameSortFields() {
+        // Behavior: The same query with the same SORTBY fields, directions and order produces the same shape.
+        List<SortField> sortBy = List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.DESC));
+        List<SortField> sameSortBy = List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.DESC));
+        long shape1 = QueryShape.compute(parse("{\"a\": 1}"), sortBy, null);
+        long shape2 = QueryShape.compute(parse("{\"a\": 2}"), sameSortBy, null);
+        assertEquals(shape1, shape2);
+    }
+
+    @Test
+    void shouldProduceDifferentShapeForDifferentSortDirection() {
+        // Behavior: The same query sorted by the same field produces a different shape for ASC and DESC.
+        long shapeAsc = QueryShape.compute(parse("{\"a\": 1}"), List.of(new SortField("age", SortDirection.ASC)), null);
+        long shapeDesc = QueryShape.compute(parse("{\"a\": 1}"), List.of(new SortField("age", SortDirection.DESC)), null);
+        assertNotEquals(shapeAsc, shapeDesc);
+    }
+
+    @Test
+    void shouldProduceDifferentShapeForDifferentSortFieldOrder() {
+        // Behavior: The same query with the same two SORTBY fields in a different order produces a different shape.
+        SortField status = new SortField("status", SortDirection.ASC);
+        SortField age = new SortField("age", SortDirection.ASC);
+        long shape1 = QueryShape.compute(parse("{\"a\": 1}"), List.of(status, age), null);
+        long shape2 = QueryShape.compute(parse("{\"a\": 1}"), List.of(age, status), null);
+        assertNotEquals(shape1, shape2);
     }
 }

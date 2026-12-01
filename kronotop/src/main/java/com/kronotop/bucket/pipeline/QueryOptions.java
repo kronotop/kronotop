@@ -17,7 +17,11 @@
 package com.kronotop.bucket.pipeline;
 
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.SortDirection;
+
+import java.util.ArrayList;
+import java.util.List;
 
 
 /**
@@ -29,14 +33,9 @@ import com.kronotop.bucket.index.SortDirection;
  */
 public class QueryOptions {
     /**
-     * The field name to use for sorting results. Defaults to null (no explicit sort).
+     * The SORTBY fields in the given order, or an empty list when no sort is requested.
      */
-    private final String sortByField;
-
-    /**
-     * The sort direction (ASC or DESC). Defaults to ASC.
-     */
-    private final SortDirection sortDirection;
+    private final List<SortField> sortBy;
 
     /**
      * Maximum number of documents to return in total. Zero means unlimited.
@@ -63,8 +62,7 @@ public class QueryOptions {
     private final Collation collation;
 
     private QueryOptions(Builder builder) {
-        this.sortByField = builder.sortByField;
-        this.sortDirection = builder.sortDirection;
+        this.sortBy = List.copyOf(builder.sortBy);
         this.resultSortField = builder.resultSortField;
         this.resultSortDirection = builder.resultSortDirection;
         this.limit = builder.limit;
@@ -84,31 +82,29 @@ public class QueryOptions {
 
     /**
      * Returns whether results should be returned in reverse order.
-     * Derived from the sort direction: DESC means reverse ordering.
      *
-     * @return true if the sort direction is DESC, false otherwise
+     * @return true if the first SORTBY field is DESC, false otherwise
      */
     public boolean isReverse() {
-        return sortDirection == SortDirection.DESC;
+        return !sortBy.isEmpty() && sortBy.getFirst().direction() == SortDirection.DESC;
     }
 
     /**
-     * Returns the field name used for sorting results, or null if no explicit sort was requested.
+     * Returns the SORTBY fields in the given order.
+     *
+     * @return the sort fields, or an empty list if no sort was requested
+     */
+    public List<SortField> getSortBy() {
+        return sortBy;
+    }
+
+    /**
+     * Returns the name of the first SORTBY field, or null if no sort was requested.
      *
      * @return the sort field name, or null
      */
     public String getSortByField() {
-        return sortByField;
-    }
-
-    /**
-     * Returns the sort direction (ASC or DESC).
-     * Defaults to ASC if not specified.
-     *
-     * @return the sort direction
-     */
-    public SortDirection getSortDirection() {
-        return sortDirection;
+        return sortBy.isEmpty() ? null : sortBy.getFirst().field();
     }
 
     /**
@@ -173,14 +169,9 @@ public class QueryOptions {
         private SortDirection resultSortDirection = SortDirection.ASC;
 
         /**
-         * Field name for sorting. Defaults to null (no explicit sort).
+         * The SORTBY fields in the given order. The list starts empty.
          */
-        private String sortByField;
-
-        /**
-         * Sort direction. Defaults to ASC.
-         */
-        private SortDirection sortDirection = SortDirection.ASC;
+        private final List<SortField> sortBy = new ArrayList<>();
 
         /**
          * Total document limit. Defaults to {@value QueryContext#DEFAULT_LIMIT}, which means unlimited.
@@ -193,24 +184,14 @@ public class QueryOptions {
         private int batch = QueryContext.DEFAULT_BATCH;
 
         /**
-         * Sets the field name to use for sorting results.
+         * Adds a SORTBY field after the fields already added.
          *
-         * @param sortByField the field name to sort by
+         * @param field     the field name to sort by
+         * @param direction the sort direction of the field
          * @return this builder
          */
-        public Builder sortByField(String sortByField) {
-            this.sortByField = sortByField;
-            return this;
-        }
-
-        /**
-         * Sets the sort direction (ASC or DESC).
-         *
-         * @param sortDirection the sort direction
-         * @return this builder
-         */
-        public Builder sortDirection(SortDirection sortDirection) {
-            this.sortDirection = sortDirection;
+        public Builder sortBy(String field, SortDirection direction) {
+            sortBy.add(new SortField(field, direction));
             return this;
         }
 

@@ -16,8 +16,8 @@
 
 package com.kronotop.bucket.handlers.protocol;
 
-import com.kronotop.KronotopException;
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.SortDirection;
 
 import java.util.ArrayList;
@@ -71,22 +71,6 @@ public class QueryArguments {
 
     public void addSortBy(SortField sortField) {
         sortBy.add(sortField);
-    }
-
-    /**
-     * Returns the only SORTBY field, or null if SORTBY is not specified.
-     *
-     * @throws KronotopException if SORTBY has more than one field
-     */
-    public SortField singleSortBy() {
-        // TODO: Temporary, placeholder method
-        if (sortBy.isEmpty()) {
-            return null;
-        }
-        if (sortBy.size() > 1) {
-            throw new KronotopException("SORTBY does not support more than one field yet");
-        }
-        return sortBy.getFirst();
     }
 
     /**

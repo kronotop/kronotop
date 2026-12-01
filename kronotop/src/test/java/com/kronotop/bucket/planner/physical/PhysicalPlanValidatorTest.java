@@ -17,6 +17,7 @@
 package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
@@ -47,7 +48,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         LogicalNode logicalPlan = logicalPlanner.plan(expr);
         PlannerContext context = new PlannerContext(metadata);
         if (sortByField != null) {
-            context.setSortByField(sortByField);
+            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
         }
         if (collation != null) {
             context.setCollation(collation);
@@ -62,7 +63,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         LogicalNode logicalPlan = logicalPlanner.plan(expr);
         PlannerContext context = new PlannerContext(metadata);
         if (sortByField != null) {
-            context.setSortByField(sortByField);
+            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
         }
         PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
         PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
