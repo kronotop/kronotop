@@ -615,6 +615,37 @@ class NinOperatorIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldHandleNinWithOrOperatorInsideAndViaIndexScan() {
+        // Behavior: Only role has an index. The query is an $and of an $or and a team filter, and the $or holds a
+        // two-value $nin on role and a status filter. Planning succeeds, and the query returns the documents that
+        // match the $or and have that team.
+        final String TEST_BUCKET_NAME = "test-bucket-nin-with-or-inside-and-indexed";
+
+        SingleFieldIndexDefinition roleIndex = TestIndexDefinitions.singleField("role-index", "role", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, roleIndex);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'admin', 'status': 'inactive', 'team': 'core'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'user', 'status': 'inactive', 'team': 'core'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'editor', 'status': 'active', 'team': 'core'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'role': 'guest', 'status': 'active', 'team': 'web'}")
+        );
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        List<String> actualResult = new ArrayList<>(runQueryOnBucket(metadata,
+                "{'$and': [{'$or': [{'role': {'$nin': ['admin', 'editor']}}, {'status': 'active'}]}, {'team': 'core'}]}"));
+        Collections.sort(actualResult);
+
+        List<String> expectedResult = new ArrayList<>(List.of(
+                "{\"role\": \"user\", \"status\": \"inactive\", \"team\": \"core\"}",
+                "{\"role\": \"editor\", \"status\": \"active\", \"team\": \"core\"}"
+        ));
+        Collections.sort(expectedResult);
+        assertEquals(expectedResult, actualResult);
+    }
+
+    @Test
     void shouldHandleNinOnNestedField() {
         final String TEST_BUCKET_NAME = "test-bucket-nin-nested-field";
 

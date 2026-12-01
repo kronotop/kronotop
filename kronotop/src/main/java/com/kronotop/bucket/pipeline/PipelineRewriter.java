@@ -362,11 +362,11 @@ public class PipelineRewriter {
                 // Push residual predicate into each child for early filtering.
                 // Each child filters before the union collects, reducing dedup work
                 // and enabling adaptive scan budgeting to grow per-child limits.
+                List<PipelineNode> filteredChildren = new ArrayList<>();
                 for (PipelineNode child : unionNode.children()) {
-                    TransformWithResidualPredicateNode childTransform =
-                            new TransformWithResidualPredicateNode(ctx.nextId(), predicate);
-                    child.connectNext(childTransform);
+                    filteredChildren.add(attachResidualPredicate(ctx, child, predicate));
                 }
+                return new UnionNode(unionNode.id(), filteredChildren);
             } else {
                 TransformWithResidualPredicateNode nextNode = new TransformWithResidualPredicateNode(ctx.nextId(), predicate);
                 if (primaryNode.next() == null) {
@@ -481,19 +481,24 @@ public class PipelineRewriter {
         }
 
         ResidualPredicateNode newPredicate = transformToResidualPredicate(ctx, otherNodes, predicateStrategy);
+        return attachResidualPredicate(ctx, mostSelectiveIndexScan, newPredicate);
+    }
 
-        // If the primary node already has a TransformWithResidualPredicateNode, merge predicates
-        if (mostSelectiveIndexScan.next() instanceof TransformWithResidualPredicateNode existingTransform) {
-            ResidualPredicateNode merged = new ResidualAndNode(List.of(existingTransform.predicate(), newPredicate));
+    /**
+     * Attaches a residual filter to a node. If the node already has one, both filters are merged
+     * on a copy of the node.
+     */
+    private static PipelineNode attachResidualPredicate(PlannerContext ctx, PipelineNode node, ResidualPredicateNode predicate) {
+        if (node.next() instanceof TransformWithResidualPredicateNode existingTransform) {
+            ResidualPredicateNode merged = new ResidualAndNode(List.of(existingTransform.predicate(), predicate));
             // Create a new scan node with merged predicate (can't modify existing chain)
             TransformWithResidualPredicateNode mergedNode = new TransformWithResidualPredicateNode(ctx.nextId(), merged);
-            return reconnectWithNewTransform(ctx, mostSelectiveIndexScan, mergedNode);
+            return reconnectWithNewTransform(ctx, node, mergedNode);
         }
 
         // No existing chain, connect directly
-        TransformWithResidualPredicateNode nextNode = new TransformWithResidualPredicateNode(ctx.nextId(), newPredicate);
-        mostSelectiveIndexScan.connectNext(nextNode);
-        return mostSelectiveIndexScan;
+        node.connectNext(new TransformWithResidualPredicateNode(ctx.nextId(), predicate));
+        return node;
     }
 
     private static PipelineNode reconnectWithNewTransform(PlannerContext ctx, PipelineNode scanNode, TransformWithResidualPredicateNode newTransform) {
