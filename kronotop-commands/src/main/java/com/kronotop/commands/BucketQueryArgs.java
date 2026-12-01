@@ -18,11 +18,14 @@ package com.kronotop.commands;
 
 import io.lettuce.core.protocol.CommandArgs;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class BucketQueryArgs {
     private int limit;
     private int batch;
-    private String sortBy;
-    private String sortDirection;
+    private final List<String> sortFields = new ArrayList<>();
+    private final List<String> sortDirections = new ArrayList<>();
     private String resultSortBy;
     private String resultSortDirection;
     private String projection;
@@ -41,8 +44,8 @@ public class BucketQueryArgs {
     }
 
     public BucketQueryArgs sortBy(String field, String direction) {
-        this.sortBy = field;
-        this.sortDirection = direction;
+        sortFields.add(field);
+        sortDirections.add(direction);
         return this;
     }
 
@@ -83,10 +86,14 @@ public class BucketQueryArgs {
             args.add(batch);
         }
 
-        if (sortBy != null) {
+        if (!sortFields.isEmpty()) {
             args.add("SORTBY");
-            args.add(sortBy);
-            args.add(sortDirection);
+            int last = sortFields.size() - 1;
+            for (int i = 0; i <= last; i++) {
+                args.add(sortFields.get(i));
+                // A comma after a direction means another field follows.
+                args.add(i < last ? sortDirections.get(i) + "," : sortDirections.get(i));
+            }
         }
 
         if (resultSortBy != null) {
@@ -129,10 +136,6 @@ public class BucketQueryArgs {
 
         public static BucketQueryArgs sortBy(String field, String direction) {
             return new BucketQueryArgs().sortBy(field, direction);
-        }
-
-        public static BucketQueryArgs resultSort(String field, String direction) {
-            return new BucketQueryArgs().resultSort(field, direction);
         }
 
         public static BucketQueryArgs projection(String projection) {

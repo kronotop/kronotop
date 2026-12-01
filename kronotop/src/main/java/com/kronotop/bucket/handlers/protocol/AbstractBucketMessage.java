@@ -21,17 +21,22 @@ import com.kronotop.bucket.handlers.CollationHelper;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.internal.ProtocolMessageUtil;
 import com.kronotop.internal.StringUtil;
+import com.kronotop.server.IllegalCommandArgumentException;
 import com.kronotop.server.ProtocolMessage;
 import com.kronotop.server.Request;
 import io.netty.buffer.ByteBuf;
 
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public abstract class AbstractBucketMessage implements ProtocolMessage<Void> {
     protected static final String COLLATION_SPECIFICATION = "a collation specification";
     private static final String FIELD_AND_DIRECTION = "a field name and direction (ASC or DESC)";
     private static final String SORT_DIRECTION = "sort direction";
+    private static final char SORT_FIELD_SEPARATOR = ',';
+    // Splits a token at each comma and keeps the comma as its own part.
+    private static final Pattern SORT_FIELD_SEPARATOR_BOUNDARY = Pattern.compile("(?<=,)|(?=,)");
 
     @Override
     public Void getKey() {
@@ -49,6 +54,44 @@ public abstract class AbstractBucketMessage implements ProtocolMessage<Void> {
         } catch (IllegalArgumentException e) {
             throw ProtocolMessageUtil.unknownArgument(raw);
         }
+    }
+
+    /**
+     * Reads the comma-separated SORTBY fields that follow the keyword at index {@code i}.
+     *
+     * @param tokens    the command arguments
+     * @param i         the index of the SORTBY keyword
+     * @param arguments the arguments that receive the sort fields
+     * @return the index of the last token that belongs to SORTBY
+     * @throws IllegalCommandArgumentException if a field has no direction or a comma has no field after it
+     */
+    private int parseSortBy(List<ByteBuf> tokens, int i, QueryArguments arguments) {
+        String field = null;
+        boolean separatorExpected = false;
+        int next = i + 1;
+        for (; next < tokens.size(); next++) {
+            ByteBuf token = tokens.get(next);
+            // Check the first byte only: reading the token consumes it, and the caller still has to read it.
+            if (separatorExpected && !(token.isReadable() && token.getByte(token.readerIndex()) == SORT_FIELD_SEPARATOR)) {
+                break;
+            }
+            for (String part : SORT_FIELD_SEPARATOR_BOUNDARY.split(ProtocolMessageUtil.readAsString(token))) {
+                if (separatorExpected) {
+                    separatorExpected = false;
+                } else if (field == null) {
+                    field = part;
+                } else {
+                    arguments.addSortBy(new SortField(field, ProtocolMessageUtil.readEnum(
+                            SortDirection.class, part, SORT_DIRECTION)));
+                    field = null;
+                    separatorExpected = true;
+                }
+            }
+        }
+        if (!separatorExpected) {
+            throw ProtocolMessageUtil.illegalValue(QueryArgumentKey.SORTBY.name(), FIELD_AND_DIRECTION);
+        }
+        return next - 1;
     }
 
     protected QueryArguments parseCommonQueryArguments(Request request, int index, Set<QueryArgumentKey> supportedArguments) {
@@ -89,13 +132,7 @@ public abstract class AbstractBucketMessage implements ProtocolMessage<Void> {
                     if (!supportedArguments.contains(QueryArgumentKey.SORTBY)) {
                         throw new UnsupportedArgumentException(QueryArgumentKey.SORTBY);
                     }
-                    if (request.getArguments().size() <= i + 2) {
-                        throw ProtocolMessageUtil.illegalValue(argument.name(), FIELD_AND_DIRECTION);
-                    }
-                    arguments.setSortBy(ProtocolMessageUtil.readAsString(request.getArguments().get(i + 1)));
-                    arguments.setSortDirection(ProtocolMessageUtil.readEnum(
-                            SortDirection.class, request.getArguments().get(i + 2), SORT_DIRECTION));
-                    i += 2;
+                    i = parseSortBy(request.getArguments(), i, arguments);
                 }
                 case RESULTSORT -> {
                     if (!supportedArguments.contains(QueryArgumentKey.RESULTSORT)) {

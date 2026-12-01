@@ -16,8 +16,12 @@
 
 package com.kronotop.bucket.handlers.protocol;
 
+import com.kronotop.KronotopException;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.index.SortDirection;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Holds the optional arguments parsed from BUCKET.QUERY, BUCKET.DELETE and BUCKET.UPDATE.
@@ -28,8 +32,7 @@ import com.kronotop.bucket.index.SortDirection;
 public class QueryArguments {
     private int batch;
     private int limit;
-    private String sortBy;
-    private SortDirection sortDirection;
+    private final List<SortField> sortBy = new ArrayList<>();
     private String resultSortBy;
     private SortDirection resultSortDirection;
     private byte[] projection;
@@ -60,25 +63,30 @@ public class QueryArguments {
     }
 
     /**
-     * Returns the sort field name, or null if not specified.
+     * Returns the SORTBY fields in the given order, or an empty list if not specified.
      */
-    public String getSortBy() {
+    public List<SortField> getSortBy() {
         return sortBy;
     }
 
-    public void setSortBy(String sortBy) {
-        this.sortBy = sortBy;
+    public void addSortBy(SortField sortField) {
+        sortBy.add(sortField);
     }
 
     /**
-     * Returns the sort direction (ASC or DESC), or null if not specified.
+     * Returns the only SORTBY field, or null if SORTBY is not specified.
+     *
+     * @throws KronotopException if SORTBY has more than one field
      */
-    public SortDirection getSortDirection() {
-        return sortDirection;
-    }
-
-    public void setSortDirection(SortDirection sortDirection) {
-        this.sortDirection = sortDirection;
+    public SortField singleSortBy() {
+        // TODO: Temporary, placeholder method
+        if (sortBy.isEmpty()) {
+            return null;
+        }
+        if (sortBy.size() > 1) {
+            throw new KronotopException("SORTBY does not support more than one field yet");
+        }
+        return sortBy.getFirst();
     }
 
     /**

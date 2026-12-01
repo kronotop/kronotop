@@ -1750,6 +1750,22 @@ class BucketQueryHandlerTest extends BaseBucketHandlerTest {
     }
 
     @Test
+    void shouldRejectSortByWithMoreThanOneField() {
+        // Behavior: QUERY with two SORTBY fields returns an error, because sorting by more than one field
+        // is not supported yet.
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.query(TEST_BUCKET, "{}", new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        assertInstanceOf(ErrorRedisMessage.class, msg);
+        ErrorRedisMessage errorMessage = (ErrorRedisMessage) msg;
+        assertEquals("ERR SORTBY does not support more than one field yet", errorMessage.content());
+    }
+
+    @Test
     void shouldThrowErrorWhenSortByAndResultSortUseTheSameField() {
         // Behavior: SORTBY and RESULTSORT cannot both target the same field, it is redundant and semantically invalid.
         BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);

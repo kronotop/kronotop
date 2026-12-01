@@ -22,6 +22,7 @@ import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.QueryShape;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.handlers.protocol.BucketExplainMessage;
+import com.kronotop.bucket.handlers.protocol.SortField;
 import com.kronotop.bucket.pipeline.PipelineNode;
 import com.kronotop.bucket.pipeline.QueryContext;
 import com.kronotop.server.Handler;
@@ -65,7 +66,8 @@ public class BucketExplainHandler extends AbstractBucketHandler implements Handl
             BucketMetadata metadata = openBucketMetadata(request, message);
             BqlExpr bqlExpr = BqlParser.parse(message.getQuery());
             Collation queryCollation = message.getArguments().getCollation();
-            long shapeHash = QueryShape.compute(bqlExpr, message.getArguments().getSortBy(), queryCollation);
+            SortField sortBy = message.getArguments().singleSortBy();
+            long shapeHash = QueryShape.compute(bqlExpr, sortBy == null ? null : sortBy.field(), queryCollation);
             PlanCache.CachedPlan cachedPlan = service.getPlanCache().get(metadata.namespace(), metadata.uuid(), shapeHash);
             if (cachedPlan != null) {
                 return new ExplainInput(cachedPlan.plan(), true, queryCollation);

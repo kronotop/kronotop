@@ -26,11 +26,17 @@ import io.netty.buffer.Unpooled;
 import io.netty.util.CharsetUtil;
 import io.netty.util.DefaultAttributeMap;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 class AbstractBucketMessageTest {
 
@@ -66,8 +72,7 @@ class AbstractBucketMessageTest {
 
         QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
 
-        assertEquals("age", args.getSortBy());
-        assertEquals(SortDirection.ASC, args.getSortDirection());
+        assertEquals(List.of(new SortField("age", SortDirection.ASC)), args.getSortBy());
     }
 
     @Test
@@ -78,8 +83,7 @@ class AbstractBucketMessageTest {
 
         QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
 
-        assertEquals("name", args.getSortBy());
-        assertEquals(SortDirection.DESC, args.getSortDirection());
+        assertEquals(List.of(new SortField("name", SortDirection.DESC)), args.getSortBy());
     }
 
     @Test
@@ -90,8 +94,7 @@ class AbstractBucketMessageTest {
 
         QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
 
-        assertEquals("field", args.getSortBy());
-        assertEquals(SortDirection.ASC, args.getSortDirection());
+        assertEquals(List.of(new SortField("field", SortDirection.ASC)), args.getSortBy());
     }
 
     @Test
@@ -103,13 +106,70 @@ class AbstractBucketMessageTest {
         QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
 
         assertEquals(20, args.getBatch());
-        assertEquals("created", args.getSortBy());
-        assertEquals(SortDirection.DESC, args.getSortDirection());
+        assertEquals(List.of(new SortField("created", SortDirection.DESC)), args.getSortBy());
+    }
+
+    @Test
+    void shouldParseSortByWithMultipleFields() {
+        // Behavior: SORTBY with two fields, where a comma ends the first direction ("ASC,"), returns both
+        // sort fields in the given order.
+        Request request = new TestRequest("bucket", "{}", "SORTBY", "status", "ASC,", "age", "DESC");
+        Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.SORTBY);
+
+        QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
+
+        assertEquals(List.of(
+                new SortField("status", SortDirection.ASC),
+                new SortField("age", SortDirection.DESC)
+        ), args.getSortBy());
+    }
+
+    static Stream<Arguments> sortByCommaSpacings() {
+        return Stream.of(
+                arguments("comma as its own token", List.of("status", "ASC", ",", "age", "DESC")),
+                arguments("comma attached to the next field", List.of("status", "ASC", ",age", "DESC")),
+                arguments("comma with no space around it", List.of("status", "ASC,age", "DESC"))
+        );
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("sortByCommaSpacings")
+    void shouldParseSortByCommaWithAnySpacing(String name, List<String> sortTokens) {
+        // Behavior: SORTBY with two fields returns both sort fields in the given order, wherever the comma
+        // between them is written: as its own token, attached to the next field, or with no space around it.
+        List<String> tokens = new ArrayList<>(List.of("bucket", "{}", "SORTBY"));
+        tokens.addAll(sortTokens);
+        Request request = new TestRequest(tokens.toArray(String[]::new));
+        Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.SORTBY);
+
+        QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
+
+        assertEquals(List.of(
+                new SortField("status", SortDirection.ASC),
+                new SortField("age", SortDirection.DESC)
+        ), args.getSortBy());
+    }
+
+    @Test
+    void shouldEndSortByAtDirectionWithoutComma() {
+        // Behavior: SORTBY ends at the first direction without a comma. A field named like an argument
+        // ("limit") is a sort field when it follows a comma, and BATCH after the last direction is an argument.
+        Request request = new TestRequest("bucket", "{}", "SORTBY", "status", "ASC,", "limit", "DESC", "BATCH", "4");
+        Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.BATCH, QueryArgumentKey.SORTBY);
+
+        QueryArguments args = message.parseCommonQueryArguments(request, 2, supported);
+
+        assertEquals(List.of(
+                new SortField("status", SortDirection.ASC),
+                new SortField("limit", SortDirection.DESC)
+        ), args.getSortBy());
+        assertEquals(4, args.getBatch());
+        assertEquals(0, args.getLimit());
     }
 
     @Test
     void shouldReturnEmptyArgumentsWhenNoArgumentsProvided() {
-        // Behavior: When no optional arguments are provided, returns defaults (batch size 0, null sort).
+        // Behavior: When no optional arguments are provided, returns defaults (batch size 0, no sort fields).
         Request request = new TestRequest("bucket", "{}");
         Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.BATCH, QueryArgumentKey.SORTBY);
 
@@ -117,8 +177,7 @@ class AbstractBucketMessageTest {
 
         assertEquals(0, args.getBatch());
         assertEquals(0, args.getLimit());
-        assertNull(args.getSortBy());
-        assertNull(args.getSortDirection());
+        assertTrue(args.getSortBy().isEmpty());
     }
 
     @Test
@@ -376,6 +435,36 @@ class AbstractBucketMessageTest {
         );
 
         assertEquals("Unknown sort direction: 'INVALID'", ex.getMessage());
+    }
+
+    @Test
+    void shouldThrowWhenSortByFieldsAreNotSeparatedByComma() {
+        // Behavior: SORTBY with two fields and no comma between them throws IllegalCommandArgumentException,
+        // because the second field is read as an unknown argument.
+        Request request = new TestRequest("bucket", "{}", "SORTBY", "a", "ASC", "b", "DESC");
+        Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.SORTBY);
+
+        IllegalCommandArgumentException ex = assertThrows(
+                IllegalCommandArgumentException.class,
+                () -> message.parseCommonQueryArguments(request, 2, supported)
+        );
+
+        assertEquals("Unknown argument: 'B'", ex.getMessage());
+    }
+
+    @Test
+    void shouldThrowWhenSortByEndsWithComma() {
+        // Behavior: SORTBY that ends with a comma after the last direction throws
+        // IllegalCommandArgumentException.
+        Request request = new TestRequest("bucket", "{}", "SORTBY", "a", "ASC,");
+        Set<QueryArgumentKey> supported = Set.of(QueryArgumentKey.SORTBY);
+
+        IllegalCommandArgumentException ex = assertThrows(
+                IllegalCommandArgumentException.class,
+                () -> message.parseCommonQueryArguments(request, 2, supported)
+        );
+
+        assertEquals("SORTBY argument must be followed by a field name and direction (ASC or DESC)", ex.getMessage());
     }
 
     @Test
