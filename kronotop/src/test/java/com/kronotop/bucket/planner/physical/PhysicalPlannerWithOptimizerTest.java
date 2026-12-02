@@ -260,8 +260,8 @@ public class PhysicalPlannerWithOptimizerTest extends BaseStandaloneInstanceTest
             createIndex(TestIndexDefinitions.singleField("timestamp-index", "timestamp", BsonType.DATE_TIME, false));
 
             String bql = "{ $and: [" +
-                    "{ \"timestamp\": { $gte: \"2024-01-01\" } }, " +
-                    "{ \"timestamp\": { $lt: \"2024-12-31\" } }" +
+                    "{ \"timestamp\": { $gte: { \"$date\": \"2024-01-01T00:00:00Z\" } } }, " +
+                    "{ \"timestamp\": { $lt: { \"$date\": \"2024-12-31T00:00:00Z\" } } }" +
                     "] }";
 
             PhysicalNode optimizedPlan = planAndOptimizeBql(bql);

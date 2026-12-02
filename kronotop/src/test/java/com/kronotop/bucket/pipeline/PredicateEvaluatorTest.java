@@ -1415,20 +1415,33 @@ class PredicateEvaluatorTest {
         }
 
         @Test
-        void shouldReturnFalseForUnsupportedBooleanOperators() {
-            // Behavior: GT, GTE, LT, LTE are not supported for booleans and return false.
+        void shouldOrderBooleanFalseBeforeTrue() {
+            // Behavior: Booleans order false before true. On a document with active=true, GT false, GTE false
+            // and LTE true match, and LT true does not match.
             BsonDocument doc = new BsonDocument("active", new BsonBoolean(true));
             ByteBuffer buffer = toBuffer(doc);
 
-            // GT, GTE, LT, LTE are not supported for booleans - should return false
-            assertFalse(PredicateEvaluator.testResidualPredicate(
+            assertTrue(PredicateEvaluator.testResidualPredicate(
                     new ResidualPredicate(1, "active", Operator.GT, lit(new BooleanVal(false))), toView(buffer.duplicate()), Collections.emptyList()));
-            assertFalse(PredicateEvaluator.testResidualPredicate(
+            assertTrue(PredicateEvaluator.testResidualPredicate(
                     new ResidualPredicate(1, "active", Operator.GTE, lit(new BooleanVal(false))), toView(buffer.duplicate()), Collections.emptyList()));
+            assertTrue(PredicateEvaluator.testResidualPredicate(
+                    new ResidualPredicate(1, "active", Operator.LTE, lit(new BooleanVal(true))), toView(buffer.duplicate()), Collections.emptyList()));
             assertFalse(PredicateEvaluator.testResidualPredicate(
                     new ResidualPredicate(1, "active", Operator.LT, lit(new BooleanVal(true))), toView(buffer.duplicate()), Collections.emptyList()));
+        }
+
+        @Test
+        void shouldOrderBooleanArrayElements() {
+            // Behavior: Range operators compare each element of a Boolean array. On a document with
+            // active=[false], LT true matches and GT false does not match.
+            BsonDocument doc = new BsonDocument("active", new BsonArray(List.of(new BsonBoolean(false))));
+            ByteBuffer buffer = toBuffer(doc);
+
+            assertTrue(PredicateEvaluator.testResidualPredicate(
+                    new ResidualPredicate(1, "active", Operator.LT, lit(new BooleanVal(true))), toView(buffer.duplicate()), Collections.emptyList()));
             assertFalse(PredicateEvaluator.testResidualPredicate(
-                    new ResidualPredicate(1, "active", Operator.LTE, lit(new BooleanVal(true))), toView(buffer.duplicate()), Collections.emptyList()));
+                    new ResidualPredicate(1, "active", Operator.GT, lit(new BooleanVal(false))), toView(buffer.duplicate()), Collections.emptyList()));
         }
     }
 

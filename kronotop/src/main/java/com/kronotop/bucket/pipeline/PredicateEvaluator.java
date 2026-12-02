@@ -266,7 +266,7 @@ public class PredicateEvaluator {
             }
 
             case BooleanVal(boolean expected) -> bsonValue.isBoolean() &&
-                    evaluateBooleanComparison(op, bsonValue.asBoolean().getValue(), expected);
+                    compareByResult(op, Boolean.compare(bsonValue.asBoolean().getValue(), expected));
 
             case BinaryVal(byte[] expected) -> bsonValue.isBinary() &&
                     evaluateComparison(op, bsonValue.asBinary().getData(), expected, null);
@@ -292,14 +292,6 @@ public class PredicateEvaluator {
                 yield false;
             }
 
-            default -> false;
-        };
-    }
-
-    private static boolean evaluateBooleanComparison(Operator op, boolean actual, boolean expected) {
-        return switch (op) {
-            case EQ -> actual == expected;
-            case NE -> actual != expected;
             default -> false;
         };
     }
@@ -389,7 +381,7 @@ public class PredicateEvaluator {
                     compareByResult(effectiveOp, compareStrings(a, ((StringVal) expected).value(), collator));
             case TimestampVal(long a) -> compareNumbers(effectiveOp, a, ((TimestampVal) expected).value());
             case DateTimeVal(long a) -> compareNumbers(effectiveOp, a, ((DateTimeVal) expected).value());
-            case BooleanVal(boolean a) -> effectiveOp == Operator.EQ && a == ((BooleanVal) expected).value();
+            case BooleanVal(boolean a) -> compareByResult(effectiveOp, Boolean.compare(a, ((BooleanVal) expected).value()));
             case BinaryVal(byte[] a) -> compareBinary(effectiveOp, a, ((BinaryVal) expected).value());
             case VersionstampVal(Versionstamp a) ->
                     compareBinary(effectiveOp, a.getBytes(), ((VersionstampVal) expected).value().getBytes());

@@ -421,8 +421,8 @@ class OptimizerIntegrationTest extends BaseOptimizerTest {
             String query = "{ $and: [" +
                     "{ \"user_id\": \"user12345\" }, " +
                     "{ \"event_type\": \"purchase\" }, " +
-                    "{ \"timestamp\": { $gte: \"2024-01-01\" } }, " +
-                    "{ \"timestamp\": { $lte: \"2024-01-31\" } }" +
+                    "{ \"timestamp\": { $gte: { \"$date\": \"2024-01-01T00:00:00Z\" } } }, " +
+                    "{ \"timestamp\": { $lte: { \"$date\": \"2024-01-31T00:00:00Z\" } } }" +
                     "] }";
 
             PhysicalNode optimized = planAndOptimize(query);
