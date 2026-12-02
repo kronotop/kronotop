@@ -1351,7 +1351,7 @@ class PositionalMatchFinderTest {
                     )));
 
             ByteBuffer buffer = createDocument(doc);
-            BqlExpr query = new BqlSize("tags", 3);
+            BqlExpr query = new BqlSize("tags", new Int32Val(3));
 
             assertThrows(IllegalArgumentException.class, () ->
                     PositionalMatchFinder.findMatchedPositions(buffer, query, Set.of("tags")));
@@ -1369,7 +1369,7 @@ class PositionalMatchFinderTest {
 
             ByteBuffer buffer = createDocument(doc);
             BqlExpr query = new BqlAnd(List.of(
-                    new BqlSize("tags", 3),
+                    new BqlSize("tags", new Int32Val(3)),
                     new BqlEq("tags", new StringVal("python"))
             ));
 

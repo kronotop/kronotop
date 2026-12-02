@@ -25,8 +25,11 @@ import com.kronotop.bucket.planner.logical.*;
 import org.bson.BsonType;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Turns a logical plan into a physical plan.
@@ -62,6 +65,10 @@ public class PhysicalPlanner {
      * Transposes a logical plan into a physical plan.
      */
     public PhysicalNode plan(PlannerContext context, LogicalNode logicalPlan) {
+        // A query that matches every document can read the index that provides the SORTBY order
+        if (logicalPlan instanceof LogicalTrue) {
+            return transposeTrue(context);
+        }
         return plan(context, logicalPlan, null);
     }
 
@@ -87,7 +94,7 @@ public class PhysicalPlanner {
             return false;
         }
         SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(context.getSortByField(), IndexSelectionPolicy.READ);
-        return index != null && isCollationCompatible(context.getCollation(), index.definition());
+        return index != null && index.definition().supportsCollation(context.getCollation());
     }
 
     /**
@@ -132,9 +139,8 @@ public class PhysicalPlanner {
                     elemMatch.form()
             );
 
-            // Inside $elemMatch, TRUE matches every array element. It is not a scan of the bucket.
-            case LogicalTrue ignored ->
-                    elemMatchSelector == null ? transposeTrue(context) : new PhysicalTrue(context.nextId());
+            // TRUE below the root is the sub-plan of an $elemMatch. It matches every array element.
+            case LogicalTrue ignored -> new PhysicalTrue(context.nextId());
             case LogicalFalse ignored -> new PhysicalFalse(context.nextId());
         };
     }
@@ -180,7 +186,8 @@ public class PhysicalPlanner {
             List<CompoundIndexField> fields = definition.fields();
 
             List<PhysicalFilter> matchedFilters = new ArrayList<>();
-            List<LogicalNode> matchedChildren = new ArrayList<>();
+            // Compared by identity: two filters with equal values are separate conditions
+            Set<LogicalNode> matchedChildren = Collections.newSetFromMap(new IdentityHashMap<>());
 
             for (CompoundIndexField field : fields) {
                 List<LogicalFilter> fieldMatches = findMatchingFilters(children, matchedChildren, field, elemMatchSelector);
@@ -189,7 +196,7 @@ public class PhysicalPlanner {
                 }
 
                 boolean hasRange = false;
-                for (LogicalFilter filter : fieldMatches) {
+                for (LogicalFilter filter : selectScanFilters(fieldMatches)) {
                     matchedChildren.add(filter);
                     matchedFilters.add(new PhysicalFilter(
                             context.nextId(), filter.selector(), filter.op(), filter.operand()
@@ -252,9 +259,40 @@ public class PhysicalPlanner {
     }
 
     /**
+     * Picks the filters on one compound index field that the index scan takes: one EQ, or one
+     * lower bound and one upper bound. The other filters on the field stay as residual filters.
+     * <p>
+     * Example: {@code a = 5 AND a = 7} with an index on (a, b).
+     * <ul>
+     *   <li>{@code a = 5} goes to the index and {@code a = 7} stays a filter: works, the scan
+     *       reads one key prefix and the filter rejects every entry.</li>
+     *   <li>Both go to the index: fails, a key prefix holds one value for each field.</li>
+     * </ul>
+     */
+    private List<LogicalFilter> selectScanFilters(List<LogicalFilter> fieldMatches) {
+        List<LogicalFilter> selected = new ArrayList<>(2);
+        boolean hasLower = false;
+        boolean hasUpper = false;
+        for (LogicalFilter filter : fieldMatches) {
+            if (filter.op() == Operator.EQ) {
+                return List.of(filter);
+            }
+            boolean isLower = filter.op() == Operator.GT || filter.op() == Operator.GTE;
+            if (isLower && !hasLower) {
+                selected.add(filter);
+                hasLower = true;
+            } else if (!isLower && !hasUpper) {
+                selected.add(filter);
+                hasUpper = true;
+            }
+        }
+        return selected;
+    }
+
+    /**
      * Finds LogicalFilter children matching a compound index field by selector, operator, and type.
      */
-    private List<LogicalFilter> findMatchingFilters(List<LogicalNode> children, List<LogicalNode> alreadyMatched,
+    private List<LogicalFilter> findMatchingFilters(List<LogicalNode> children, Set<LogicalNode> alreadyMatched,
                                                     CompoundIndexField field, String elemMatchSelector) {
         List<LogicalFilter> result = new ArrayList<>();
         for (LogicalNode child : children) {
@@ -333,7 +371,7 @@ public class PhysicalPlanner {
         }
         SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(indexLookupSelector, IndexSelectionPolicy.READ);
 
-        if (index != null && !isCollationCompatible(context.getCollation(), index.definition())) {
+        if (index != null && !index.definition().supportsCollation(context.getCollation())) {
             index = null;
         }
 
@@ -531,16 +569,6 @@ public class PhysicalPlanner {
             return false;
         }
         return NumericWidening.canWiden(sourceType, bsonType);
-    }
-
-    private boolean isCollationCompatible(Collation queryCollation, SingleFieldIndexDefinition definition) {
-        if (queryCollation == null) {
-            return true;
-        }
-        if (definition.bsonType() != BsonType.STRING) {
-            return true;
-        }
-        return Objects.equals(queryCollation, definition.collation());
     }
 
     private boolean isCollationCompatible(Collation queryCollation, CompoundIndexDefinition definition) {

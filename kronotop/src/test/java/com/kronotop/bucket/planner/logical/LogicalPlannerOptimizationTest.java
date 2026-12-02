@@ -30,9 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
- * Tests for the LogicalPlanner optimization passes.
- * Tests the new advanced optimization transforms: contradiction detection,
- * tautology elimination, and constant folding.
+ * Tests for the LogicalPlanner optimization passes. An empty $in is the FALSE constant and an
+ * empty $nin is the TRUE constant in these tests.
  */
 class LogicalPlannerOptimizationTest {
 
@@ -41,313 +40,6 @@ class LogicalPlannerOptimizationTest {
     @BeforeEach
     void setUp() {
         planner = new LogicalPlanner();
-    }
-
-    // Contradiction Detection Transform Tests
-
-    @Nested
-    @DisplayName("Contradiction Detection Transform Tests")
-    class ContradictionDetectionTests {
-
-        @Test
-        @DisplayName("Simple equality contradiction should become FALSE")
-        void shouldDetectSimpleEqualityContradiction() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "status": "active" },
-                        { "status": "inactive" }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-            assertEquals("FALSE", result.toString());
-        }
-
-        @Test
-        @DisplayName("Equality vs not-equal contradiction should become FALSE")
-        void shouldDetectEqualityVsNotEqualContradiction() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "category": "electronics" },
-                        { "category": { "$ne": "electronics" } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-        }
-
-        @Test
-        @DisplayName("Numeric range contradiction should become FALSE")
-        void shouldDetectNumericRangeContradiction() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "price": { "$gt": 100 } },
-                        { "price": { "$lt": 50 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-        }
-
-        @Test
-        @DisplayName("Complex numeric contradiction should become FALSE")
-        void shouldDetectComplexNumericContradiction() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "age": { "$gte": 25 } },
-                        { "age": { "$lt": 25 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-        }
-
-        @Test
-        @DisplayName("AND with contradictory conditions and valid condition should become FALSE")
-        void shouldDetectMixedContradictionAndValidCondition() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "tenant_id": "123" },
-                        { "status": "active" },
-                        { "status": "deleted" },
-                        { "priority": { "$gt": 5 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-        }
-
-        @Test
-        @DisplayName("Nested contradiction should propagate to root")
-        void shouldPropagateNestedContradiction() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "tenant_id": "123" },
-                        {
-                          "$and": [
-                            { "status": "active" },
-                            { "status": "inactive" }
-                          ]
-                        }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            assertInstanceOf(LogicalFalse.class, result);
-        }
-
-        @Test
-        @DisplayName("OR with contradictory conditions should remain OR")
-        void shouldPreserveContradictionInOr() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$or": [
-                        { "status": "active" },
-                        { "status": "inactive" }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // OR with contradictory conditions is valid and should not become FALSE
-            assertInstanceOf(LogicalOr.class, result);
-            LogicalOr orNode = (LogicalOr) result;
-            assertEquals(2, orNode.children().size());
-        }
-
-        @Test
-        @DisplayName("No contradiction between different selectors")
-        void shouldNotDetectContradictionForDifferentSelectors() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "status": "active" },
-                        { "category": "active" }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // Different selectors with same values should not be contradictory
-            assertInstanceOf(LogicalAnd.class, result);
-            LogicalAnd andNode = (LogicalAnd) result;
-            assertEquals(2, andNode.children().size());
-        }
-
-        @Test
-        @DisplayName("Compatible numeric conditions should not become FALSE")
-        void shouldPreserveCompatibleNumericConditions() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "price": { "$gte": 100 } },
-                        { "price": { "$lte": 200 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // Compatible range (100 <= price <= 200) should remain
-            assertInstanceOf(LogicalAnd.class, result);
-            LogicalAnd andNode = (LogicalAnd) result;
-            assertEquals(2, andNode.children().size());
-        }
-    }
-
-    // Tautology Elimination Transform Tests
-
-    @Nested
-    @DisplayName("Tautology Elimination Transform Tests")
-    class TautologyEliminationTests {
-
-        @Test
-        @DisplayName("EQ vs NE tautology should become TRUE")
-        void shouldDetectEqualityVsNotEqualTautology() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$or": [
-                        { "status": "active" },
-                        { "status": { "$ne": "active" } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // selector = A OR selector != A is always TRUE
-            assertInstanceOf(LogicalTrue.class, result);
-            assertEquals("TRUE", result.toString());
-        }
-
-        @Test
-        @DisplayName("Numeric range tautology should become TRUE")
-        void shouldDetectNumericRangeTautology() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$or": [
-                        { "age": { "$gt": 25 } },
-                        { "age": { "$lte": 25 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // age > 25 OR age <= 25 covers all possible values
-            assertInstanceOf(LogicalTrue.class, result);
-        }
-
-        @Test
-        @DisplayName("GTE vs LT tautology should become TRUE")
-        void shouldDetectGteVsLtTautology() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$or": [
-                        { "score": { "$gte": 100 } },
-                        { "score": { "$lt": 100 } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // score >= 100 OR score < 100 covers all possible values
-            assertInstanceOf(LogicalTrue.class, result);
-        }
-
-        @Test
-        @DisplayName("OR with TRUE child should become TRUE")
-        void shouldSimplifyOrWithTrueChild() {
-            // This tests constant folding in OR context
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$or": [
-                        { "selector1": "value1" },
-                        {
-                          "$or": [
-                            { "status": "active" },
-                            { "status": { "$ne": "active" } }
-                          ]
-                        }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // The nested OR is a tautology (TRUE), so the entire OR becomes TRUE
-            assertInstanceOf(LogicalTrue.class, result);
-        }
-
-        @Test
-        @DisplayName("AND with TRUE child should simplify")
-        void shouldSimplifyAndWithTrueChild() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "selector1": "value1" },
-                        {
-                          "$or": [
-                            { "status": "active" },
-                            { "status": { "$ne": "active" } }
-                          ]
-                        }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // The nested OR is TRUE, so AND(selector1=value1, TRUE) = selector1=value1
-            assertInstanceOf(LogicalFilter.class, result);
-            LogicalFilter filter = (LogicalFilter) result;
-            assertEquals("selector1", filter.selector());
-            assertEquals(Operator.EQ, filter.op());
-        }
-
-        @Test
-        @DisplayName("No tautology in AND context")
-        void shouldNotDetectTautologyInAnd() {
-            BqlExpr expr = BqlParser.parse("""
-                    {
-                      "$and": [
-                        { "status": "active" },
-                        { "status": { "$ne": "active" } }
-                      ]
-                    }
-                    """);
-
-            LogicalNode result = planner.plan(expr);
-
-            // In AND context, status = active AND status != active is a contradiction, not tautology
-            assertInstanceOf(LogicalFalse.class, result);
-        }
     }
 
     // Constant Folding Transform Tests
@@ -359,183 +51,133 @@ class LogicalPlannerOptimizationTest {
         @Test
         @DisplayName("AND with FALSE should become FALSE")
         void shouldFoldAndWithFalse() {
-            // Create a plan that would result in AND(condition, FALSE)
+            // Behavior: An AND of a filter and an empty $in, which is FALSE, becomes LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
                         { "selector1": "value1" },
-                        {
-                          "$and": [
-                            { "status": "active" },
-                            { "status": "deleted" }
-                          ]
-                        }
+                        { "tags": { "$in": [] } }
                       ]
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // The nested AND is FALSE (contradiction), so entire AND becomes FALSE
             assertInstanceOf(LogicalFalse.class, result);
         }
 
         @Test
         @DisplayName("OR with TRUE should become TRUE")
         void shouldFoldOrWithTrue() {
+            // Behavior: An OR of a filter and an empty $nin, which is TRUE, becomes LogicalTrue.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$or": [
                         { "selector1": "value1" },
-                        {
-                          "$or": [
-                            { "status": "active" },
-                            { "status": { "$ne": "active" } }
-                          ]
-                        }
+                        { "tags": { "$nin": [] } }
                       ]
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // The nested OR is TRUE (tautology), so entire OR becomes TRUE
             assertInstanceOf(LogicalTrue.class, result);
         }
 
         @Test
         @DisplayName("AND with only TRUE children should become TRUE")
         void shouldFoldAndWithOnlyTrueChildren() {
+            // Behavior: An AND of two empty $nin conditions, both TRUE, becomes LogicalTrue.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
-                        {
-                          "$or": [
-                            { "selector1": "value1" },
-                            { "selector1": { "$ne": "value1" } }
-                          ]
-                        },
-                        {
-                          "$or": [
-                            { "selector2": { "$gt": 0 } },
-                            { "selector2": { "$lte": 0 } }
-                          ]
-                        }
+                        { "selector1": { "$nin": [] } },
+                        { "selector2": { "$nin": [] } }
                       ]
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // Both OR conditions are tautologies (TRUE), so AND(TRUE, TRUE) = TRUE
             assertInstanceOf(LogicalTrue.class, result);
         }
 
         @Test
         @DisplayName("OR with only FALSE children should become FALSE")
         void shouldFoldOrWithOnlyFalseChildren() {
+            // Behavior: An OR of two empty $in conditions, both FALSE, becomes LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$or": [
-                        {
-                          "$and": [
-                            { "selector1": "value1" },
-                            { "selector1": "value2" }
-                          ]
-                        },
-                        {
-                          "$and": [
-                            { "selector2": { "$gt": 100 } },
-                            { "selector2": { "$lt": 50 } }
-                          ]
-                        }
+                        { "selector1": { "$in": [] } },
+                        { "selector2": { "$in": [] } }
                       ]
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // Both AND conditions are contradictions (FALSE), so OR(FALSE, FALSE) = FALSE
             assertInstanceOf(LogicalFalse.class, result);
         }
 
         @Test
         @DisplayName("NOT(TRUE) should become FALSE")
         void shouldFoldNotTrue() {
+            // Behavior: A $not of an empty $nin, which is TRUE, becomes LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
-                      "$not": {
-                        "$or": [
-                          { "status": "active" },
-                          { "status": { "$ne": "active" } }
-                        ]
-                      }
+                      "$not": { "status": { "$nin": [] } }
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // NOT(TRUE) = FALSE
             assertInstanceOf(LogicalFalse.class, result);
         }
 
         @Test
         @DisplayName("NOT(FALSE) should become TRUE")
         void shouldFoldNotFalse() {
+            // Behavior: A $not of an empty $in, which is FALSE, becomes LogicalTrue.
             BqlExpr expr = BqlParser.parse("""
                     {
-                      "$not": {
-                        "$and": [
-                          { "status": "active" },
-                          { "status": "deleted" }
-                        ]
-                      }
+                      "$not": { "status": { "$in": [] } }
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // NOT(FALSE) = TRUE
             assertInstanceOf(LogicalTrue.class, result);
         }
 
         @Test
         @DisplayName("ElemMatch with FALSE condition should become FALSE")
         void shouldFoldElemMatchWithFalse() {
+            // Behavior: An $elemMatch on items whose condition is an empty $in, which is FALSE,
+            // becomes LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "items": {
-                        "$elemMatch": {
-                          "$and": [
-                            { "status": "active" },
-                            { "status": "deleted" }
-                          ]
-                        }
+                        "$elemMatch": { "status": { "$in": [] } }
                       }
                     }
                     """);
 
             LogicalNode result = planner.plan(expr);
 
-            // ElemMatch with FALSE condition is FALSE
             assertInstanceOf(LogicalFalse.class, result);
         }
 
         @Test
         @DisplayName("ElemMatch with TRUE condition should stay an ElemMatch")
         void shouldKeepElemMatchWithTrue() {
-            // Behavior: An $elemMatch on items whose condition is always true (status = 'active'
-            // OR status != 'active') stays a LogicalElemMatch with a LogicalTrue sub-plan, because
-            // the array still needs at least one element.
+            // Behavior: An $elemMatch on items whose condition is an empty $nin, which is TRUE,
+            // stays a LogicalElemMatch with a LogicalTrue sub-plan, because the array still needs
+            // at least one element.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "items": {
-                        "$elemMatch": {
-                          "$or": [
-                            { "status": "active" },
-                            { "status": { "$ne": "active" } }
-                          ]
-                        }
+                        "$elemMatch": { "status": { "$nin": [] } }
                       }
                     }
                     """);
@@ -557,6 +199,9 @@ class LogicalPlannerOptimizationTest {
         @Test
         @DisplayName("Complex optimization pipeline should work correctly")
         void shouldHandleComplexOptimizationPipeline() {
+            // Behavior: A query with nested ANDs, an empty $nin and a double $not becomes one AND
+            // of three filters: the nested ANDs are flattened, the empty $nin is TRUE and is
+            // dropped, and NOT(NOT(deleted = false)) becomes deleted = false.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
@@ -564,12 +209,7 @@ class LogicalPlannerOptimizationTest {
                         {
                           "$and": [
                             { "status": "active" },
-                            {
-                              "$or": [
-                                { "role": "admin" },
-                                { "role": { "$ne": "admin" } }
-                              ]
-                            }
+                            { "role": { "$nin": [] } }
                           ]
                         },
                         {
@@ -582,13 +222,6 @@ class LogicalPlannerOptimizationTest {
                     """);
 
             LogicalNode result = planner.plan(expr);
-
-            // After all optimizations:
-            // 1. FlattenAndOrTransform: Flattens nested ANDs
-            // 2. RemoveDoubleNotTransform: NOT(NOT(deleted=false)) -> deleted=false
-            // 3. TautologyEliminationTransform: OR(role=admin, role!=admin) -> TRUE
-            // 4. ConstantFoldingTransform: AND(tenant_id=123, status=active, TRUE, deleted=false) 
-            //    -> AND(tenant_id=123, status=active, deleted=false)
 
             assertInstanceOf(LogicalAnd.class, result);
             LogicalAnd andNode = (LogicalAnd) result;
@@ -628,11 +261,13 @@ class LogicalPlannerOptimizationTest {
         @Test
         @DisplayName("All optimization passes should be idempotent")
         void shouldBeIdempotent() {
+            // Behavior: Planning the same expression twice, an AND of a filter and an empty $in,
+            // gives the same plan both times, and that plan is LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
                         { "status": "active" },
-                        { "status": "deleted" }
+                        { "tags": { "$in": [] } }
                       ]
                     }
                     """);
@@ -750,6 +385,9 @@ class LogicalPlannerOptimizationTest {
         @Test
         @DisplayName("Very deep nesting should be optimized correctly")
         void shouldOptimizeVeryDeepNesting() {
+            // Behavior: Three nested ANDs around a filter on selector1 and an empty $nin become
+            // the filter on selector1 alone: the ANDs are flattened and the empty $nin, which is
+            // TRUE, is dropped.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
@@ -758,12 +396,7 @@ class LogicalPlannerOptimizationTest {
                             {
                               "$and": [
                                 { "selector1": "value1" },
-                                {
-                                  "$or": [
-                                    { "selector2": "value2" },
-                                    { "selector2": { "$ne": "value2" } }
-                                  ]
-                                }
+                                { "selector2": { "$nin": [] } }
                               ]
                             }
                           ]
@@ -774,10 +407,6 @@ class LogicalPlannerOptimizationTest {
 
             LogicalNode result = planner.plan(expr);
 
-            // Deep nesting should be flattened and optimized:
-            // - AND flattening collapses nested ANDs
-            // - OR(selector2=value2, selector2!=value2) becomes TRUE
-            // - AND(selector1=value1, TRUE) becomes selector1=value1
             assertInstanceOf(LogicalFilter.class, result);
             LogicalFilter filter = (LogicalFilter) result;
             assertEquals("selector1", filter.selector());

@@ -16,8 +16,8 @@
 
 package com.kronotop.bucket.bql.ast;
 
-public record BqlSize(String selector, int size) implements BqlExpr {
+public record BqlSize(String selector, Int32Val size) implements BqlExpr {
     public String toJson() {
-        return "{\"" + selector + "\": {\"$size\": " + size + "}}";
+        return "{\"" + selector + "\": {\"$size\": " + size.value() + "}}";
     }
 }

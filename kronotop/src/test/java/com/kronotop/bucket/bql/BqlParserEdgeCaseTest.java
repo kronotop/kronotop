@@ -231,7 +231,7 @@ class BqlParserEdgeCaseTest {
                 assertInstanceOf(BqlSize.class, result, "Should create BqlSize for " + description);
 
                 BqlSize sizeNode = (BqlSize) result;
-                assertTrue(sizeNode.size() >= 0, "Size should be non-negative for " + description);
+                assertTrue(sizeNode.size().value() >= 0, "Size should be non-negative for " + description);
 
             }, "Should handle size boundary: " + description);
         }

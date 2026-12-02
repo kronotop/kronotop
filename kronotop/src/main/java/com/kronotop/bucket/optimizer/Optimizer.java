@@ -46,7 +46,6 @@ public class Optimizer {
     private List<PhysicalOptimizationRule> initializeRules() {
         List<PhysicalOptimizationRule> rulesList = new ArrayList<>();
 
-        rulesList.add(new RedundantScanEliminationRule());
         rulesList.add(new RangeScanConsolidationRule());
         rulesList.add(new IndexIntersectionRule());
         rulesList.add(new RangeScanFallbackRule());

@@ -33,6 +33,8 @@ class ContradictionsIntegrationTest extends BasePipelineTest {
 
     @Test
     void shouldHandleRangeScanNodeNonsenseQuery() {
+        // Behavior: A single-field index on age. The query age != null and age = null cannot
+        // match any document. It runs and returns nothing.
         final String TEST_BUCKET_NAME = "test-bucket-nonsense-query";
 
         SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-index", "age", BsonType.INT32, false);
@@ -50,7 +52,6 @@ class ContradictionsIntegrationTest extends BasePipelineTest {
         insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
 
         PlanWithParams planWithParams = createPlanWithParams(metadata, "{ 'age': { '$ne': null, '$eq': null } }");
-        assertNull(planWithParams.plan());
         QueryOptions config = QueryOptions.builder().build();
         QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
 

@@ -71,7 +71,7 @@ class Explain {
                 return pad + "BqlAll(selector=" + all.selector() + ", values=" + all.values() + ")";
             }
             case BqlSize size -> {
-                return pad + "BqlSize(selector=" + size.selector() + ", size=" + size.size() + ")";
+                return pad + "BqlSize(selector=" + size.selector() + ", size=" + size.size().value() + ")";
             }
             case BqlRegex regex -> {
                 return pad + "BqlRegex(selector=" + regex.selector() + ", value=" + regex.value() + ")";

@@ -1329,6 +1329,65 @@ class CollationIntegrationTest extends BasePipelineTest {
                 "French PRIMARY DESC: reverse of ASC collation order");
     }
 
+    private List<String> queryWithSortByNameAsc(BucketMetadata metadata, String query) {
+        PlanWithParams planWithParams = createPlanWithParams(metadata, query, "name");
+        QueryOptions options = QueryOptions.builder()
+                .sortBy("name", SortDirection.ASC)
+                .build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+        return actualResult;
+    }
+
+    @Test
+    void shouldSortByCollationOrderForInOnCollatedIndex() {
+        // Behavior: An index on name with English SECONDARY collation, which ignores case. The
+        // query name $in ['a', 'B'] with SORTBY name ASC returns 'a' before 'B', the order of the
+        // collation. Binary order would put 'B' (0x42) before 'a' (0x61).
+
+        final String BUCKET_NAME = "test-collation-sortby-in-order";
+
+        Collation englishSecondary = Collation.create("en", 2, null, null, null, null, null, null, null);
+        BucketMetadata metadata = createBucketWithCollationAndIndex(
+                BUCKET_NAME, englishSecondary, "name", englishSecondary);
+        insertDocumentsAndGetObjectIds(BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'B'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'a'}")
+        ));
+
+        List<String> actualResult = queryWithSortByNameAsc(metadata, "{'name': {'$in': ['a', 'B']}}");
+
+        assertEquals(List.of("{\"name\": \"a\"}", "{\"name\": \"B\"}"), actualResult);
+    }
+
+    @Test
+    void shouldReturnEachDocumentOnceForInValuesEqualUnderCollation() {
+        // Behavior: An index on name with English SECONDARY collation, which ignores case. The
+        // query name $in ['a', 'A'] with SORTBY name ASC holds two values that are equal under
+        // the collation. It returns the document with name 'a' once, not twice.
+
+        final String BUCKET_NAME = "test-collation-sortby-in-equal-values";
+
+        Collation englishSecondary = Collation.create("en", 2, null, null, null, null, null, null, null);
+        BucketMetadata metadata = createBucketWithCollationAndIndex(
+                BUCKET_NAME, englishSecondary, "name", englishSecondary);
+        insertDocumentsAndGetObjectIds(BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'a'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'b'}")
+        ));
+
+        List<String> actualResult = queryWithSortByNameAsc(metadata, "{'name': {'$in': ['a', 'A']}}");
+
+        assertEquals(List.of("{\"name\": \"a\"}"), actualResult);
+    }
+
     @Test
     void shouldSortByAscOnCollatedCompoundIndexFrenchPrimary() {
         // Behavior: SORTBY on the second field of a collated compound index respects French PRIMARY

@@ -31,8 +31,8 @@ import java.util.Objects;
  * Checks a logical plan for structural problems and operator misuse.
  *
  * <p>It expects a plan that the planner has already optimized. The transforms have
- * removed contradictions, tautologies, and double negations before the plan reaches
- * here, so this class does not repeat that work.
+ * removed double negations and folded constants before the plan reaches here, so this
+ * class does not repeat that work.
  *
  * <p>It looks at four things:
  * <ul>

@@ -21,15 +21,16 @@ import com.kronotop.bucket.bql.QueryShape;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.optimizer.Optimizer;
+import com.kronotop.bucket.pipeline.FullScanNode;
 import com.kronotop.bucket.pipeline.PhysicalPlanParameterBinder;
 import com.kronotop.bucket.pipeline.PhysicalPlanParameterBinder.ParamBinding;
 import com.kronotop.bucket.pipeline.PipelineContext;
 import com.kronotop.bucket.pipeline.PipelineNode;
 import com.kronotop.bucket.pipeline.PipelineRewriter;
+import com.kronotop.bucket.pipeline.SortOrderValidator;
 import com.kronotop.bucket.planner.logical.LogicalNode;
 import com.kronotop.bucket.planner.logical.LogicalPlanner;
 import com.kronotop.bucket.planner.physical.PhysicalNode;
-import com.kronotop.bucket.planner.physical.PhysicalPlanValidator;
 import com.kronotop.bucket.planner.physical.PhysicalPlanner;
 import com.kronotop.bucket.planner.physical.PlannerContext;
 
@@ -131,14 +132,9 @@ public class Planner {
             Collation collation
     ) {
         long shapeHash = QueryShape.compute(bqlExpr, sortBy, collation);
-        if (usePlanCache) {
-            PlanCache.CachedPlan cachedPlan = planCache.get(metadata.namespace(), metadata.uuid(), shapeHash);
-            if (cachedPlan != null && !(context.now() >= cachedPlan.insertedAt() + maxTTL)) {
-                metrics.incrementPlanCacheHits();
-                return cachedPlan.plan();
-            }
-            // An expired entry is a miss.
-            metrics.incrementPlanCacheMisses();
+        PlanCache.CachedPlan cachedPlan = lookup(context, metadata, shapeHash, usePlanCache, maxTTL);
+        if (cachedPlan != null) {
+            return cachedPlan.plan();
         }
 
         PlannerContext ctx = new PlannerContext(metadata);
@@ -147,18 +143,79 @@ public class Planner {
         if (collation != null) {
             ctx.setCollation(collation);
         }
-        LogicalNode logicalPlan = logicalPlanner.planAndValidate(bqlExpr);
-        PhysicalNode physicalPlan = physicalPlanner.plan(ctx, logicalPlan);
-        PhysicalNode optimizedPlan = optimizer.optimize(ctx, physicalPlan);
-        PhysicalPlanValidator.validate(ctx, optimizedPlan);
-
-        // Create a parameterized pipeline context with bindings
-        Map<Integer, List<ParamBinding>> bindings = PhysicalPlanParameterBinder.bind(optimizedPlan, parameters);
-        PipelineContext pipelineCtx = new PipelineContext(bindings, parameters);
-        PipelineNode plan = PipelineRewriter.rewrite(ctx, pipelineCtx, optimizedPlan);
+        PhysicalNode optimizedPlan = physicalPlan(ctx, bqlExpr);
+        PipelineNode plan = PipelineRewriter.rewrite(ctx, bind(optimizedPlan, parameters), optimizedPlan);
+        SortOrderValidator.validate(ctx, optimizedPlan, plan);
         if (usePlanCache) {
             planCache.put(metadata.namespace(), metadata.uuid(), shapeHash, plan);
         }
         return plan;
+    }
+
+    /**
+     * Plans a BQL expression into a filter plan: one full scan that tests every condition and uses
+     * no bucket index. Vector search filters its candidates with it. A filter plan has its own plan
+     * cache entry, apart from the plan of the same query.
+     *
+     * @param context      the context providing the current time for TTL checks
+     * @param metadata     the bucket metadata containing index definitions
+     * @param bqlExpr      the parsed BQL expression (AST)
+     * @param parameters   the extracted parameter values for binding to the plan
+     * @param usePlanCache if true, attempts to retrieve a cached plan or caches the newly created plan
+     * @param maxTTL       maximum time-to-live in milliseconds for cached plans
+     * @return the full scan, or null if the query matches nothing
+     */
+    public FullScanNode planFilter(
+            Context context,
+            BucketMetadata metadata,
+            BqlExpr bqlExpr,
+            List<BqlValue> parameters,
+            boolean usePlanCache,
+            long maxTTL
+    ) {
+        long shapeHash = QueryShape.computeFilter(bqlExpr);
+        PlanCache.CachedPlan cachedPlan = lookup(context, metadata, shapeHash, usePlanCache, maxTTL);
+        if (cachedPlan != null) {
+            // Every entry under a filter plan key is a full scan
+            return (FullScanNode) cachedPlan.plan();
+        }
+
+        PlannerContext ctx = new PlannerContext(metadata);
+        ctx.setCollatorCache(collatorCache);
+        PhysicalNode optimizedPlan = physicalPlan(ctx, bqlExpr);
+        FullScanNode plan = PipelineRewriter.rewriteAsFullScan(ctx, bind(optimizedPlan, parameters), optimizedPlan);
+        if (usePlanCache) {
+            planCache.put(metadata.namespace(), metadata.uuid(), shapeHash, plan);
+        }
+        return plan;
+    }
+
+    // Returns the cached entry for the shape, or null if the cache is off, has no entry or the
+    // entry has expired.
+    private PlanCache.CachedPlan lookup(Context context, BucketMetadata metadata, long shapeHash, boolean usePlanCache, long maxTTL) {
+        if (!usePlanCache) {
+            return null;
+        }
+        PlanCache.CachedPlan cachedPlan = planCache.get(metadata.namespace(), metadata.uuid(), shapeHash);
+        if (cachedPlan != null && !(context.now() >= cachedPlan.insertedAt() + maxTTL)) {
+            metrics.incrementPlanCacheHits();
+            return cachedPlan;
+        }
+        // An expired entry is a miss.
+        metrics.incrementPlanCacheMisses();
+        return null;
+    }
+
+    // Builds the optimized physical plan of the expression.
+    private PhysicalNode physicalPlan(PlannerContext ctx, BqlExpr bqlExpr) {
+        LogicalNode logicalPlan = logicalPlanner.planAndValidate(bqlExpr);
+        PhysicalNode physicalPlan = physicalPlanner.plan(ctx, logicalPlan);
+        return optimizer.optimize(ctx, physicalPlan);
+    }
+
+    // Creates a parameterized pipeline context with the bindings of the plan.
+    private PipelineContext bind(PhysicalNode optimizedPlan, List<BqlValue> parameters) {
+        Map<Integer, List<ParamBinding>> bindings = PhysicalPlanParameterBinder.bind(optimizedPlan, parameters);
+        return new PipelineContext(bindings, parameters);
     }
 }

@@ -166,13 +166,11 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
             );
 
             // Complex e-commerce query with multiple optimization opportunities:
-            // - Redundant conditions (same category twice)
             // - Range conditions that can be consolidated (price range)
             // - Multiple indexed EQ conditions for intersection
             // - Conditions that should be reordered by selectivity
             String query = "{ $and: [" +
                     "{ \"category\": \"electronics\" }, " +
-                    "{ \"category\": \"electronics\" }, " +  // Redundant - should be eliminated
                     "{ \"price\": { $gte: 100 } }, " +       // Range - should be consolidated
                     "{ \"price\": { $lte: 1000 } }, " +      // Range - should be consolidated
                     "{ \"brand\": \"TechCorp\" }, " +        // Indexed EQ - good for intersection
@@ -186,19 +184,15 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
 
             // Verify all optimizations were applied
 
-            // 1. Redundant elimination: No duplicate category conditions
-            int categoryCount = countFieldConditions(optimized, "category");
-            assertEquals(1, categoryCount, "Should eliminate redundant category condition");
-
-            // 2. Range consolidation: Price conditions should be consolidated
+            // 1. Range consolidation: Price conditions should be consolidated
             int rangeScanCount = countNodeType(optimized, PhysicalRangeScan.class);
             assertTrue(rangeScanCount > 0, "Should create range scan for price");
 
-            // 3. Index intersection for EQ conditions (brand, status, possibly category)
+            // 2. Index intersection for EQ conditions (brand, status, possibly category)
             int intersectionCount = countNodeType(optimized, PhysicalIndexIntersection.class);
             assertTrue(intersectionCount > 0, "Should create index intersection for EQ conditions");
 
-            // 4. Selectivity ordering: If top-level is AND, indexed conditions should come first
+            // 3. Selectivity ordering: If top-level is AND, indexed conditions should come first
             if (optimized instanceof PhysicalAnd and) {
                 PhysicalNode firstChild = and.children().get(0);
                 boolean firstIsIndexed = isIndexedOperation(firstChild);
@@ -218,11 +212,8 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
             );
 
             // Build complex query manually to test all optimizations
-            // Create redundant username checks
-            PhysicalFilter user1 = createFilter("username", Operator.EQ, "john_doe");
-            PhysicalFilter user2 = createFilter("username", Operator.EQ, "john_doe");
-            PhysicalIndexScan userScan1 = createIndexScan(user1);
-            PhysicalIndexScan userScan2 = createIndexScan(user2);
+            PhysicalFilter user = createFilter("username", Operator.EQ, "john_doe");
+            PhysicalIndexScan userScan = createIndexScan(user);
 
             // Create age range that can be consolidated
             PhysicalFilter ageGte = createFilter("age", Operator.GTE, 18);
@@ -242,15 +233,14 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
             PhysicalFilter followerCount = createFilter("followers", Operator.GT, 1000);
             PhysicalFilter bio = createFilter("bio", Operator.NE, "");
 
-            // Build nested structure with redundancy and suboptimal ordering
-            PhysicalOr userOr = createOr(userScan1, userScan2); // Redundant OR
-            PhysicalAnd ageAnd = createAnd(ageGteScan, ageLteScan, ageGtScan); // Range to consolidate
+            // Build nested structure with suboptimal ordering
+            PhysicalAnd ageAnd = createAnd(ageGteScan, ageLteScan, ageGtScan); // Range conditions
 
             // Create top-level AND with poor ordering (non-indexed first)
             PhysicalAnd topLevel = createAnd(
                     followerCount,    // Non-indexed (least selective)
                     bio,              // Non-indexed
-                    userOr,           // Redundant structure
+                    userScan,         // Indexed EQ
                     ageAnd,           // Range conditions
                     countryScan,      // Indexed EQ
                     verifiedScan      // Indexed EQ
@@ -261,13 +251,8 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
             // Verify comprehensive optimizations
             assertNotNull(optimized);
 
-            // Should eliminate redundancy in username OR
-            int usernameCount = countFieldConditions(optimized, "username");
-            assertEquals(1, usernameCount, "Should eliminate redundant username conditions");
-
-            // Should consolidate age ranges (but may keep them as separate nodes in AND)
-            // The optimizer consolidates ranges into a PhysicalRangeScan or keeps them separate
-            // Either way is valid as long as redundancy is eliminated
+            // The optimizer consolidates the age conditions into a PhysicalRangeScan or keeps
+            // them as separate nodes in AND
             int rangeScanCount = countNodeType(optimized, PhysicalRangeScan.class);
             int ageConditions = countFieldConditions(optimized, "age");
             assertTrue(rangeScanCount > 0 || ageConditions <= 3,
@@ -314,27 +299,19 @@ public class OptimizerCombinedRulesIntegrationTest extends BaseOptimizerTest {
             // Create OR with poor ordering (most selective first)
             PhysicalOr priorityOr = createOr(highScan, medScan, anyScan);
 
-            // Add redundant conditions in nested OR
             PhysicalFilter activeStatus = createFilter("status", Operator.EQ, "active");
-            PhysicalFilter activeStatus2 = createFilter("status", Operator.EQ, "active"); // Duplicate
-            PhysicalIndexScan activeScan1 = createIndexScan(activeStatus);
-            PhysicalIndexScan activeScan2 = createIndexScan(activeStatus2);
-            PhysicalOr statusOr = createOr(activeScan1, activeScan2);
+            PhysicalIndexScan activeScan = createIndexScan(activeStatus);
 
             // Combine with AND
             PhysicalFilter typeFilter = createFilter("type", Operator.EQ, "urgent");
             PhysicalIndexScan typeScan = createIndexScan(typeFilter);
 
-            PhysicalAnd topLevel = createAnd(priorityOr, statusOr, typeScan);
+            PhysicalAnd topLevel = createAnd(priorityOr, activeScan, typeScan);
 
             PhysicalNode optimized = optimize(topLevel);
 
             // Verify optimizations
             assertNotNull(optimized);
-
-            // Should eliminate redundant status conditions
-            int statusCount = countFieldConditions(optimized, "status");
-            assertEquals(1, statusCount, "Should eliminate redundant status conditions in OR");
 
             // For OR operations, verify ordering (least to most selective)
             verifyOrSelectivityOrdering(optimized);

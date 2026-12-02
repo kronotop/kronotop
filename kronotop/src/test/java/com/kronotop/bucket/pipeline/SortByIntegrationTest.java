@@ -814,6 +814,55 @@ class SortByIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldSortByWithInWhenCachedPlanGetsOtherValues() {
+        // Behavior: A single-field index on age and the plan cache on. The query age $in [10, 20]
+        // with SORTBY age ASC runs first and its plan is cached. The query age $in [50, 30] with
+        // the same SORTBY has the same shape, so it uses the cached plan. It returns the document
+        // with age 30 before the document with age 50.
+        final String BUCKET = "test-sortby-in-cached-plan";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'name': 'Alice', 'age': 10}",
+                "{'name': 'Bob', 'age': 20}",
+                "{'name': 'Charlie', 'age': 30}",
+                "{'name': 'Diana', 'age': 40}",
+                "{'name': 'Eve', 'age': 50}");
+        List<SortField> ageAsc = List.of(new SortField("age", SortDirection.ASC));
+
+        List<String> firstResult = queryWithSortBy(metadata, "{'age': {'$in': [10, 20]}}", ageAsc, 10);
+        List<String> secondResult = queryWithSortBy(metadata, "{'age': {'$in': [50, 30]}}", ageAsc, 10);
+
+        assertEquals(List.of(
+                "{\"name\": \"Alice\", \"age\": 10}",
+                "{\"name\": \"Bob\", \"age\": 20}"
+        ), firstResult);
+        assertEquals(List.of(
+                "{\"name\": \"Charlie\", \"age\": 30}",
+                "{\"name\": \"Eve\", \"age\": 50}"
+        ), secondResult);
+    }
+
+    @Test
+    void shouldReturnEachDocumentOnceForRepeatedInValuesWithSortBy() {
+        // Behavior: A single-field index on age. The query age $in [5, 5] with SORTBY age ASC
+        // repeats one value. It returns the document with age 5 once, not twice.
+        final String BUCKET = "test-sortby-in-repeated-values";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'name': 'Alice', 'age': 5}",
+                "{'name': 'Bob', 'age': 7}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'age': {'$in': [5, 5]}}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of("{\"name\": \"Alice\", \"age\": 5}"), actualResult);
+    }
+
+    @Test
     void shouldSortByWithInDescending() {
         // Behavior: $in with SORTBY DESC on the same indexed field produces globally sorted
         // results in descending order.
@@ -1187,6 +1236,87 @@ class SortByIntegrationTest extends BasePipelineTest {
         assertEquals(List.of(
                 "{\"age\": 10, \"city\": \"y\"}",
                 "{\"age\": 30, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByIdWhenQueryIsNor() {
+        // Behavior: No index besides _id. A query with $nor of (city = 'x') and SORTBY _id ASC
+        // is accepted and returns the documents that are not in city 'x', in insertion order.
+        final String BUCKET = "test-sortby-id-with-nor";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);
+        insertJson(BUCKET,
+                "{'name': 'a', 'city': 'y'}",
+                "{'name': 'b', 'city': 'x'}",
+                "{'name': 'c', 'city': 'y'}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'$nor': [{'city': 'x'}]}",
+                List.of(new SortField("_id", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"name\": \"a\", \"city\": \"y\"}",
+                "{\"name\": \"c\", \"city\": \"y\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldAcceptSortByWhenQueryMatchesNothing() {
+        // Behavior: A single-field index on age. A query with tags $in [] matches nothing, so
+        // with SORTBY age ASC it is accepted and has a null plan instead of a SORTBY error.
+        final String BUCKET = "test-sortby-with-empty-in";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+
+        PlanWithParams planWithParams = createPlanWithSortBy(metadata, "{'tags': {'$in': []}}",
+                List.of(new SortField("age", SortDirection.ASC)));
+
+        assertNull(planWithParams.plan());
+    }
+
+    @Test
+    void shouldSortByFieldWhenTwoIndexedEqFiltersIntersect() {
+        // Behavior: Single-field indexes on name and on age. A query with name = 'john',
+        // age = 25 and SORTBY age ASC is accepted and returns the matching document.
+        final String BUCKET = "test-sortby-with-index-intersection";
+
+        SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name-idx", "name", BsonType.STRING, false);
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, nameIndex, ageIndex);
+        insertJson(BUCKET,
+                "{'name': 'john', 'age': 30}",
+                "{'name': 'john', 'age': 25}",
+                "{'name': 'mary', 'age': 25}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'name': 'john', 'age': 25}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of("{\"name\": \"john\", \"age\": 25}"), actualResult);
+    }
+
+    @Test
+    void shouldSortByArrayFieldWhenElemMatchUsesItsMultiKeyIndex() {
+        // Behavior: A multi-key index on scores. Four documents whose scores arrays hold one
+        // element each: 9, 6, 3 and 7. A query with scores $elemMatch > 5 and SORTBY scores ASC
+        // is accepted and returns the documents with 6, 7 and 9, in that order.
+        final String BUCKET = "test-sortby-elemmatch-multikey";
+
+        SingleFieldIndexDefinition scoresIndex = TestIndexDefinitions.singleField("scores-idx", "scores", BsonType.INT32, true);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, scoresIndex);
+        insertJson(BUCKET,
+                "{'scores': [9]}",
+                "{'scores': [6]}",
+                "{'scores': [3]}",
+                "{'scores': [7]}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'scores': {'$elemMatch': {'$gt': 5}}}",
+                List.of(new SortField("scores", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"scores\": [6]}",
+                "{\"scores\": [7]}",
+                "{\"scores\": [9]}"
         ), actualResult);
     }
 

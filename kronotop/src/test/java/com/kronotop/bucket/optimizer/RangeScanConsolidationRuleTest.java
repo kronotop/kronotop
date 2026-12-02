@@ -87,8 +87,12 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
         }
 
         @Test
-        @DisplayName("Should consolidate multiple range conditions")
-        void shouldConsolidateMultipleRangeConditions() {
+        @DisplayName("Should keep every range condition when a side has two bounds")
+        void shouldKeepRangeConditionsWhenSideHasTwoBounds() {
+            // Behavior: An index on price. An AND of two lower bounds and two upper bounds on
+            // price is not turned into a range scan. The plan stays an AND of four index scans,
+            // so no bound is dropped.
+
             // Create index for price field
             createIndex(TestIndexDefinitions.singleField(
                     "price-index", "price", BsonType.DOUBLE
@@ -103,15 +107,11 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
                     "] }";
             PhysicalNode optimized = planAndOptimize(query);
 
-            // Should consolidate to most restrictive bounds: price >= 10.0 AND price <= 99.0
-            assertInstanceOf(PhysicalRangeScan.class, optimized);
-            PhysicalRangeScan rangeScan = (PhysicalRangeScan) optimized;
-
-            assertEquals("price", rangeScan.selector());
-            assertEquals(10.0, extractValue(rangeScan.lowerBound())); // Most restrictive lower
-            assertEquals(99.0, extractValue(rangeScan.upperBound())); // Most restrictive upper
-            assertTrue(rangeScan.includeLower()); // GTE
-            assertTrue(rangeScan.includeUpper()); // LTE
+            PhysicalAnd and = assertInstanceOf(PhysicalAnd.class, optimized);
+            assertEquals(4, and.children().size());
+            for (PhysicalNode child : and.children()) {
+                assertInstanceOf(PhysicalIndexScan.class, child);
+            }
         }
     }
 
@@ -235,53 +235,6 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
             assertInstanceOf(PhysicalIndexScan.class, optimized);
         }
 
-        @Test
-        @DisplayName("Should consolidate overlapping lower bound conditions to most restrictive")
-        void shouldConsolidateOverlappingLowerBoundConditions() {
-            // Create index
-            createIndex(TestIndexDefinitions.singleField(
-                    "age-index", "age", BsonType.INT32
-                    , false));
-
-            // Test: AND(age >= 18, age > 21) - should consolidate to age > 21 (most restrictive)
-            String query = "{ $and: [{ \"age\": { $gte: 18 } }, { \"age\": { $gt: 21 } }] }";
-            PhysicalNode optimized = planAndOptimize(query);
-
-            // Should consolidate to single index scan with most restrictive condition (age > 21)
-            // Since both are lower bounds only, consolidation should occur but remain as index scan
-            assertInstanceOf(PhysicalIndexScan.class, optimized);
-            PhysicalIndexScan indexScan = (PhysicalIndexScan) optimized;
-
-            // Verify the condition is the most restrictive one (age > 21)
-            PhysicalFilter filter = (PhysicalFilter) indexScan.node();
-            assertEquals("age", filter.selector());
-            assertEquals(Operator.GT, filter.op());
-            assertEquals(21, extractValue(filter.operand()));
-        }
-
-        @Test
-        @DisplayName("Should consolidate overlapping upper bound conditions to most restrictive")
-        void shouldConsolidateOverlappingUpperBoundConditions() {
-            // Create index
-            createIndex(TestIndexDefinitions.singleField(
-                    "age-index", "age", BsonType.INT32
-                    , false));
-
-            // Test: AND(age < 65, age <= 50) - should consolidate to age <= 50 (most restrictive)
-            String query = "{ $and: [{ \"age\": { $lt: 65 } }, { \"age\": { $lte: 50 } }] }";
-            PhysicalNode optimized = planAndOptimize(query);
-
-            // Should consolidate to single index scan with most restrictive condition (age <= 50)
-            // Since both are upper bounds only, consolidation should occur but remain as index scan
-            assertInstanceOf(PhysicalIndexScan.class, optimized);
-            PhysicalIndexScan indexScan = (PhysicalIndexScan) optimized;
-
-            // Verify the condition is the most restrictive one (age <= 50)
-            PhysicalFilter filter = (PhysicalFilter) indexScan.node();
-            assertEquals("age", filter.selector());
-            assertEquals(Operator.LTE, filter.op());
-            assertEquals(50, extractValue(filter.operand()));
-        }
     }
 
     @Nested
@@ -357,12 +310,12 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
                     "price-index", "price", BsonType.DOUBLE
                     , false));
 
-            // Test: AND(price >= 10, price < 100, price > 5, price <= 95)
+            // Behavior: An index on price. For price >= 10 and price < 100, the plan without
+            // optimization has two index scans. The optimized plan has no index scan and one
+            // range scan.
             String query = "{ $and: [" +
                     "{ \"price\": { $gte: 10.0 } }, " +
-                    "{ \"price\": { $lt: 100.0 } }, " +
-                    "{ \"price\": { $gt: 5.0 } }, " +
-                    "{ \"price\": { $lte: 95.0 } }" +
+                    "{ \"price\": { $lt: 100.0 } }" +
                     "] }";
 
             PhysicalNode unoptimized = planWithoutOptimization(query);
@@ -372,7 +325,7 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
             int unoptimizedIndexScans = countNodeType(unoptimized, PhysicalIndexScan.class);
             int optimizedIndexScans = countNodeType(optimized, PhysicalIndexScan.class);
 
-            // Should reduce from 4 index scans to 0 (replaced by 1 range scan)
+            // Should reduce from 2 index scans to 0 (replaced by 1 range scan)
             assertEquals(2, unoptimizedIndexScans);
             assertEquals(0, optimizedIndexScans);
 

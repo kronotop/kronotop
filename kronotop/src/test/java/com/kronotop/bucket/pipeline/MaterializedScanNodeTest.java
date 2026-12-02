@@ -278,14 +278,14 @@ class MaterializedScanNodeTest extends BasePipelineTest {
     }
 
     @Test
-    void shouldReturnNullForContradictoryFilter() {
-        // Behavior: Contradictory filter causes MaterializedPlanBuilder.build() to return null.
-        final String BUCKET = "mat-scan-contradictory";
+    void shouldReturnNullForFilterThatMatchesNothing() {
+        // Behavior: MaterializedPlanBuilder.build() returns null for the filter tags $in [],
+        // which matches no document.
+        final String BUCKET = "mat-scan-matches-nothing";
         BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET);
 
         CandidateSupplier supplier = List::of;
-        MaterializedPlan plan = buildMaterializedPlan(
-                metadata, "{'$and': [{'age': {'$eq': 5}}, {'age': {'$eq': 10}}]}", supplier);
+        MaterializedPlan plan = buildMaterializedPlan(metadata, "{'tags': {'$in': []}}", supplier);
         assertNull(plan);
     }
 

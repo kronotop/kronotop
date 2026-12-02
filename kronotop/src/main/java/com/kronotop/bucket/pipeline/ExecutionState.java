@@ -19,6 +19,7 @@ package com.kronotop.bucket.pipeline;
 import org.bson.types.ObjectId;
 import org.roaringbitmap.longlong.Roaring64Bitmap;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,7 +32,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * last read index key), how many results the node may still produce (limit), whether the
  * underlying data source is fully consumed (exhausted flag), and which documents were already
  * returned (for deduplication across pages). A union node also saves the checkpoints of its
- * children before execution, so it can rewind a child that produced too many entries.
+ * children before execution, so it can rewind a child that produced too many entries. An ordered
+ * concat node keeps the order of its children for the query.
  *
  * @see QueryContext#getOrCreateExecutionState(int)
  */
@@ -43,6 +45,7 @@ public class ExecutionState {
     private volatile Roaring64Bitmap returnedHandles;
     private volatile Set<ObjectId> returnedObjectIds;
     private volatile Map<Integer, SavedCursorCheckpoint> savedChildCheckpoints;
+    private volatile List<PipelineNode> orderedChildren;
     private volatile boolean scanReversed;
 
     public byte[] getResumeKey() {
@@ -99,6 +102,14 @@ public class ExecutionState {
 
     public void setSavedChildCheckpoints(Map<Integer, SavedCursorCheckpoint> savedChildCheckpoints) {
         this.savedChildCheckpoints = savedChildCheckpoints;
+    }
+
+    public List<PipelineNode> getOrderedChildren() {
+        return orderedChildren;
+    }
+
+    public void setOrderedChildren(List<PipelineNode> orderedChildren) {
+        this.orderedChildren = orderedChildren;
     }
 
     public boolean isScanReversed() {

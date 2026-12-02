@@ -306,6 +306,61 @@ class ElemMatchNodeWithIndexScanTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldMatchElemMatchWithInAndSecondConditionOnDocumentArray() {
+        // Behavior: A multi-key index on items.status. Two documents: items holds
+        // (status 'a', qty 10), and items holds (status 'b', qty 1). A query with items $elemMatch
+        // status $in ['a', 'b'] and qty > 5 returns only the first document.
+
+        final String TEST_BUCKET_NAME = "test-bucket-elemmatch-in-and-second-condition";
+
+        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-index", "items.status", BsonType.STRING, true);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, statusIndex);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order1', 'items': [{'status': 'a', 'qty': 10}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order2', 'items': [{'status': 'b', 'qty': 1}]}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata,
+                "{'items': {'$elemMatch': {'status': {'$in': ['a', 'b']}, 'qty': {'$gt': 5}}}}");
+
+        assertEquals(List.of("{\"name\": \"Order1\", \"items\": [{\"status\": \"a\", \"qty\": 10}]}"), actualResult);
+    }
+
+    @Test
+    void shouldKeepElemMatchFilterInsideOrWithNestedAnd() {
+        // Behavior: A multi-key index on items.status. A $or of (items $elemMatch status $in
+        // ['a', 'b'] and qty > 5) and (city = 'x' and name = 'Order2') returns Order1, which
+        // matches the $elemMatch, and Order2, which matches the second branch. Order3 has a
+        // matching status but a low qty, and Order4 has another status, so they are not returned.
+
+        final String TEST_BUCKET_NAME = "test-bucket-elemmatch-in-inside-or";
+
+        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-index", "items.status", BsonType.STRING, true);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, statusIndex);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order1', 'city': 'y', 'items': [{'status': 'a', 'qty': 10}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order2', 'city': 'x', 'items': [{'status': 'b', 'qty': 1}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order3', 'city': 'y', 'items': [{'status': 'b', 'qty': 1}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order4', 'city': 'y', 'items': [{'status': 'c', 'qty': 50}]}")
+        ));
+
+        String query = "{'$or': [{'items': {'$elemMatch': {'status': {'$in': ['a', 'b']}, 'qty': {'$gt': 5}}}}, " +
+                "{'city': 'x', 'name': 'Order2'}]}";
+        PlanWithParams planWithParams = createPlanWithParams(metadata, query);
+        QueryOptions options = QueryOptions.builder().build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
+
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+
+            assertEquals(2, results.size());
+            assertEquals(Set.of("Order1", "Order2"), extractNamesFromResults(results));
+        }
+    }
+
+    @Test
     void shouldHandleElemMatchWithMultipleIndexes() {
         // Behavior: When both regular and multi-key indexes exist, the planner prefers the
         // regular index (more selective) over multi-key for the primary scan.

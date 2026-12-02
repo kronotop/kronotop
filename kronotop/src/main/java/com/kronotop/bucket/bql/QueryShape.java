@@ -37,6 +37,9 @@ import java.util.List;
  */
 public final class QueryShape extends BaseShapeHash {
 
+    // Added to the shape hash of a filter plan to keep it apart from the plan of the same query
+    private static final int FILTER_PLAN = 0x46494C54;
+
     private QueryShape() {
     }
 
@@ -70,6 +73,18 @@ public final class QueryShape extends BaseShapeHash {
         return shapeHash;
     }
 
+    /**
+     * Computes the shape hash of a filter plan, which uses no bucket index. It differs from the
+     * hash that {@link #compute(BqlExpr)} returns for the same expression, so the two plans have
+     * separate plan cache entries.
+     *
+     * @param expr the BQL expression to compute the shape for
+     * @return the shape hash
+     */
+    public static long computeFilter(BqlExpr expr) {
+        return 31 * compute(expr) + FILTER_PLAN;
+    }
+
     private static long computeExpr(BqlExpr expr, long hash) {
         return switch (expr) {
             case BqlEq(String selector, BqlValue value) -> hashComparison(hash, OP_EQ, selector, value);
@@ -90,7 +105,7 @@ public final class QueryShape extends BaseShapeHash {
 
             case BqlAll(String selector, List<BqlValue> values) -> hashArrayOp(hash, OP_ALL, selector, values);
 
-            case BqlSize(String selector, int ignored) -> {
+            case BqlSize(String selector, Int32Val ignored) -> {
                 long h = mix(hash, OP_SIZE);
                 h = mixString(h, selector);
                 h = mix(h, TYPE_INT32);

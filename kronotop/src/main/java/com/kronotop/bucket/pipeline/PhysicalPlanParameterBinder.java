@@ -128,7 +128,15 @@ public final class PhysicalPlanParameterBinder {
     }
 
     /**
-     * Finds the index of a value in the parameters list.
+     * Finds the index of a value in the parameters list. The plan and the parameter list hold the
+     * same value objects, so the value is found by identity, not by equality.
+     * <p>
+     * Example: {@code {a: 5, b: 5}} has the parameters {@code [5, 5]}.
+     * <ul>
+     *   <li>By identity: a binds to index 0 and b to index 1. Works.</li>
+     *   <li>By equality: a and b both bind to index 0. Fails when the cached plan runs
+     *       {@code {a: 1, b: 2}}, because b is then compared with 1.</li>
+     * </ul>
      *
      * @param parameters the list of extracted parameters
      * @param value      the value to find
@@ -137,7 +145,7 @@ public final class PhysicalPlanParameterBinder {
      */
     private static int findParameterIndex(List<BqlValue> parameters, BqlValue value) {
         for (int i = 0; i < parameters.size(); i++) {
-            if (parameters.get(i).equals(value)) {
+            if (parameters.get(i) == value) {
                 return i;
             }
         }

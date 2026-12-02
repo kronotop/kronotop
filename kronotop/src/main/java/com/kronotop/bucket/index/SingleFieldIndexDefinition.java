@@ -139,6 +139,20 @@ public record SingleFieldIndexDefinition(long id,
                 nullPosition, multiKey, status, collation, unique);
     }
 
+    /**
+     * Returns true if a query with the given collation can use this index. Only a STRING index
+     * depends on the collation.
+     *
+     * @param queryCollation the collation of the query, or null if the query sets none
+     * @return true if the index order matches the query collation
+     */
+    public boolean supportsCollation(Collation queryCollation) {
+        if (queryCollation == null || bsonType != BsonType.STRING) {
+            return true;
+        }
+        return queryCollation.equals(collation);
+    }
+
     @Override
     @Nonnull
     public String toString() {

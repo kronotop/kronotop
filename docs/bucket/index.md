@@ -103,12 +103,11 @@ Queries pass through a multi-stage pipeline before execution:
 
 1. **Parser** - Parses the BQL filter string into an abstract syntax tree (`BqlParser`).
 2. **Logical Planner** - Converts the AST into a logical plan and applies optimization transforms: flattening
-   nested AND/OR nodes, eliminating double negation, detecting contradictions, removing tautologies, folding constants,
-   and pruning redundant conditions.
+   nested AND/OR nodes, eliminating double negation, and folding constants.
 3. **Physical Planner** - Converts the logical plan into a physical plan by selecting scan strategies (index scan, range
    scan, or full scan) based on available indexes.
-4. **Optimizer** - Applies rule-based optimization passes: eliminating redundant scans, consolidating adjacent range
-   scans, introducing index intersections, and ordering scans by selectivity.
+4. **Optimizer** - Applies rule-based optimization passes: consolidating adjacent range scans, introducing index
+   intersections, and ordering scans by selectivity.
 5. **Executor** - Executes the physical plan against indexes and the volume layer, applying any residual predicates that
    could not be pushed into index scans.
 

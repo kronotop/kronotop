@@ -623,6 +623,24 @@ class InOperatorIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldReturnEachDocumentOnceForIdenticalOrBranches() {
+        // Behavior: A single-field index on age. The query $or of (age = 5) and (age = 5) has
+        // two identical branches. It returns the document with age 5 once, not twice.
+        final String TEST_BUCKET_NAME = "test-bucket-identical-or-branches";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-index", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, ageIndex);
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 5}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Bob', 'age': 7}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata, "{'$or': [{'age': 5}, {'age': 5}]}");
+
+        assertEquals(List.of("{\"name\": \"Alice\", \"age\": 5}"), actualResult);
+    }
+
+    @Test
     void shouldHandleDuplicateValuesInList() {
         final String TEST_BUCKET_NAME = "test-bucket-duplicate-values-in";
 

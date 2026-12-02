@@ -23,14 +23,13 @@ import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.bql.ast.BqlValue;
-import com.kronotop.bucket.planner.physical.PlannerContext;
 
 import java.util.List;
 
 /**
  * Builds a {@link MaterializedScanNode} from a {@link CandidateSupplier} and a BQL filter.
- * Converts the filter to a residual predicate and wraps the supplier into a scan node
- * compatible with the standard pipeline executor.
+ * Plans the filter as a filter plan and wraps the supplier into a scan node compatible with the
+ * standard pipeline executor.
  */
 public class MaterializedPlanBuilder {
     /**
@@ -54,23 +53,18 @@ public class MaterializedPlanBuilder {
             boolean planCacheEnabled,
             long planCacheMaxTtl) {
 
-        // Parse and plan the BQL filter through the normal pipeline
+        // Plan the BQL filter as a filter plan, which uses no bucket index
         BqlExpr expr = BqlParser.parse(filterBytes);
         List<BqlValue> parameters = ParameterExtractor.extract(expr);
-        PipelineNode pipelineNode = planner.plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl);
+        FullScanNode filterPlan = planner.planFilter(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl);
 
-        if (pipelineNode == null) {
+        if (filterPlan == null) {
             // Contradictory filter
             return null;
         }
 
-        // Convert the pipeline node to a residual predicate
-        PlannerContext plannerCtx = new PlannerContext(metadata);
-        ResidualPredicateNode predicate = PipelineRewriter.transformNodeToResidualPredicate(plannerCtx, pipelineNode);
-
-        // Create the MaterializedScanNode
-        int nodeId = plannerCtx.nextId();
-        MaterializedScanNode scanNode = new MaterializedScanNode(nodeId, supplier, predicate);
+        // The candidates come from the supplier, so only the filter of the plan is used
+        MaterializedScanNode scanNode = new MaterializedScanNode(filterPlan.id(), supplier, filterPlan.predicate());
         return new MaterializedPlan(scanNode, parameters);
     }
 }

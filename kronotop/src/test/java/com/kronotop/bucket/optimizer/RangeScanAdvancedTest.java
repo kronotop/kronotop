@@ -125,17 +125,15 @@ class RangeScanAdvancedTest extends BaseOptimizerTest {
                 , false);
         createIndexes(ageIndex, nameIndex);
 
-        // Complex query: AND(age >= 18, age <= 65, name = "john", name = "john")
+        // Behavior: Indexes on age and name. The query age >= 18, age <= 65, name = 'john'
+        // becomes an AND of one range scan on age and one index scan on name.
         String query = "{ $and: [" +
                 "{ \"age\": { $gte: 18 } }, " +
                 "{ \"age\": { $lte: 65 } }, " +
-                "{ \"name\": \"john\" }, " +
                 "{ \"name\": \"john\" }" +
                 "] }";
         PhysicalNode optimized = planAndOptimize(query);
 
-        // Should apply both RangeScanConsolidation and RedundantElimination rules
-        // Expected: AND with RangeScan and single IndexScan for name
         assertInstanceOf(PhysicalAnd.class, optimized);
         PhysicalAnd result = (PhysicalAnd) optimized;
         assertEquals(2, result.children().size());

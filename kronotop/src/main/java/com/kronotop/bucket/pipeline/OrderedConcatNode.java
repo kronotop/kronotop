@@ -16,13 +16,25 @@
 
 package com.kronotop.bucket.pipeline;
 
+import com.apple.foundationdb.tuple.ByteArrayUtil;
+import com.kronotop.bucket.BSONUtil;
+import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.CollatorCache;
+import com.kronotop.bucket.TypeBracketComparator;
+import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.bql.ast.StringVal;
+import com.kronotop.bucket.index.IndexDefinition;
+import com.kronotop.bucket.index.IndexMaintainer;
+
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
- * Executes child scan nodes sequentially in a fixed order, exhausting one child
- * before moving to the next. Used by {@code $in + SORTBY} on the same indexed field:
- * children are EQ scans sorted by value, producing globally sorted results without
- * scanning the entire index.
+ * Executes child scan nodes sequentially, exhausting one child before moving to the next. Used
+ * by {@code $in + SORTBY} on the same indexed field: children are EQ scans on that field. They
+ * run in the order of the values of the running query, producing globally sorted results
+ * without scanning the entire index.
  */
 public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNode {
 
@@ -30,8 +42,66 @@ public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNod
         super(id, children);
     }
 
+    /**
+     * Returns the children in the order they run for this query. The order comes from the
+     * parameters of the query, so a cached plan sorts again for each new set of values. It is
+     * computed once and kept in the execution state of this node.
+     */
     List<PipelineNode> getOrderedChildren(QueryContext ctx) {
-        return ctx.options().isReverse() ? children().reversed() : children();
+        ExecutionState state = ctx.getOrCreateExecutionState(id());
+        List<PipelineNode> orderedChildren = state.getOrderedChildren();
+        if (orderedChildren == null) {
+            orderedChildren = sortByScanValue(ctx);
+            state.setOrderedChildren(orderedChildren);
+        }
+        return orderedChildren;
+    }
+
+    // Sorts the children by the value each one scans, descending if the query reads in reverse.
+    // A child that scans the same value as the child before it is left out, so a repeated value
+    // such as $in: [5, 5] does not return its documents twice.
+    private List<PipelineNode> sortByScanValue(QueryContext ctx) {
+        Comparator<PipelineNode> byScanValue = scanValueComparator(ctx);
+        List<PipelineNode> sorted = new ArrayList<>(children());
+        sorted.sort(byScanValue);
+
+        List<PipelineNode> distinct = new ArrayList<>(sorted.size());
+        for (PipelineNode child : sorted) {
+            if (distinct.isEmpty() || byScanValue.compare(distinct.getLast(), child) != 0) {
+                distinct.add(child);
+            }
+        }
+        return ctx.options().isReverse() ? distinct.reversed() : distinct;
+    }
+
+    // Returns a comparator that orders the children as the index orders the values they scan.
+    // Every child scans the same index, so the collation of the first child applies to all.
+    private Comparator<PipelineNode> scanValueComparator(QueryContext ctx) {
+        List<BqlValue> parameters = ctx.getParameters();
+        IndexDefinition index = ((IndexScanNode) children().getFirst()).getIndexDefinition();
+        Collation collation = IndexMaintainer.resolveCollation(index, ctx.metadata());
+        return (a, b) -> compareScanValues(ctx, collation, scanValue(a, parameters), scanValue(b, parameters));
+    }
+
+    private static BqlValue scanValue(PipelineNode child, List<BqlValue> parameters) {
+        return ((IndexScanNode) child).predicate().operand().resolve(parameters);
+    }
+
+    // Compares two values as the index does. An index with a collation stores the collation key
+    // of a string, so two strings are compared by their keys.
+    //   'a' and 'B' with a case-insensitive collation:
+    //   - by collation key: 'a' comes before 'B'. Works, this is the order of the index.
+    //   - as plain strings: 'B' (0x42) comes before 'a' (0x61). Fails.
+    private static int compareScanValues(QueryContext ctx, Collation collation, BqlValue a, BqlValue b) {
+        if (collation != null && a instanceof StringVal(String strA) && b instanceof StringVal(String strB)) {
+            CollatorCache collatorCache = ctx.env().collatorCache();
+            return ByteArrayUtil.compareUnsigned(
+                    (byte[]) IndexMaintainer.applyCollation(strA, collation, collatorCache),
+                    (byte[]) IndexMaintainer.applyCollation(strB, collation, collatorCache));
+        }
+        return TypeBracketComparator.INSTANCE.compare(
+                BSONUtil.bqlValueToBsonValue(a),
+                BSONUtil.bqlValueToBsonValue(b));
     }
 
     @Override
@@ -55,7 +125,7 @@ public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNod
         ExecutionState activeState = ctx.getOrCreateExecutionState(activeChild.id());
         if (activeState.isExhausted()) {
             boolean allDone = true;
-            for (PipelineNode child : children()) {
+            for (PipelineNode child : getOrderedChildren(ctx)) {
                 if (!ctx.getOrCreateExecutionState(child.id()).isExhausted()) {
                     allDone = false;
                     break;

@@ -98,6 +98,44 @@ class EqOperatorIntegrationTest extends BasePipelineTest {
         assertEquals(expectedResult, actualResult);
     }
 
+    private List<String> queryTwoValuesOnTags(String bucket, boolean multiKeyIndex) {
+        BucketMetadata metadata;
+        if (multiKeyIndex) {
+            SingleFieldIndexDefinition tagsIndex = TestIndexDefinitions.singleField("tags-index", "tags", BsonType.INT32, true);
+            metadata = createIndexesAndLoadBucketMetadata(bucket, tagsIndex);
+        } else {
+            metadata = createIndexesAndLoadBucketMetadata(bucket);
+        }
+
+        insertDocumentsAndGetObjectIds(bucket, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'tags': [5, 7]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Bob', 'tags': [5, 9]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Carol', 'tags': 5}")
+        ));
+
+        return runQueryOnBucket(metadata, "{'$and': [{'tags': 5}, {'tags': 7}]}");
+    }
+
+    @Test
+    void shouldMatchArrayHoldingBothValuesForTwoEqOnSameField() {
+        // Behavior: Without an index, the query tags = 5 and tags = 7 returns the document whose
+        // tags array holds both 5 and 7. It does not return the document with tags [5, 9] or the
+        // document whose tags is the single value 5.
+        List<String> actualResult = queryTwoValuesOnTags("test-bucket-eq-two-values-array-fullscan", false);
+
+        assertEquals(List.of("{\"name\": \"Alice\", \"tags\": [5, 7]}"), actualResult);
+    }
+
+    @Test
+    void shouldMatchArrayHoldingBothValuesForTwoEqOnSameFieldViaMultiKeyIndex() {
+        // Behavior: With a multi-key index on tags, the query tags = 5 and tags = 7 returns the
+        // document whose tags array holds both 5 and 7. It does not return the document with
+        // tags [5, 9] or the document whose tags is the single value 5.
+        List<String> actualResult = queryTwoValuesOnTags("test-bucket-eq-two-values-array-multikey", true);
+
+        assertEquals(List.of("{\"name\": \"Alice\", \"tags\": [5, 7]}"), actualResult);
+    }
+
     @Test
     void shouldHandleFullScanNodeWithNullValuesEq() {
         final String TEST_BUCKET_NAME = "test-bucket-fullscan-null-eq";

@@ -27,6 +27,9 @@ import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.optimizer.Optimizer;
+import com.kronotop.bucket.pipeline.PipelineNode;
+import com.kronotop.bucket.pipeline.PipelineRewriter;
+import com.kronotop.bucket.pipeline.SortOrderValidator;
 import com.kronotop.bucket.planner.logical.LogicalNode;
 import org.bson.BsonType;
 import org.junit.jupiter.api.Test;
@@ -55,7 +58,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         }
         PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
         PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
-        PhysicalPlanValidator.validate(context, optimizedPlan);
+        PipelineNode pipelinePlan = PipelineRewriter.rewrite(context, optimizedPlan);
+        SortOrderValidator.validate(context, optimizedPlan, pipelinePlan);
     }
 
     void planAndValidate(String bqlQuery, String sortByField) {
@@ -72,7 +76,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         context.setSortBy(sortBy);
         PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
         PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
-        PhysicalPlanValidator.validate(context, optimizedPlan);
+        PipelineNode pipelinePlan = PipelineRewriter.rewrite(context, optimizedPlan);
+        SortOrderValidator.validate(context, optimizedPlan, pipelinePlan);
     }
 
     void createCompoundIndex(CompoundIndexDefinition definition) {

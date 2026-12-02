@@ -46,6 +46,13 @@ class PhysicalPlanParameterBinderTest {
         return new PhysicalFilter(nextId(), selector, op, operand);
     }
 
+    // Returns the extracted parameter that equals the value. The binder finds a value by
+    // identity, so a filter built by hand must hold the parameter object itself.
+    @SuppressWarnings("unchecked")
+    private static <T extends BqlValue> T parameter(List<BqlValue> parameters, T value) {
+        return (T) parameters.get(parameters.indexOf(value));
+    }
+
     private void assertBindingCount(Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings,
                                     int nodeId, int expected) {
         assertTrue(bindings.containsKey(nodeId), "Bindings should contain node " + nodeId);
@@ -916,9 +923,9 @@ class PhysicalPlanParameterBinderTest {
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
         // Find values by their actual content to build filters
-        Int32Val v1 = new Int32Val(1);
-        Int32Val v2 = new Int32Val(2);
-        Int32Val v3 = new Int32Val(3);
+        Int32Val v1 = parameter(extractedParams, new Int32Val(1));
+        Int32Val v2 = parameter(extractedParams, new Int32Val(2));
+        Int32Val v3 = parameter(extractedParams, new Int32Val(3));
         PhysicalFilter filterA = filter(Operator.EQ, "a", v1);
         PhysicalFilter filterB = filter(Operator.EQ, "b", v2);
         PhysicalFilter filterC = filter(Operator.EQ, "c", v3);
@@ -955,8 +962,8 @@ class PhysicalPlanParameterBinderTest {
         BqlExpr bqlExpr = BqlParser.parse(query);
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
-        Int32Val ageVal = new Int32Val(18);
-        Int32Val scoreVal = new Int32Val(100);
+        Int32Val ageVal = parameter(extractedParams, new Int32Val(18));
+        Int32Val scoreVal = parameter(extractedParams, new Int32Val(100));
         PhysicalFilter ageFilter = filter(Operator.GTE, "age", ageVal);
         PhysicalFilter scoreFilter = filter(Operator.LT, "score", scoreVal);
         PhysicalAnd and = new PhysicalAnd(nextId(), List.of(ageFilter, scoreFilter));
@@ -1513,8 +1520,8 @@ class PhysicalPlanParameterBinderTest {
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
         // Create physical plan with FullScan wrapped filters (typical for $elemMatch subplan)
-        StringVal categoryVal = new StringVal("electronics");
-        StringVal brandVal = new StringVal("acme");
+        StringVal categoryVal = parameter(extractedParams, new StringVal("electronics"));
+        StringVal brandVal = parameter(extractedParams, new StringVal("acme"));
         PhysicalFilter filterCategory = filter(Operator.EQ, "category", categoryVal);
         PhysicalFilter filterBrand = filter(Operator.EQ, "brand", brandVal);
         PhysicalFullScan fullScanCategory = new PhysicalFullScan(nextId(), filterCategory);
@@ -1563,8 +1570,8 @@ class PhysicalPlanParameterBinderTest {
         BqlExpr bqlExpr = BqlParser.parse(query);
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
-        StringVal categoryVal = new StringVal("electronics");
-        StringVal brandVal = new StringVal("acme");
+        StringVal categoryVal = parameter(extractedParams, new StringVal("electronics"));
+        StringVal brandVal = parameter(extractedParams, new StringVal("acme"));
         PhysicalFilter filterCategory = filter(Operator.EQ, "category", categoryVal);
         PhysicalFilter filterBrand = filter(Operator.EQ, "brand", brandVal);
         PhysicalFullScan fullScanCategory = new PhysicalFullScan(nextId(), filterCategory);
@@ -1609,8 +1616,8 @@ class PhysicalPlanParameterBinderTest {
         SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         SingleFieldIndexDefinition nameIndex = TestIndexDefinitions.singleField("name_idx", "name", BsonType.STRING, false);
 
-        Int32Val ageVal = new Int32Val(18);
-        StringVal nameVal = new StringVal("john");
+        Int32Val ageVal = parameter(extractedParams, new Int32Val(18));
+        StringVal nameVal = parameter(extractedParams, new StringVal("john"));
         PhysicalFilter filterAge = filter(Operator.GTE, "age", ageVal);
         PhysicalFilter filterName = filter(Operator.EQ, "name", nameVal);
         PhysicalIndexScan indexScanAge = new PhysicalIndexScan(nextId(), filterAge, ageIndex);
@@ -1650,8 +1657,8 @@ class PhysicalPlanParameterBinderTest {
         BqlExpr bqlExpr = BqlParser.parse(query);
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
-        Int32Val scoreVal = new Int32Val(80);
-        StringVal gradeVal = new StringVal("A");
+        Int32Val scoreVal = parameter(extractedParams, new Int32Val(80));
+        StringVal gradeVal = parameter(extractedParams, new StringVal("A"));
         PhysicalFilter filterScore = filter(Operator.GTE, "score", scoreVal);
         PhysicalFilter filterGrade = filter(Operator.EQ, "grade", gradeVal);
         PhysicalFullScan fullScanScore = new PhysicalFullScan(nextId(), filterScore);
@@ -1743,9 +1750,9 @@ class PhysicalPlanParameterBinderTest {
         BqlExpr bqlExpr = BqlParser.parse(query);
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
-        Int32Val vx = new Int32Val(1);
-        Int32Val vy = new Int32Val(2);
-        Int32Val vz = new Int32Val(3);
+        Int32Val vx = parameter(extractedParams, new Int32Val(1));
+        Int32Val vy = parameter(extractedParams, new Int32Val(2));
+        Int32Val vz = parameter(extractedParams, new Int32Val(3));
         PhysicalFilter filterX = filter(Operator.EQ, "x", vx);
         PhysicalFilter filterY = filter(Operator.EQ, "y", vy);
         PhysicalFilter filterZ = filter(Operator.EQ, "z", vz);

@@ -497,13 +497,15 @@ class LogicalPlanValidatorTest {
         }
 
         @Test
-        @DisplayName("Contradictory BQL query should be optimized to FALSE and validate successfully")
-        void shouldOptimizeContradictoryBqlQueryToFalse() {
+        @DisplayName("BQL query folded to FALSE should validate successfully")
+        void shouldValidatePlanFoldedToFalse() {
+            // Behavior: An AND of a filter and an empty $in, which matches nothing, is planned
+            // as LogicalFalse. That plan is valid and has no issues.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
                         { "status": "active" },
-                        { "status": "inactive" }
+                        { "tags": { "$in": [] } }
                       ]
                     }
                     """);
@@ -511,7 +513,6 @@ class LogicalPlanValidatorTest {
             LogicalNode plan = planner.plan(expr);
             ValidationResult result = planner.validate(plan);
 
-            // After optimization, contradictory conditions become LogicalFalse which is valid
             assertTrue(result.valid());
             assertFalse(result.hasErrors());
             assertTrue(result.issues().isEmpty());
@@ -519,18 +520,19 @@ class LogicalPlanValidatorTest {
         }
 
         @Test
-        @DisplayName("planAndValidate should succeed after optimization eliminates contradictions")
-        void shouldPlanAndValidateWithOptimizedPlan() {
+        @DisplayName("planAndValidate should succeed for a query folded to FALSE")
+        void shouldPlanAndValidatePlanFoldedToFalse() {
+            // Behavior: planAndValidate on an AND of a filter and an empty $in does not throw
+            // and returns LogicalFalse.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "$and": [
                         { "price": { "$gt": 100 } },
-                        { "price": { "$lt": 50 } }
+                        { "tags": { "$in": [] } }
                       ]
                     }
                     """);
 
-            // After optimization, contradiction becomes LogicalFalse which is valid
             assertDoesNotThrow(() -> {
                 LogicalNode plan = planner.planAndValidate(expr);
                 assertInstanceOf(LogicalFalse.class, plan);

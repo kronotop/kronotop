@@ -270,7 +270,7 @@ public class BqlParser {
                 if (reader.getCurrentBsonType() != BsonType.INT32) {
                     throw new BqlParseException("$size expects an integer");
                 }
-                yield new BqlSize(selector, reader.readInt32());
+                yield new BqlSize(selector, new Int32Val(reader.readInt32()));
             }
             case "$exists" -> {
                 boolean exists = switch (reader.getCurrentBsonType()) {
@@ -514,7 +514,8 @@ public class BqlParser {
             case BOOLEAN -> new BooleanVal(reader.readBoolean());
             case NULL -> {
                 reader.readNull();
-                yield NullVal.INSTANCE;
+                // One object for each literal: the plan binds a value to its parameter by identity
+                yield new NullVal();
             }
             case BINARY -> {
                 byte[] data = reader.readBinaryData().getData();

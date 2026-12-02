@@ -1447,9 +1447,13 @@ class PhysicalNodeShapeTest {
         List<BqlValue> extractedParams = ParameterExtractor.extract(bqlExpr);
 
         // Create a corresponding physical plan (manual construction since we don't have full planner context)
-        PhysicalFilter ageFilter = filter(Operator.GTE, "age", new Int32Val(18));
-        PhysicalFilter nameFilter = filter(Operator.EQ, "name", new StringVal("john"));
-        PhysicalFilter scoreFilter = filter(Operator.LT, "score", new Int32Val(100));
+        // The binder finds a value by identity, so the filters hold the extracted parameter objects
+        PhysicalFilter ageFilter = filter(Operator.GTE, "age",
+                extractedParams.get(extractedParams.indexOf(new Int32Val(18))));
+        PhysicalFilter nameFilter = filter(Operator.EQ, "name",
+                extractedParams.get(extractedParams.indexOf(new StringVal("john"))));
+        PhysicalFilter scoreFilter = filter(Operator.LT, "score",
+                extractedParams.get(extractedParams.indexOf(new Int32Val(100))));
 
         // Create AND with children in the original query order
         PhysicalAnd physicalAnd = new PhysicalAnd(nextId(), List.of(ageFilter, nameFilter, scoreFilter));

@@ -134,57 +134,43 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
         }
     }
 
+    /**
+     * Returns a range scan if the conditions are exactly one lower bound and one upper bound, or
+     * null otherwise.
+     * <p>
+     * Example with two lower bounds: {@code age > 5 AND age > 10 AND age < 20}.
+     * <ul>
+     *   <li>Keep all three conditions: works for every value.</li>
+     *   <li>Keep the tighter lower bound: fails. Which bound is tighter depends on the values, and
+     *       a cached plan runs again with other values.</li>
+     * </ul>
+     */
     private PhysicalNode consolidateRangeConditions(PlannerContext context, List<RangeCondition> conditions) {
-        Object lowerBound = null;
-        Object upperBound = null;
-        boolean includeLower = false;
-        boolean includeUpper = false;
-        SingleFieldIndexDefinition index = conditions.getFirst().index; // Assume same index for same selector
-        // Use the original filter selector for residual predicate evaluation
-        // (important for a scalar array $elemMatch where the filter selector is empty)
-        String filterSelector = conditions.getFirst().filter.selector();
+        if (conditions.size() != 2) {
+            return null;
+        }
 
-        // Note: index can be null for full scan range consolidation
-
-        // Extract bounds from conditions
+        PhysicalFilter lower = null;
+        PhysicalFilter upper = null;
         for (RangeCondition condition : conditions) {
             PhysicalFilter filter = condition.filter;
-
-            switch (filter.op()) {
-                case GT -> {
-                    if (lowerBound == null || isGreater(filter.operand(), lowerBound)) {
-                        lowerBound = filter.operand();
-                        includeLower = false;
-                    }
-                }
-                case GTE -> {
-                    if (lowerBound == null || isGreaterOrEqual(filter.operand(), lowerBound)) {
-                        lowerBound = filter.operand();
-                        includeLower = true;
-                    }
-                }
-                case LT -> {
-                    if (upperBound == null || isLess(filter.operand(), upperBound)) {
-                        upperBound = filter.operand();
-                        includeUpper = false;
-                    }
-                }
-                case LTE -> {
-                    if (upperBound == null || isLessOrEqual(filter.operand(), upperBound)) {
-                        upperBound = filter.operand();
-                        includeUpper = true;
-                    }
-                }
+            if (filter.op() == Operator.GT || filter.op() == Operator.GTE) {
+                lower = filter;
+            } else {
+                upper = filter;
             }
         }
-
-        // Only create range scan if we have both bounds
-        // Use filterSelector for residual evaluation (empty for scalar arrays), but index is used for actual scanning
-        if (lowerBound != null && upperBound != null) {
-            return new PhysicalRangeScan(context.nextId(), filterSelector, lowerBound, upperBound, includeLower, includeUpper, index);
+        if (lower == null || upper == null) {
+            return null;
         }
 
-        return null;
+        SingleFieldIndexDefinition index = conditions.getFirst().index; // Assume same index for same selector
+        // Use the original filter selector for residual predicate evaluation
+        // (important for a scalar array $elemMatch where the filter selector is empty).
+        // The index can be null for full scan range consolidation.
+        String filterSelector = conditions.getFirst().filter.selector();
+        return new PhysicalRangeScan(context.nextId(), filterSelector, lower.operand(), upper.operand(),
+                lower.op() == Operator.GTE, upper.op() == Operator.LTE, index);
     }
 
     private boolean isRangeOperator(Operator op) {
@@ -197,40 +183,6 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
             return null;
         }
         return index.definition();
-    }
-
-    // Comparison helpers for bound values. They compare only when both operands
-    // are Comparable, and return false otherwise.
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private boolean isGreater(Object a, Object b) {
-        if (a instanceof Comparable && b instanceof Comparable) {
-            return ((Comparable) a).compareTo(b) > 0;
-        }
-        return false;
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private boolean isGreaterOrEqual(Object a, Object b) {
-        if (a instanceof Comparable && b instanceof Comparable) {
-            return ((Comparable) a).compareTo(b) >= 0;
-        }
-        return false;
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private boolean isLess(Object a, Object b) {
-        if (a instanceof Comparable && b instanceof Comparable) {
-            return ((Comparable) a).compareTo(b) < 0;
-        }
-        return false;
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private boolean isLessOrEqual(Object a, Object b) {
-        if (a instanceof Comparable && b instanceof Comparable) {
-            return ((Comparable) a).compareTo(b) <= 0;
-        }
-        return false;
     }
 
     @Override

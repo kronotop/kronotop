@@ -16,95 +16,69 @@
 
 package com.kronotop.bucket.planner.physical;
 
-import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.SortField;
-import com.kronotop.bucket.index.*;
+import com.kronotop.bucket.index.CompoundIndex;
+import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.IndexSelectionPolicy;
+import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.planner.Operator;
-import org.bson.BsonType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 
 /**
- * Validates that the physical plan can produce results ordered by the requested SORTBY field.
- * Rejects queries where no natural ordering is available, guiding the user toward
- * creating an index on the sort field.
+ * Describes why a plan cannot return its results in the SORTBY order, and guides the user toward
+ * an index or an option that fixes it. It does not decide whether the plan provides the order.
  */
-public class UnsupportedSortRule implements PhysicalPlanValidationRule {
+public final class UnsupportedSortRule {
 
-    @Override
-    public String getName() {
-        return "UnsupportedSortRule";
+    private UnsupportedSortRule() {
     }
 
-    @Override
-    public List<Violation> check(PlannerContext context, PhysicalNode plan) {
-        String sortByField = context.getSortByField();
-        if (sortByField == null) {
-            return List.of();
-        }
-
+    /**
+     * Describes the SORTBY violation of a plan that does not provide the SORTBY order.
+     *
+     * @param context the planner context with the metadata and the SORTBY fields
+     * @param plan    the optimized physical plan
+     * @return the violation with a message and a hint
+     */
+    public static Violation describe(PlannerContext context, PhysicalNode plan) {
         if (context.getSortBy().size() > 1) {
-            return checkSortFields(context, plan);
+            return describeSortFields(context, plan);
         }
 
-        if (providesSortOrder(context, plan, sortByField)) {
-            return List.of();
-        }
-
+        String sortByField = context.getSortByField();
         String rangePrefixField = findCompoundRangePrefixConflict(context, plan, sortByField);
         if (rangePrefixField != null) {
-            return List.of(new Violation(
+            return new Violation(
                     "SORTBY '" + sortByField + "' cannot be executed because a range filter on '"
                             + rangePrefixField + "' breaks compound index ordering",
                     "use an equality filter on '" + rangePrefixField
-                            + "' or create an index on '" + sortByField + "'"));
+                            + "' or create an index on '" + sortByField + "'");
         }
 
         SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(sortByField, IndexSelectionPolicy.READ);
         if (index != null) {
-            if (!isCollationCompatible(context.getCollation(), index.definition())) {
-                return List.of(new Violation(
+            if (!index.definition().supportsCollation(context.getCollation())) {
+                return new Violation(
                         "SORTBY '" + sortByField + "' cannot use the existing index because its collation does not match the query collation",
-                        "use a collation that matches the index on '" + sortByField + "'"));
+                        "use a collation that matches the index on '" + sortByField + "'");
             }
-            return List.of(new Violation(
+            return new Violation(
                     "SORTBY '" + sortByField + "' cannot be used because the query's execution plan does not provide natural ordering on this field",
-                    "use RESULTSORT '" + sortByField + "' for in-memory sorting"));
+                    "use RESULTSORT '" + sortByField + "' for in-memory sorting");
         }
 
-        return List.of(new Violation(
+        return new Violation(
                 "SORTBY '" + sortByField + "' requires an index that provides natural ordering",
-                "create an index on '" + sortByField + "'"));
+                "create an index on '" + sortByField + "'");
     }
 
-    /**
-     * Checks a SORTBY with two or more fields. Only a compound index scan can provide this order,
-     * as the whole plan or as a direct child of an AND.
-     */
-    private List<Violation> checkSortFields(PlannerContext context, PhysicalNode plan) {
-        List<SortField> sortBy = context.getSortBy();
-        boolean provided = switch (plan) {
-            case PhysicalCompoundIndexScan scan -> compoundIndexProvidesSortOrder(scan, sortBy);
-            case PhysicalAnd and -> {
-                boolean found = false;
-                for (PhysicalNode child : and.children()) {
-                    if (child instanceof PhysicalCompoundIndexScan scan && compoundIndexProvidesSortOrder(scan, sortBy)) {
-                        found = true;
-                        break;
-                    }
-                }
-                yield found;
-            }
-            default -> false;
-        };
-        if (provided) {
-            return List.of();
-        }
-
+    // Describes the violation of a SORTBY with two or more fields. Only a compound index can
+    // provide this order, so the hint names the fields of that index.
+    private static Violation describeSortFields(PlannerContext context, PhysicalNode plan) {
         List<PhysicalFilter> filters = new ArrayList<>();
         collectFilters(plan, filters);
         Set<String> indexFields = new LinkedHashSet<>();
@@ -114,61 +88,16 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
             }
         }
         List<String> sortFields = new ArrayList<>();
-        for (SortField sortField : sortBy) {
+        for (SortField sortField : context.getSortBy()) {
             indexFields.remove(sortField.field());
             sortFields.add(sortField.field() + " " + sortField.direction());
         }
         String ordering = String.join(", ", sortFields);
         List<String> hintFields = new ArrayList<>(indexFields);
         hintFields.add(ordering);
-        return List.of(new Violation(
+        return new Violation(
                 "SORTBY '" + ordering + "' requires a compound index that provides this ordering",
-                "create a compound index on (" + String.join(", ", hintFields) + ")"));
-    }
-
-    private boolean providesSortOrder(PlannerContext context, PhysicalNode node, String sortByField) {
-        return switch (node) {
-            case PhysicalFullScan ignored -> PrimaryIndex.SELECTOR.equals(sortByField);
-            case PhysicalIndexScan scan ->
-                    SingleFieldSortOrder.resolve(scan.index(), context.getSortBy()) != ScanDirection.NONE;
-            case PhysicalRangeScan scan ->
-                    SingleFieldSortOrder.resolve(scan.index(), context.getSortBy()) != ScanDirection.NONE;
-            case PhysicalCompoundIndexScan scan -> compoundIndexProvidesSortOrder(scan, context.getSortBy());
-            case PhysicalAnd and -> hasChildWithSortOrder(context, and, sortByField);
-            case PhysicalTrue ignored -> {
-                SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(sortByField, IndexSelectionPolicy.READ);
-                yield index != null && isCollationCompatible(context.getCollation(), index.definition());
-            }
-            case PhysicalOr or -> allChildrenAreEqScansOnField(or.children(), sortByField);
-            case PhysicalNot ignored -> false;
-            case PhysicalFilter ignored -> false;
-            case PhysicalElemMatch ignored -> false;
-            case PhysicalFalse ignored -> false;
-            case PhysicalIndexIntersection ignored -> false;
-        };
-    }
-
-    private boolean allChildrenAreEqScansOnField(List<PhysicalNode> children, String sortByField) {
-        for (PhysicalNode child : children) {
-            if (!(child instanceof PhysicalIndexScan scan)) return false;
-            if (!scan.index().selector().equals(sortByField)) return false;
-            if (!(scan.node() instanceof PhysicalFilter filter)) return false;
-            if (filter.op() != Operator.EQ) return false;
-        }
-        return !children.isEmpty();
-    }
-
-    private boolean hasChildWithSortOrder(PlannerContext context, PhysicalAnd and, String sortByField) {
-        for (PhysicalNode child : and.children()) {
-            if (providesSortOrder(context, child, sortByField)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean compoundIndexProvidesSortOrder(PhysicalCompoundIndexScan scan, List<SortField> sortBy) {
-        return PhysicalCompoundIndexScan.sortOrder(scan.index(), scan.filters(), sortBy) != ScanDirection.NONE;
+                "create a compound index on (" + String.join(", ", hintFields) + ")");
     }
 
     /**
@@ -176,7 +105,7 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
      * sortByField but a range filter on a prefix field breaks the ordering guarantee.
      * Returns the conflicting prefix field name, or null if no such conflict exists.
      */
-    private String findCompoundRangePrefixConflict(PlannerContext context, PhysicalNode plan, String sortByField) {
+    private static String findCompoundRangePrefixConflict(PlannerContext context, PhysicalNode plan, String sortByField) {
         List<PhysicalFilter> filters = new ArrayList<>();
         collectFilters(plan, filters);
 
@@ -208,7 +137,7 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
         return null;
     }
 
-    private void collectFilters(PhysicalNode node, List<PhysicalFilter> filters) {
+    private static void collectFilters(PhysicalNode node, List<PhysicalFilter> filters) {
         switch (node) {
             case PhysicalFilter filter -> filters.add(filter);
             case PhysicalFullScan scan -> collectFilters(scan.node(), filters);
@@ -223,17 +152,7 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
         }
     }
 
-    private boolean isRangeOperator(Operator op) {
+    private static boolean isRangeOperator(Operator op) {
         return op == Operator.GT || op == Operator.GTE || op == Operator.LT || op == Operator.LTE;
-    }
-
-    private boolean isCollationCompatible(Collation queryCollation, SingleFieldIndexDefinition definition) {
-        if (queryCollation == null) {
-            return true;
-        }
-        if (definition.bsonType() != BsonType.STRING) {
-            return true;
-        }
-        return Objects.equals(queryCollation, definition.collation());
     }
 }
