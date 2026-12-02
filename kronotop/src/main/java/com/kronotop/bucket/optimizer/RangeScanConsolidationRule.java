@@ -16,9 +16,6 @@
 
 package com.kronotop.bucket.optimizer;
 
-import com.kronotop.bucket.BucketMetadata;
-import com.kronotop.bucket.index.IndexSelectionPolicy;
-import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.physical.*;
@@ -62,64 +59,29 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
         for (PhysicalNode child : and.children()) {
             PhysicalNode optimized = apply(context, child);
 
-            // Check if this is an index scan or full scan with a range condition
-            PhysicalFilter extractedFilter = null;
-            SingleFieldIndexDefinition existingIndex = null;
+            // Only an index scan that the planner chose can become a range scan. A full scan stays as it is,
+            // because the planner may have rejected the index for this filter.
             if (optimized instanceof PhysicalIndexScan(
                     int ignoredIndexId, PhysicalNode node, SingleFieldIndexDefinition index
             ) &&
                     node instanceof PhysicalFilter indexFilter &&
                     isRangeOperator(indexFilter.op())) {
-                extractedFilter = indexFilter;
-                // Preserve the index from the PhysicalIndexScan (important for $elemMatch scalar arrays
-                // where the filter selector is empty but the index is on the parent field)
-                existingIndex = index;
-            } else if (optimized instanceof PhysicalFullScan(int ignoredScanId, PhysicalNode node) &&
-                    node instanceof PhysicalFilter scanFilter &&
-                    isRangeOperator(scanFilter.op())) {
-                extractedFilter = scanFilter;
-            }
-
-            if (extractedFilter != null) {
-                // Use the existing index if available, otherwise look it up from metadata
-                SingleFieldIndexDefinition indexToUse = existingIndex != null ?
-                        existingIndex : getIndexFromMetadata(context.getMetadata(), extractedFilter.selector());
-
-                // Group range conditions by selector (use index selector if available for a scalar array $elemMatch)
-                String groupKey = indexToUse != null ? indexToUse.selector() : extractedFilter.selector();
-                rangeConditions.computeIfAbsent(groupKey, k -> new ArrayList<>())
-                        .add(new RangeCondition(extractedFilter, indexToUse));
+                // Group by the index selector. In a scalar array $elemMatch, the filter selector is empty
+                // and the index is on the parent field.
+                rangeConditions.computeIfAbsent(index.selector(), k -> new ArrayList<>())
+                        .add(new RangeCondition(indexFilter, index));
             } else {
                 optimizedChildren.add(optimized);
             }
         }
 
-        // Consolidate range conditions
-        for (Map.Entry<String, List<RangeCondition>> entry : rangeConditions.entrySet()) {
-            List<RangeCondition> conditions = entry.getValue();
-
-            if (conditions.size() > 1) {
-                // Try to consolidate into a range scan
-                PhysicalNode consolidated = consolidateRangeConditions(context, conditions);
-                if (consolidated != null) {
-                    optimizedChildren.add(consolidated);
-                } else {
-                    // If consolidation failed, add all original conditions
-                    for (RangeCondition condition : conditions) {
-                        if (condition.index != null) {
-                            optimizedChildren.add(new PhysicalIndexScan(context.nextId(), condition.filter, condition.index));
-                        } else {
-                            optimizedChildren.add(new PhysicalFullScan(context.nextId(), condition.filter));
-                        }
-                    }
-                }
+        for (List<RangeCondition> conditions : rangeConditions.values()) {
+            PhysicalNode consolidated = consolidateRangeConditions(context, conditions);
+            if (consolidated != null) {
+                optimizedChildren.add(consolidated);
             } else {
-                // Single condition, just add it back
-                RangeCondition condition = conditions.getFirst();
-                if (condition.index != null) {
+                for (RangeCondition condition : conditions) {
                     optimizedChildren.add(new PhysicalIndexScan(context.nextId(), condition.filter, condition.index));
-                } else {
-                    optimizedChildren.add(new PhysicalFullScan(context.nextId(), condition.filter));
                 }
             }
         }
@@ -167,7 +129,6 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
         SingleFieldIndexDefinition index = conditions.getFirst().index; // Assume same index for same selector
         // Use the original filter selector for residual predicate evaluation
         // (important for a scalar array $elemMatch where the filter selector is empty).
-        // The index can be null for full scan range consolidation.
         String filterSelector = conditions.getFirst().filter.selector();
         return new PhysicalRangeScan(context.nextId(), filterSelector, lower.operand(), upper.operand(),
                 lower.op() == Operator.GTE, upper.op() == Operator.LTE, index);
@@ -175,14 +136,6 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
 
     private boolean isRangeOperator(Operator op) {
         return op == Operator.GT || op == Operator.GTE || op == Operator.LT || op == Operator.LTE;
-    }
-
-    private SingleFieldIndexDefinition getIndexFromMetadata(BucketMetadata metadata, String selector) {
-        SingleFieldIndex index = metadata.singleFieldIndexes().getIndex(selector, IndexSelectionPolicy.READ);
-        if (index == null) {
-            return null;
-        }
-        return index.definition();
     }
 
     @Override
@@ -209,14 +162,11 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
     private boolean hasIndexScansWithRangeOperators(PhysicalAnd and) {
         return and.children().stream()
                 .anyMatch(child ->
-                        (child instanceof PhysicalIndexScan(
+                        child instanceof PhysicalIndexScan(
                                 int ignoredIndexId, PhysicalNode indexNode, var ignoredIndex
                         ) &&
                                 indexNode instanceof PhysicalFilter indexFilter &&
-                                isRangeOperator(indexFilter.op())) ||
-                                (child instanceof PhysicalFullScan(int ignoredScanId, PhysicalNode scanNode) &&
-                                        scanNode instanceof PhysicalFilter scanFilter &&
-                                        isRangeOperator(scanFilter.op()))
+                                isRangeOperator(indexFilter.op())
                 );
     }
 

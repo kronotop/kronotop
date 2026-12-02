@@ -408,4 +408,53 @@ class NestedQueriesWithFullScanTest extends BasePipelineTest {
                     "Result should contain exactly Math Textbook, Mouse Pad and Printer Paper");
         }
     }
+
+    @Test
+    void shouldReturnUnionForOrWithAndThatHasTwoRangeBoundsAndAnotherFilter() {
+        // Behavior: The bucket has no secondary index. The query is an $or. One branch is an $and with
+        // price >= 10, price < 30 and category == "book". The other branch is name == "Pen". The query
+        // returns Book A, Book B and Pen.
+        final String TEST_BUCKET_NAME = "test-bucket-or-and-range-bounds";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{ \"name\": \"Laptop\", \"price\": 1200, \"category\": \"electronics\" }"),
+                BSONUtil.jsonToDocumentThenBytes("{ \"name\": \"Book A\", \"price\": 12, \"category\": \"book\" }"),
+                BSONUtil.jsonToDocumentThenBytes("{ \"name\": \"Book B\", \"price\": 20, \"category\": \"book\" }"),
+                BSONUtil.jsonToDocumentThenBytes("{ \"name\": \"Book C\", \"price\": 40, \"category\": \"book\" }"),
+                BSONUtil.jsonToDocumentThenBytes("{ \"name\": \"Pen\", \"price\": 2, \"category\": \"stationery\" }")
+        );
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        try (Transaction tr = createTransaction()) {
+            String query = """
+                    {
+                      "$or": [
+                        {
+                          "$and": [
+                            { "price": { "$gte": 10 } },
+                            { "price": { "$lt": 30 } },
+                            { "category": { "$eq": "book" } }
+                          ]
+                        },
+                        { "name": { "$eq": "Pen" } }
+                      ]
+                    }
+                    """;
+
+            PlanWithParams planWithParams = createPlanWithParams(metadata, query);
+            QueryOptions config = QueryOptions.builder().build();
+            QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
+
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+
+            List<String> resultNames = results.stream()
+                    .map(buf -> TestUtil.BsonDocumentFromByteBuffer(buf).getString("name").getValue())
+                    .sorted()
+                    .toList();
+            assertEquals(List.of("Book A", "Book B", "Pen"), resultNames);
+        }
+    }
 }

@@ -3144,4 +3144,37 @@ class NonStrictTypesIntegrationTest extends BasePipelineTest {
         assertEquals("{\"status\": \"active\", \"value\": 10}", actualResult.get(3));
         assertEquals("{\"status\": \"active\", \"value\": 5.5}", actualResult.get(4));
     }
+
+    @Test
+    void shouldUseFullScanForRangeWhoseBoundsDoNotMatchIndexType() {
+        // Behavior: The bucket has an INT32 index on age. The query has two string bounds on age, so the
+        // planner rejects the index. The plan stays a full scan and returns the document whose age is the
+        // string "b".
+        final String TEST_BUCKET_NAME = "test-bucket-range-type-mismatch";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-index", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, ageIndex);
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'age': 20, 'name': 'John'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'age': 'b', 'name': 'Bob'}")
+        );
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'age': {'$gte': 'a', '$lt': 'z'}}");
+        assertInstanceOf(FullScanNode.class, planWithParams.plan());
+        QueryOptions config = QueryOptions.builder().build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
+
+        List<String> actualResult = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            for (ByteBuffer buffer : results) {
+                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
+            }
+        }
+
+        assertEquals(List.of("{\"age\": \"b\", \"name\": \"Bob\"}"), actualResult);
+    }
 }

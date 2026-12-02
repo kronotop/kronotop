@@ -20,6 +20,8 @@ import com.kronotop.BaseStandaloneInstanceTest;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ast.*;
+import com.kronotop.bucket.index.IndexSelectionPolicy;
+import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.logical.LogicalNode;
@@ -144,7 +146,12 @@ class BaseOptimizerTest extends BaseStandaloneInstanceTest {
      * Helper method to create a manual PhysicalIndexScan for testing
      */
     PhysicalIndexScan createIndexScan(PhysicalFilter filter) {
-        return new PhysicalIndexScan(nextId(), filter, null);
+        return new PhysicalIndexScan(nextId(), filter, findIndexDefinition(filter.selector()));
+    }
+
+    private SingleFieldIndexDefinition findIndexDefinition(String selector) {
+        SingleFieldIndex index = metadata.singleFieldIndexes().getIndex(selector, IndexSelectionPolicy.READ);
+        return index == null ? null : index.definition();
     }
 
     /**

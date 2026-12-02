@@ -48,7 +48,6 @@ public class Optimizer {
 
         rulesList.add(new RangeScanConsolidationRule());
         rulesList.add(new IndexIntersectionRule());
-        rulesList.add(new RangeScanFallbackRule());
         rulesList.add(new SelectivityBasedOrderingRule());
 
         // Stable sort, higher priority first
