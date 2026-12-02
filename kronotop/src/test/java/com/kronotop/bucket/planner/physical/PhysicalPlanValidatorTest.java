@@ -59,12 +59,17 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     }
 
     void planAndValidate(String bqlQuery, String sortByField) {
+        List<SortField> sortBy = sortByField == null
+                ? List.of()
+                : List.of(new SortField(sortByField, SortDirection.ASC));
+        planAndValidateWithSortBy(bqlQuery, sortBy);
+    }
+
+    void planAndValidateWithSortBy(String bqlQuery, List<SortField> sortBy) {
         BqlExpr expr = BqlParser.parse(bqlQuery);
         LogicalNode logicalPlan = logicalPlanner.plan(expr);
         PlannerContext context = new PlannerContext(metadata);
-        if (sortByField != null) {
-            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
-        }
+        context.setSortBy(sortBy);
         PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
         PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
         PhysicalPlanValidator.validate(context, optimizedPlan);
@@ -364,6 +369,87 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
                 () -> planAndValidate("{ 'score': { '$gt': 50 } }", "age")
         );
         assertTrue(ex.getMessage().contains("create an index on 'age'"));
+    }
+
+    // SORTBY with two fields
+
+    @Test
+    void shouldPassWhenCompoundIndexProvidesTwoSortFields() {
+        // Behavior: Compound index (status, age), both ascending, and an empty query.
+        // SORTBY status ASC, age ASC passes, because the index is in that order.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        assertDoesNotThrow(() -> planAndValidateWithSortBy("{}", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC))));
+    }
+
+    @Test
+    void shouldRejectTwoSortFieldsWithMixedDirections() {
+        // Behavior: Compound index (status, age), both ascending, and an empty query.
+        // SORTBY status ASC, age DESC is rejected, and the hint names a compound index with
+        // these fields and directions.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidateWithSortBy("{}", List.of(
+                        new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.DESC))));
+        assertTrue(ex.getMessage().contains(
+                "SORTBY 'status ASC, age DESC' requires a compound index that provides this ordering"));
+        assertTrue(ex.getMessage().contains("create a compound index on (status ASC, age DESC)"));
+    }
+
+    @Test
+    void shouldRejectTwoSortFieldsWithOrQuery() {
+        // Behavior: Compound index (status, age) and an $or query on status.
+        // SORTBY status ASC, age ASC is rejected, because an OR plan does not keep the index order.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidateWithSortBy("{ '$or': [{'status': 'a'}, {'status': 'b'}] }", List.of(
+                        new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC))));
+        assertTrue(ex.getMessage().contains("requires a compound index that provides this ordering"));
+    }
+
+    @Test
+    void shouldRejectTwoSortFieldsWhenFilterFieldIsNotInCompoundIndex() {
+        // Behavior: Compound index (status, age) and an EQ filter on city, which is not in the
+        // index and has no index of its own. SORTBY status ASC, age ASC is rejected, and the hint
+        // names a compound index on (city, status ASC, age ASC).
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidateWithSortBy("{ 'city': 'Istanbul' }", List.of(
+                        new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC))));
+        assertTrue(ex.getMessage().contains(
+                "SORTBY 'status ASC, age ASC' requires a compound index that provides this ordering"));
+        assertTrue(ex.getMessage().contains("create a compound index on (city, status ASC, age ASC)"));
+    }
+
+    @Test
+    void shouldRejectSortOnThirdFieldWhenSecondFieldHasNoFilter() {
+        // Behavior: Compound index (a, b, c) with EQ on a and no filter on b. SORTBY c is
+        // rejected, because the scan returns entries ordered by b first.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("c", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidate("{ 'a': 1 }", "c"));
+        assertTrue(ex.getMessage().contains("create an index on 'c'"));
     }
 
     // Compound index: prefix scans with residual filtering

@@ -66,6 +66,51 @@ public class PhysicalPlanner {
     }
 
     /**
+     * Returns a scan of the compound index that provides the SORTBY order when no single-field
+     * index does, or PhysicalTrue otherwise.
+     */
+    private PhysicalNode transposeTrue(PlannerContext context) {
+        if (!context.getSortBy().isEmpty() && !hasSingleFieldIndexForSort(context)) {
+            CompoundIndexDefinition index = findCompoundIndexForSort(context);
+            if (index != null) {
+                return new PhysicalCompoundIndexScan(context.nextId(), index, List.of());
+            }
+        }
+        return new PhysicalTrue(context.nextId());
+    }
+
+    /**
+     * Returns true if SORTBY has one field and a single-field index on that field can provide the order.
+     */
+    private boolean hasSingleFieldIndexForSort(PlannerContext context) {
+        if (context.getSortBy().size() != 1) {
+            return false;
+        }
+        SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(context.getSortByField(), IndexSelectionPolicy.READ);
+        return index != null && isCollationCompatible(context.getCollation(), index.definition());
+    }
+
+    /**
+     * Returns a compound index without multi-key fields that returns all of its entries in the
+     * SORTBY order, or null.
+     */
+    private CompoundIndexDefinition findCompoundIndexForSort(PlannerContext context) {
+        for (CompoundIndex compoundIndex : context.getMetadata().compoundIndexes().getIndexes(IndexSelectionPolicy.READ)) {
+            CompoundIndexDefinition definition = compoundIndex.definition();
+            if (definition.fields().stream().noneMatch(CompoundIndexField::multiKey)
+                    && isCollationCompatible(context.getCollation(), definition)
+                    && providesSortOrder(context, definition, List.of())) {
+                return definition;
+            }
+        }
+        return null;
+    }
+
+    private boolean providesSortOrder(PlannerContext context, CompoundIndexDefinition definition, List<PhysicalFilter> filters) {
+        return PhysicalCompoundIndexScan.sortOrder(definition, filters, context.getSortBy()) != ScanDirection.NONE;
+    }
+
+    /**
      * Internal planning method that tracks parent $elemMatch selector for scalar array index lookup.
      *
      * @param elemMatchSelector the selector from parent $elemMatch (null if not inside $elemMatch)
@@ -86,7 +131,7 @@ public class PhysicalPlanner {
                     plan(context, elemMatch.subPlan(), elemMatch.selector())
             );
 
-            case LogicalTrue ignored -> new PhysicalTrue(context.nextId());
+            case LogicalTrue ignored -> transposeTrue(context);
             case LogicalFalse ignored -> new PhysicalFalse(context.nextId());
         };
     }
@@ -157,7 +202,7 @@ public class PhysicalPlanner {
             }
 
             int minRequired = computeMinRequiredFilters(fields, matchedFilters);
-            if (matchedFilters.size() >= minRequired && isBetterMatch(context, best, matchedFilters, fields)) {
+            if (matchedFilters.size() >= minRequired && isBetterMatch(context, best, matchedFilters, definition)) {
                 List<LogicalNode> remaining = new ArrayList<>();
                 for (LogicalNode child : children) {
                     if (!matchedChildren.contains(child)) {
@@ -190,24 +235,17 @@ public class PhysicalPlanner {
 
     /**
      * Checks whether the current candidate is a better match than the existing best.
-     * More matched fields wins. On tie, prefer the index whose next field matches sortByField.
+     * More matched fields win. On a tie, the index that provides the SORTBY order wins.
      */
     private boolean isBetterMatch(PlannerContext context, CompoundIndexMatchResult best,
-                                  List<PhysicalFilter> matchedFilters, List<CompoundIndexField> fields) {
+                                  List<PhysicalFilter> matchedFilters, CompoundIndexDefinition definition) {
         if (best == null) {
             return true;
         }
         if (matchedFilters.size() != best.matchedFilters.size()) {
             return matchedFilters.size() > best.matchedFilters.size();
         }
-        // Tiebreaker: prefer the index whose next field matches sortByField
-        String sortByField = context.getSortByField();
-        if (sortByField != null) {
-            int next = matchedFilters.size();
-            return next < fields.size()
-                    && fields.get(next).selector().equals(sortByField);
-        }
-        return false;
+        return !context.getSortBy().isEmpty() && providesSortOrder(context, definition, matchedFilters);
     }
 
     /**
@@ -354,6 +392,17 @@ public class PhysicalPlanner {
             CompoundIndexMatchResult compoundMatch = tryCompoundIndexMatch(
                     context, List.of(filter), elemMatchSelector);
             if (compoundMatch != null) {
+                return new PhysicalCompoundIndexScan(
+                        context.nextId(), compoundMatch.index, compoundMatch.matchedFilters);
+            }
+        }
+
+        // Two or more SORTBY fields need a compound index. A range filter uses it only when it
+        // provides the sort order. Otherwise the single-field index below is used.
+        if (context.getSortBy().size() > 1 && filter.op() != Operator.EQ && isCompoundIndexableOperator(filter.op())) {
+            CompoundIndexMatchResult compoundMatch = tryCompoundIndexMatch(
+                    context, List.of(filter), elemMatchSelector);
+            if (compoundMatch != null && providesSortOrder(context, compoundMatch.index, compoundMatch.matchedFilters)) {
                 return new PhysicalCompoundIndexScan(
                         context.nextId(), compoundMatch.index, compoundMatch.matchedFilters);
             }

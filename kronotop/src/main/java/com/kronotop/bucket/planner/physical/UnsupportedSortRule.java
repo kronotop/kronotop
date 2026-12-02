@@ -17,13 +17,16 @@
 package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.*;
 import com.kronotop.bucket.planner.Operator;
 import org.bson.BsonType;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Validates that the physical plan can produce results ordered by the requested SORTBY field.
@@ -42,6 +45,10 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
         String sortByField = context.getSortByField();
         if (sortByField == null) {
             return List.of();
+        }
+
+        if (context.getSortBy().size() > 1) {
+            return checkSortFields(context, plan);
         }
 
         if (providesSortOrder(context, plan, sortByField)) {
@@ -74,12 +81,59 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
                 "create an index on '" + sortByField + "'"));
     }
 
+    /**
+     * Checks a SORTBY with two or more fields. Only a compound index scan can provide this order,
+     * as the whole plan or as a direct child of an AND.
+     */
+    private List<Violation> checkSortFields(PlannerContext context, PhysicalNode plan) {
+        List<SortField> sortBy = context.getSortBy();
+        boolean provided = switch (plan) {
+            case PhysicalCompoundIndexScan scan -> compoundIndexProvidesSortOrder(scan, sortBy);
+            case PhysicalAnd and -> {
+                boolean found = false;
+                for (PhysicalNode child : and.children()) {
+                    if (child instanceof PhysicalCompoundIndexScan scan && compoundIndexProvidesSortOrder(scan, sortBy)) {
+                        found = true;
+                        break;
+                    }
+                }
+                yield found;
+            }
+            default -> false;
+        };
+        if (provided) {
+            return List.of();
+        }
+
+        List<PhysicalFilter> filters = new ArrayList<>();
+        collectFilters(plan, filters);
+        Set<String> indexFields = new LinkedHashSet<>();
+        for (PhysicalFilter filter : filters) {
+            if (filter.op() == Operator.EQ) {
+                indexFields.add(filter.selector());
+            }
+        }
+        List<String> sortFields = new ArrayList<>();
+        for (SortField sortField : sortBy) {
+            indexFields.remove(sortField.field());
+            sortFields.add(sortField.field() + " " + sortField.direction());
+        }
+        String ordering = String.join(", ", sortFields);
+        List<String> hintFields = new ArrayList<>(indexFields);
+        hintFields.add(ordering);
+        return List.of(new Violation(
+                "SORTBY '" + ordering + "' requires a compound index that provides this ordering",
+                "create a compound index on (" + String.join(", ", hintFields) + ")"));
+    }
+
     private boolean providesSortOrder(PlannerContext context, PhysicalNode node, String sortByField) {
         return switch (node) {
             case PhysicalFullScan ignored -> PrimaryIndex.SELECTOR.equals(sortByField);
-            case PhysicalIndexScan scan -> scan.index().selector().equals(sortByField);
-            case PhysicalRangeScan scan -> scan.selector().equals(sortByField);
-            case PhysicalCompoundIndexScan scan -> compoundIndexProvidesSortOrder(scan, sortByField);
+            case PhysicalIndexScan scan ->
+                    SingleFieldSortOrder.resolve(scan.index(), context.getSortBy()) != ScanDirection.NONE;
+            case PhysicalRangeScan scan ->
+                    SingleFieldSortOrder.resolve(scan.index(), context.getSortBy()) != ScanDirection.NONE;
+            case PhysicalCompoundIndexScan scan -> compoundIndexProvidesSortOrder(scan, context.getSortBy());
             case PhysicalAnd and -> hasChildWithSortOrder(context, and, sortByField);
             case PhysicalTrue ignored -> {
                 SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(sortByField, IndexSelectionPolicy.READ);
@@ -113,33 +167,8 @@ public class UnsupportedSortRule implements PhysicalPlanValidationRule {
         return false;
     }
 
-    private boolean compoundIndexProvidesSortOrder(PhysicalCompoundIndexScan scan, String sortByField) {
-        List<CompoundIndexField> fields = scan.index().fields();
-
-        int sortFieldPos = -1;
-        for (int i = 0; i < fields.size(); i++) {
-            if (fields.get(i).selector().equals(sortByField)) {
-                sortFieldPos = i;
-                break;
-            }
-        }
-
-        if (sortFieldPos == -1) {
-            return false;
-        }
-
-        // All prefix fields before the sort field must have EQ-only filters.
-        // A range filter on a prefix field breaks the trailing-field ordering.
-        for (int i = 0; i < sortFieldPos; i++) {
-            String prefixSelector = fields.get(i).selector();
-            for (PhysicalFilter filter : scan.filters()) {
-                if (filter.selector().equals(prefixSelector) && isRangeOperator(filter.op())) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
+    private boolean compoundIndexProvidesSortOrder(PhysicalCompoundIndexScan scan, List<SortField> sortBy) {
+        return PhysicalCompoundIndexScan.sortOrder(scan.index(), scan.filters(), sortBy) != ScanDirection.NONE;
     }
 
     /**

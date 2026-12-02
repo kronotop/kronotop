@@ -23,6 +23,7 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.*;
 import com.kronotop.bucket.planner.Operator;
@@ -30,9 +31,9 @@ import com.kronotop.volume.EntryMetadata;
 import org.bson.BsonType;
 import org.bson.types.ObjectId;
 
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Set;
 
 /**
  * Pipeline scan node that runs a single FoundationDB range scan on a compound index subspace.
@@ -113,53 +114,23 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     private boolean getShouldReverseForCompoundIndex(QueryContext ctx) {
-        String sortByField = ctx.options().getSortByField();
-        if (sortByField == null) {
-            return ctx.options().isReverse();
-        }
-
-        // If sortByField is an EQ filter field, all values are identical, so reversing is pointless
-        if (isEqFilterField(sortByField)) {
-            return false;
-        }
-
-        // If sortByField is the natural sort field (first non-EQ field), reverse when the query
-        // asks for the opposite of the field's own direction
-        if (isFirstNonEqField(sortByField)) {
-            return ctx.options().isReverse() != (index.field(sortByField).sortDirection() == SortDirection.DESC);
-        }
-        return false;
+        return sortOrder(ctx.options().getSortBy()) == ScanDirection.REVERSE;
     }
 
     /**
-     * Returns whether the given field is the first index field without an EQ filter.
+     * Returns the scan direction that makes this scan return its entries in the SORTBY order.
      *
-     * <p>The index fields are checked in order. Fields with an EQ filter form an equality prefix:
-     * their values are constant, so they are trivially sorted. The first non-EQ field is sorted
-     * naturally by tuple ordering. The fields after it are not naturally sorted.</p>
+     * @param sortBy the SORTBY fields in the given order
+     * @return the scan direction, or {@link ScanDirection#NONE} if the scan cannot provide the order
      */
-    private boolean isFirstNonEqField(String sortByField) {
-        Map<String, Operator> filterOps = new HashMap<>();
+    ScanDirection sortOrder(List<SortField> sortBy) {
+        Set<String> eqSelectors = new HashSet<>();
         for (CompoundIndexScanFilter filter : filters) {
-            filterOps.put(filter.selector(), filter.op());
-        }
-
-        for (CompoundIndexField field : index.fields()) {
-            if (filterOps.get(field.selector()) != Operator.EQ) {
-                // First non-EQ field: the only field after the EQ prefix that is naturally sorted
-                return field.selector().equals(sortByField);
+            if (filter.op() == Operator.EQ) {
+                eqSelectors.add(filter.selector());
             }
         }
-        return false;
-    }
-
-    private boolean isEqFilterField(String field) {
-        for (CompoundIndexScanFilter filter : filters) {
-            if (filter.selector().equals(field) && filter.op() == Operator.EQ) {
-                return true;
-            }
-        }
-        return false;
+        return CompoundSortOrder.resolve(index, eqSelectors, sortBy);
     }
 
     /**

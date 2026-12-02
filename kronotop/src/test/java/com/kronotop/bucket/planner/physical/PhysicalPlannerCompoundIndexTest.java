@@ -16,9 +16,11 @@
 
 package com.kronotop.bucket.planner.physical;
 
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.planner.Operator;
 import org.bson.BsonType;
@@ -507,6 +509,109 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
         PhysicalNode result = planQuery("{ 'category': 'bugs' }", "priority");
 
         assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+    }
+
+    @Test
+    void shouldEmitCompoundIndexScanForEmptyQueryWithTwoSortFields() {
+        // Behavior: An empty query with SORTBY status ASC, age ASC and a compound index
+        // (status, age) produces a PhysicalCompoundIndexScan on that index with no filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQueryWithSortBy("{}", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC)), null);
+
+        assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) result;
+        assertEquals("idx_status_age", scan.index().name());
+        assertTrue(scan.filters().isEmpty());
+    }
+
+    @Test
+    void shouldKeepPhysicalTrueWhenNoCompoundIndexProvidesSortFields() {
+        // Behavior: An empty query with SORTBY age ASC, status ASC and a compound index
+        // (status, age) stays a PhysicalTrue, because the index has the fields in another order.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQueryWithSortBy("{}", List.of(
+                new SortField("age", SortDirection.ASC), new SortField("status", SortDirection.ASC)), null);
+
+        assertInstanceOf(PhysicalTrue.class, result);
+    }
+
+    @Test
+    void shouldEmitCompoundIndexScanForRangeFilterWithTwoSortFields() {
+        // Behavior: A single-field index on status and a compound index (status, age). A query
+        // with status > 'a' and SORTBY status ASC, age ASC produces a PhysicalCompoundIndexScan on
+        // the compound index with one GT filter.
+        createSingleFieldIndex(TestIndexDefinitions.singleField(
+                "idx_status", "status", BsonType.STRING, false));
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQueryWithSortBy("{ 'status': { '$gt': 'a' } }", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC)), null);
+
+        assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) result;
+        assertEquals("idx_status_age", scan.index().name());
+        assertEquals(1, scan.filters().size());
+        assertEquals(Operator.GT, scan.filters().getFirst().op());
+    }
+
+    @Test
+    void shouldEmitCompoundIndexScanForEmptyQueryWithOneSortField() {
+        // Behavior: An empty query with SORTBY status ASC and a compound index (status, age)
+        // produces a PhysicalCompoundIndexScan on that index with no filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{}", "status");
+
+        assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) result;
+        assertEquals("idx_status_age", scan.index().name());
+        assertTrue(scan.filters().isEmpty());
+    }
+
+    @Test
+    void shouldKeepPhysicalTrueWhenSingleFieldIndexExistsOnSortField() {
+        // Behavior: A single-field index on status and a compound index (status, age). An empty
+        // query with SORTBY status ASC stays a PhysicalTrue.
+        createSingleFieldIndex(TestIndexDefinitions.singleField(
+                "idx_status", "status", BsonType.STRING, false));
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{}", "status");
+
+        assertInstanceOf(PhysicalTrue.class, result);
+    }
+
+    @Test
+    void shouldKeepPhysicalTrueWhenCompoundIndexHasMultiKeyField() {
+        // Behavior: Compound index (tags, age) where tags is multi-key. An empty query with
+        // SORTBY tags ASC stays a PhysicalTrue, because a multi-key index is not used for a scan
+        // without filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_tags_age", List.of(
+                TestIndexDefinitions.compoundField("tags", BsonType.STRING, true),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{}", "tags");
+
+        assertInstanceOf(PhysicalTrue.class, result);
     }
 
     // Leading prefix range scans

@@ -1195,6 +1195,62 @@ class BucketUpdateHandlerTest extends BaseBucketHandlerTest {
     }
 
     @Test
+    void shouldUpdateWithTwoSortFields() {
+        // Behavior: Compound index (status ASC, age DESC). UPDATE with an empty filter and
+        // SORTBY status ASC, age DESC updates the documents in this order: status ascending,
+        // then age descending.
+        createIndexThenWaitForReadiness(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                new CompoundIndexField("age", BsonType.INT32, SortDirection.DESC, NullPosition.FIRST, false)
+        ), IndexStatus.WAITING));
+
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        Map<ObjectId, byte[]> insertedDocs = insertDocumentsAndGetObjectIds(Arrays.asList(
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"b\", \"age\": 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"a\", \"age\": 1}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"a\", \"age\": 3}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"b\", \"age\": 5}")
+        ));
+        Map<ObjectId, String> idToKey = new HashMap<>();
+        for (Map.Entry<ObjectId, byte[]> entry : insertedDocs.entrySet()) {
+            BsonDocument doc = BSONUtil.toBsonDocument(entry.getValue());
+            idToKey.put(entry.getKey(), doc.getString("status").getValue() + BsonHelper.getInteger(doc, "age"));
+        }
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.update(TEST_BUCKET, "{}", "{\"$set\": {\"processed\": true}}",
+                new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        List<String> actualOrder = new ArrayList<>();
+        for (ObjectId objectId : extractObjectIds(msg)) {
+            actualOrder.add(idToKey.get(objectId));
+        }
+        assertEquals(List.of("a3", "a1", "b5", "b2"), actualOrder);
+    }
+
+    @Test
+    void shouldRejectUpdateWithTwoSortFieldsWithoutCompoundIndex() {
+        // Behavior: The bucket has no compound index. UPDATE with an empty filter and
+        // SORTBY status ASC, age DESC returns an error that names the compound index to create.
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.update(TEST_BUCKET, "{}", "{\"$set\": {\"processed\": true}}",
+                new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        assertInstanceOf(ErrorRedisMessage.class, msg);
+        ErrorRedisMessage errorMessage = (ErrorRedisMessage) msg;
+        assertEquals("ERR Query cannot be executed: SORTBY 'status ASC, age DESC' requires a compound index "
+                        + "that provides this ordering. Hint: create a compound index on (status ASC, age DESC)",
+                errorMessage.content());
+    }
+
+    @Test
     void shouldRejectUpdateWithSortByOnNonIndexedField() {
         // Behavior: UPDATE with SORTBY on a non-indexed field is rejected because SORTBY
         // requires an index that provides natural ordering.

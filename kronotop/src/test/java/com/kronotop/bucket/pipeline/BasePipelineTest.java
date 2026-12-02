@@ -163,6 +163,14 @@ public class BasePipelineTest extends BaseHandlerTest {
         return new PlanWithParams(plan, parameters);
     }
 
+    protected PlanWithParams createPlanWithSortBy(BucketMetadata metadata, @Nonnull String query, List<SortField> sortBy) {
+        BqlExpr expr = BqlParser.parse(query.getBytes(StandardCharsets.UTF_8));
+        List<BqlValue> parameters = ParameterExtractor.extract(expr);
+
+        PipelineNode plan = bucketService.getPlanner().plan(context, metadata, expr, parameters, planCacheEnabled, planCacheMaxTtl, sortBy);
+        return new PlanWithParams(plan, parameters);
+    }
+
     private List<SortField> toSortBy(String sortByField) {
         return sortByField == null ? List.of() : List.of(new SortField(sortByField, SortDirection.ASC));
     }

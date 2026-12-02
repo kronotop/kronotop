@@ -17,7 +17,6 @@
 package com.kronotop.bucket;
 
 import com.kronotop.Context;
-import com.kronotop.KronotopException;
 import com.kronotop.bucket.bql.QueryShape;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.bql.ast.BqlValue;
@@ -120,7 +119,6 @@ public class Planner {
      * @param sortBy       the SORTBY fields that the planner uses to prefer matching indexes, may be empty
      * @param collation    the per-query collation override (may be null)
      * @return the executable pipeline node
-     * @throws KronotopException if SORTBY has more than one field
      */
     public PipelineNode plan(
             Context context,
@@ -132,10 +130,6 @@ public class Planner {
             List<SortField> sortBy,
             Collation collation
     ) {
-        // TODO: Remove this check when the planner supports more than one SORTBY field.
-        if (sortBy.size() > 1) {
-            throw new KronotopException("SORTBY does not support more than one field yet");
-        }
         long shapeHash = QueryShape.compute(bqlExpr, sortBy, collation);
         if (usePlanCache) {
             PlanCache.CachedPlan cachedPlan = planCache.get(metadata.namespace(), metadata.uuid(), shapeHash);

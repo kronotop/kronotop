@@ -16,6 +16,9 @@
 
 package com.kronotop.bucket.optimizer;
 
+import com.kronotop.bucket.index.ScanDirection;
+import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SingleFieldSortOrder;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.physical.*;
 
@@ -73,7 +76,7 @@ public class SelectivityBasedOrderingRule implements PhysicalOptimizationRule {
 
         // Return simplified structure
         if (optimizedChildren.size() == 1) {
-            return optimizedChildren.get(0);
+            return optimizedChildren.getFirst();
         } else if (!optimizedChildren.equals(and.children())) {
             // Only create new node if order changed or children were optimized
             return new PhysicalAnd(context.nextId(), optimizedChildren);
@@ -94,12 +97,12 @@ public class SelectivityBasedOrderingRule implements PhysicalOptimizationRule {
             optimizedChildren.add(apply(context, child));
         }
 
-        // Sort children by selectivity (least selective first for OR)
+        // Sort children by selectivity (the least selective first for OR)
         optimizedChildren.sort(Comparator.comparingDouble(estimator::estimateSelectivity).reversed());
 
         // Return simplified structure
         if (optimizedChildren.size() == 1) {
-            return optimizedChildren.get(0);
+            return optimizedChildren.getFirst();
         } else if (!optimizedChildren.equals(or.children())) {
             // Only create new node if order changed or children were optimized
             return new PhysicalOr(context.nextId(), optimizedChildren);
@@ -165,8 +168,7 @@ public class SelectivityBasedOrderingRule implements PhysicalOptimizationRule {
             }
 
             // Prioritize index matching SORTBY field to guarantee sorted results
-            String sortByField = context != null ? context.getSortByField() : null;
-            if (sortByField != null && sortByField.equals(filter.selector())) {
+            if (providesSortOrder(indexScan.index())) {
                 return 1.0; // Highest priority for SORTBY index
             }
 
@@ -179,14 +181,20 @@ public class SelectivityBasedOrderingRule implements PhysicalOptimizationRule {
 
         private double estimateRangeScanSelectivity(PhysicalRangeScan rangeScan) {
             // Prioritize range scan matching SORTBY field to guarantee sorted results
-            String sortByField = context != null ? context.getSortByField() : null;
-            if (sortByField != null && sortByField.equals(rangeScan.selector())) {
+            if (providesSortOrder(rangeScan.index())) {
                 return 1.0; // Highest priority for SORTBY index
             }
 
             // Range scans are generally less selective than equality index scans
             // but better than full scans since they use indexes
             return 15.0;
+        }
+
+        // Returns true if a scan of the index returns its entries in the SORTBY order. A scan
+        // without an index cannot.
+        private boolean providesSortOrder(SingleFieldIndexDefinition index) {
+            return context != null && index != null
+                    && SingleFieldSortOrder.resolve(index, context.getSortBy()) != ScanDirection.NONE;
         }
 
         private double estimateIntersectionSelectivity(PhysicalIndexIntersection intersection) {

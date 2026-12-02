@@ -25,9 +25,10 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
+import com.kronotop.bucket.index.ScanDirection;
 import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
-import com.kronotop.bucket.index.SortDirection;
+import com.kronotop.bucket.index.SingleFieldSortOrder;
 import org.bson.BsonType;
 import org.bson.types.ObjectId;
 
@@ -152,19 +153,11 @@ public abstract class AbstractScanNode extends AbstractPipelineNode implements S
     }
 
     /**
-     * Returns whether the scan of the given index reads its keys in reverse. Without a sort field
-     * the query direction decides. With a sort field, only a scan of that field can be reversed,
-     * and it is reversed when the query asks for the opposite of the index direction.
+     * Returns whether the scan of the given index reads its keys in reverse to return them in the
+     * SORTBY order.
      */
     boolean getShouldReverse(QueryContext ctx, SingleFieldIndexDefinition index) {
-        String sortByField = ctx.options().getSortByField();
-        if (sortByField == null) {
-            return ctx.options().isReverse();
-        }
-        if (!index.selector().equals(sortByField)) {
-            return false;
-        }
-        return ctx.options().isReverse() != (index.sortDirection() == SortDirection.DESC);
+        return SingleFieldSortOrder.resolve(index, ctx.options().getSortBy()) == ScanDirection.REVERSE;
     }
 
     public record SingleFieldScanSetup(DirectorySubspace indexSubspace, ExecutionState state,

@@ -16,10 +16,16 @@
 
 package com.kronotop.bucket.planner.physical;
 
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
+import com.kronotop.bucket.index.CompoundSortOrder;
+import com.kronotop.bucket.index.ScanDirection;
+import com.kronotop.bucket.planner.Operator;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Physical node representing a compound index scan that uses a multi-field index
@@ -34,6 +40,26 @@ public record PhysicalCompoundIndexScan(
         CompoundIndexDefinition index,
         List<PhysicalFilter> filters
 ) implements PhysicalNode {
+
+    /**
+     * Returns the scan direction that makes a compound index scan with the given filters return
+     * its entries in the SORTBY order.
+     *
+     * @param index   the compound index definition to scan
+     * @param filters the filters of the scan
+     * @param sortBy  the SORTBY fields in the given order
+     * @return the scan direction, or {@link ScanDirection#NONE} if the scan cannot provide the order
+     */
+    static ScanDirection sortOrder(CompoundIndexDefinition index, List<PhysicalFilter> filters,
+                                                 List<SortField> sortBy) {
+        Set<String> eqSelectors = new HashSet<>();
+        for (PhysicalFilter filter : filters) {
+            if (filter.op() == Operator.EQ) {
+                eqSelectors.add(filter.selector());
+            }
+        }
+        return CompoundSortOrder.resolve(index, eqSelectors, sortBy);
+    }
 
     @Override
     public boolean equals(Object obj) {

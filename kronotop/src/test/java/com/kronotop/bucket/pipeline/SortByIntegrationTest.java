@@ -20,12 +20,16 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.TestUtil;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.CompoundIndexField;
+import com.kronotop.bucket.index.IndexStatistics;
 import com.kronotop.bucket.index.IndexStatus;
+import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
+import com.kronotop.bucket.index.statistics.Histogram;
 import com.kronotop.bucket.planner.physical.PhysicalPlanValidationException;
 import org.bson.BsonType;
 import org.junit.jupiter.api.Test;
@@ -33,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -968,5 +973,329 @@ class SortByIntegrationTest extends BasePipelineTest {
         );
         assertTrue(ex.getMessage().contains("SORTBY 'sequence'"));
         assertTrue(ex.getMessage().contains("Hint:"));
+    }
+
+    @Test
+    void shouldSortByFieldWhenAnotherIndexLooksMoreSelective() {
+        // Behavior: Single-field indexes on score and age, with statistics that make the score
+        // filter look more selective than the age filter. A query with score > 90, age > 10 and
+        // SORTBY age ASC returns the matching documents ordered by age.
+        final String BUCKET = "test-sortby-other-index-more-selective";
+
+        SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-idx", "score", BsonType.INT32, false);
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, scoreIndex, ageIndex);
+        insertJson(BUCKET,
+                "{'score': 91, 'age': 40}",
+                "{'score': 95, 'age': 20}",
+                "{'score': 99, 'age': 30}",
+                "{'score': 50, 'age': 25}",
+                "{'score': 97, 'age': 5}");
+
+        // The estimate is 100 documents for score > 90 and 900 for age > 10.
+        Histogram histogram = SelectivityEstimatorTest.buildHistogramWithRange(1, 100);
+        metadata.singleFieldIndexes().updateStatistics(Map.of(
+                scoreIndex.id(), new IndexStatistics(1000, histogram),
+                ageIndex.id(), new IndexStatistics(1000, histogram)));
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'score': {'$gt': 90}, 'age': {'$gt': 10}}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"score\": 95, \"age\": 20}",
+                "{\"score\": 99, \"age\": 30}",
+                "{\"score\": 91, \"age\": 40}"
+        ), actualResult);
+    }
+
+    // SORTBY with two fields
+
+    private static final List<SortField> STATUS_ASC_AGE_ASC = List.of(
+            new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC));
+
+    private static CompoundIndexDefinition statusAgeIndex() {
+        return CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING);
+    }
+
+    private static CompoundIndexDefinition statusAscAgeDescIndex() {
+        return CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                new CompoundIndexField("age", BsonType.INT32, SortDirection.DESC, NullPosition.FIRST, false)
+        ), IndexStatus.WAITING);
+    }
+
+    private void insertJson(String bucket, String... documents) {
+        List<byte[]> encoded = new ArrayList<>();
+        for (String document : documents) {
+            encoded.add(BSONUtil.jsonToDocumentThenBytes(document));
+        }
+        insertDocumentsAndGetObjectIds(bucket, encoded);
+    }
+
+    private List<String> queryWithSortBy(BucketMetadata metadata, String query, List<SortField> sortBy, int batch) {
+        PlanWithParams planWithParams = createPlanWithSortBy(metadata, query, sortBy);
+        QueryOptions.Builder builder = QueryOptions.builder().batch(batch);
+        for (SortField sortField : sortBy) {
+            builder.sortBy(sortField.field(), sortField.direction());
+        }
+        QueryContext ctx = new QueryContext(getSession(), metadata, builder.build(), planWithParams.plan(), planWithParams.parameters());
+
+        List<String> documents = new ArrayList<>();
+        try (Transaction tr = createTransaction()) {
+            while (true) {
+                List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+                if (results.isEmpty()) {
+                    break;
+                }
+                for (ByteBuffer buffer : results) {
+                    documents.add(TestUtil.bsonToJsonWithoutId(buffer));
+                }
+            }
+        }
+        return documents;
+    }
+
+    @Test
+    void shouldSortByFirstFieldOfCompoundIndexWithEmptyQuery() {
+        // Behavior: Compound index (status, age), both ascending. An empty query with
+        // SORTBY status DESC reads the index backward and returns the documents ordered by
+        // status descending.
+        final String BUCKET = "test-sortby-first-compound-field-empty-query";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'b', 'age': 1}",
+                "{'status': 'c', 'age': 1}",
+                "{'status': 'a', 'age': 1}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{}",
+                List.of(new SortField("status", SortDirection.DESC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"c\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 1}",
+                "{\"status\": \"a\", \"age\": 1}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWithRangeFilterOnFirstField() {
+        // Behavior: A single-field index on status and a compound index (status, age). A query
+        // with status > 'a' and SORTBY status ASC, age ASC returns only the documents with status
+        // above 'a', ordered by status, then by age.
+        final String BUCKET = "test-sortby-two-fields-range-filter";
+
+        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-idx", "status", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{statusIndex}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'c', 'age': 1}",
+                "{'status': 'b', 'age': 2}",
+                "{'status': 'a', 'age': 1}",
+                "{'status': 'b', 'age': 1}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$gt': 'a'}}", STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"b\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 2}",
+                "{\"status\": \"c\", \"age\": 1}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWhenAndHasInFilter() {
+        // Behavior: Compound index (status, age) and a single-field index on city. A query with
+        // status = 'a', city $in ['x', 'y'] and SORTBY status ASC, age ASC scans the compound
+        // index and returns the matching documents ordered by age.
+        final String BUCKET = "test-sortby-two-fields-and-in-filter";
+
+        SingleFieldIndexDefinition cityIndex = TestIndexDefinitions.singleField("city-idx", "city", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{cityIndex}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'a', 'city': 'x', 'age': 3}",
+                "{'status': 'a', 'city': 'y', 'age': 1}",
+                "{'status': 'a', 'city': 'z', 'age': 0}",
+                "{'status': 'b', 'city': 'x', 'age': 5}",
+                "{'status': 'a', 'city': 'x', 'age': 2}");
+
+        String query = "{'status': 'a', 'city': {'$in': ['x', 'y']}}";
+        PipelineNode plan = createPlanWithSortBy(metadata, query, STATUS_ASC_AGE_ASC).plan();
+        assertInstanceOf(CompoundIndexScanNode.class, plan);
+        assertEquals("idx_status_age", ((CompoundIndexScanNode) plan).indexDefinition().name());
+
+        List<String> actualResult = queryWithSortBy(metadata, query, STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"city\": \"y\", \"age\": 1}",
+                "{\"status\": \"a\", \"city\": \"x\", \"age\": 2}",
+                "{\"status\": \"a\", \"city\": \"x\", \"age\": 3}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsForward() {
+        // Behavior: Compound index (status, age), both ascending. An empty query with
+        // SORTBY status ASC, age ASC returns the documents ordered by status, then by age.
+        final String BUCKET = "test-sortby-two-fields-forward";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'b', 'age': 2}",
+                "{'status': 'a', 'age': 3}",
+                "{'status': 'a', 'age': 1}",
+                "{'status': 'b', 'age': 1}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{}", STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 1}",
+                "{\"status\": \"a\", \"age\": 3}",
+                "{\"status\": \"b\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 2}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsReverse() {
+        // Behavior: Compound index (status, age), both ascending. An empty query with
+        // SORTBY status DESC, age DESC reads the index backward and returns the documents
+        // ordered by status descending, then by age descending.
+        final String BUCKET = "test-sortby-two-fields-reverse";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'b', 'age': 2}",
+                "{'status': 'a', 'age': 3}",
+                "{'status': 'a', 'age': 1}",
+                "{'status': 'b', 'age': 1}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{}", List.of(
+                new SortField("status", SortDirection.DESC), new SortField("age", SortDirection.DESC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"b\", \"age\": 2}",
+                "{\"status\": \"b\", \"age\": 1}",
+                "{\"status\": \"a\", \"age\": 3}",
+                "{\"status\": \"a\", \"age\": 1}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWithPagination() {
+        // Behavior: Compound index (status ASC, age DESC). An empty query with
+        // SORTBY status ASC, age DESC and BATCH 2 returns all documents over several batches,
+        // ordered by status ascending, then by age descending.
+        final String BUCKET = "test-sortby-two-fields-pagination";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAscAgeDescIndex()});
+        insertJson(BUCKET,
+                "{'status': 'b', 'age': 2}",
+                "{'status': 'a', 'age': 3}",
+                "{'status': 'a', 'age': 1}",
+                "{'status': 'b', 'age': 1}",
+                "{'status': 'a', 'age': 2}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{}", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.DESC)), 2);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 3}",
+                "{\"status\": \"a\", \"age\": 2}",
+                "{\"status\": \"a\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 2}",
+                "{\"status\": \"b\", \"age\": 1}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsReverseOnIndexWithDescField() {
+        // Behavior: Compound index (status ASC, age DESC). An empty query with
+        // SORTBY status DESC, age ASC reads the index backward and returns the documents
+        // ordered by status descending, then by age ascending.
+        final String BUCKET = "test-sortby-two-fields-reverse-desc-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAscAgeDescIndex()});
+        insertJson(BUCKET,
+                "{'status': 'b', 'age': 2}",
+                "{'status': 'a', 'age': 3}",
+                "{'status': 'a', 'age': 1}",
+                "{'status': 'b', 'age': 1}",
+                "{'status': 'a', 'age': 2}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{}", List.of(
+                new SortField("status", SortDirection.DESC), new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"b\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 2}",
+                "{\"status\": \"a\", \"age\": 1}",
+                "{\"status\": \"a\", \"age\": 2}",
+                "{\"status\": \"a\", \"age\": 3}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWithEqPrefix() {
+        // Behavior: Compound index (city, status, age) and an EQ filter on city.
+        // SORTBY status ASC, age ASC returns only the documents of that city, ordered by status,
+        // then by age.
+        final String BUCKET = "test-sortby-two-fields-eq-prefix";
+
+        CompoundIndexDefinition compoundIdx = CompoundIndexDefinition.create("idx_city_status_age", List.of(
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{compoundIdx});
+        insertJson(BUCKET,
+                "{'city': 'x', 'status': 'b', 'age': 1}",
+                "{'city': 'x', 'status': 'a', 'age': 2}",
+                "{'city': 'y', 'status': 'a', 'age': 0}",
+                "{'city': 'x', 'status': 'a', 'age': 1}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'city': 'x'}", STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"city\": \"x\", \"status\": \"a\", \"age\": 1}",
+                "{\"city\": \"x\", \"status\": \"a\", \"age\": 2}",
+                "{\"city\": \"x\", \"status\": \"b\", \"age\": 1}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWhenAndHasAnotherIndexScan() {
+        // Behavior: Compound index (status, age) and a single-field index on city. A query with
+        // EQ filters on status and city and SORTBY status ASC, age ASC scans the compound index,
+        // filters by city, and returns the matching documents ordered by age.
+        final String BUCKET = "test-sortby-two-fields-and-other-index";
+
+        SingleFieldIndexDefinition cityIndex = TestIndexDefinitions.singleField("city-idx", "city", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{cityIndex}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'a', 'city': 'x', 'age': 3}",
+                "{'status': 'a', 'city': 'x', 'age': 1}",
+                "{'status': 'a', 'city': 'y', 'age': 0}",
+                "{'status': 'b', 'city': 'x', 'age': 5}",
+                "{'status': 'a', 'city': 'x', 'age': 2}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': 'a', 'city': 'x'}", STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"city\": \"x\", \"age\": 1}",
+                "{\"status\": \"a\", \"city\": \"x\", \"age\": 2}",
+                "{\"status\": \"a\", \"city\": \"x\", \"age\": 3}"
+        ), actualResult);
     }
 }

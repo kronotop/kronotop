@@ -24,8 +24,14 @@ import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.QueryShape;
 import com.kronotop.bucket.bql.ast.BqlExpr;
 import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.index.CompoundIndexDefinition;
+import com.kronotop.bucket.index.CompoundIndexField;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
+import com.kronotop.bucket.index.IndexStatus;
+import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndex;
+import com.kronotop.bucket.index.SortDirection;
+import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.pipeline.PipelineNode;
 import com.kronotop.cluster.Member;
 import com.kronotop.cluster.Route;
@@ -1750,9 +1756,39 @@ class BucketQueryHandlerTest extends BaseBucketHandlerTest {
     }
 
     @Test
-    void shouldRejectSortByWithMoreThanOneField() {
-        // Behavior: QUERY with two SORTBY fields returns an error, because sorting by more than one field
-        // is not supported yet.
+    void shouldSortByTwoFields() {
+        // Behavior: Compound index (status ASC, age DESC). QUERY with an empty filter and
+        // SORTBY status ASC, age DESC returns the documents ordered by status ascending, then by
+        // age descending.
+        createIndexThenWaitForReadiness(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                new CompoundIndexField("age", BsonType.INT32, SortDirection.DESC, NullPosition.FIRST, false)
+        ), IndexStatus.WAITING));
+        insertDocumentsAndGetObjectIds(List.of(
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"b\", \"age\": 2}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"a\", \"age\": 1}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"a\", \"age\": 3}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"status\": \"b\", \"age\": 5}")
+        ));
+
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.query(TEST_BUCKET, "{}", new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        List<String> actual = new ArrayList<>();
+        for (BsonDocument document : extractEntries(msg)) {
+            actual.add(document.getString("status").getValue() + document.getInt32("age").getValue());
+        }
+        assertEquals(List.of("a3", "a1", "b5", "b2"), actual);
+    }
+
+    @Test
+    void shouldRejectSortByTwoFieldsWithoutCompoundIndex() {
+        // Behavior: The bucket has no compound index. QUERY with an empty filter and
+        // SORTBY status ASC, age DESC returns an error that names the compound index to create.
         BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
         switchProtocol(cmd, RESPVersion.RESP3);
 
@@ -1762,7 +1798,9 @@ class BucketQueryHandlerTest extends BaseBucketHandlerTest {
 
         assertInstanceOf(ErrorRedisMessage.class, msg);
         ErrorRedisMessage errorMessage = (ErrorRedisMessage) msg;
-        assertEquals("ERR SORTBY does not support more than one field yet", errorMessage.content());
+        assertEquals("ERR Query cannot be executed: SORTBY 'status ASC, age DESC' requires a compound index "
+                + "that provides this ordering. Hint: create a compound index on (status ASC, age DESC)",
+                errorMessage.content());
     }
 
     @Test

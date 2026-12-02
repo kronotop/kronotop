@@ -19,6 +19,7 @@ package com.kronotop.bucket.pipeline;
 import com.kronotop.KronotopException;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.Collation;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.TypeBracketComparator;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.*;
@@ -340,8 +341,7 @@ public class PipelineRewriter {
             primaryNode = indexedNodes.getFirst();
             otherIndexedNodes = List.of();
         } else {
-            // Use selectivity estimator to pick the best indexed node
-            primaryNode = SelectivityEstimator.estimate(ctx, pipelineCtx, indexedNodes);
+            primaryNode = selectDrivingScan(ctx, pipelineCtx, indexedNodes);
             otherIndexedNodes = indexedNodes.stream()
                     .filter(n -> n.id() != primaryNode.id())
                     .toList();
@@ -462,12 +462,41 @@ public class PipelineRewriter {
     }
 
     /**
-     * Scans the most selective child, picked by {@link SelectivityEstimator}, and filters with the
-     * other children as a {@link TransformWithResidualPredicateNode}. If the chosen node already has
-     * a residual filter, both filters are merged.
+     * Returns the node that an AND scans. A scan that provides the SORTBY order always wins,
+     * because any other scan breaks that order. Otherwise {@link SelectivityEstimator} picks the
+     * most selective node.
+     */
+    private static PipelineNode selectDrivingScan(PlannerContext ctx, PipelineContext pipelineCtx, List<PipelineNode> nodes) {
+        List<SortField> sortBy = ctx.getSortBy();
+        if (!sortBy.isEmpty()) {
+            for (PipelineNode node : nodes) {
+                if (providesSortOrder(node, sortBy)) {
+                    return node;
+                }
+            }
+        }
+        return SelectivityEstimator.estimate(ctx, pipelineCtx, nodes);
+    }
+
+    // Returns true if the scan returns its entries in the SORTBY order.
+    private static boolean providesSortOrder(PipelineNode node, List<SortField> sortBy) {
+        return switch (node) {
+            case CompoundIndexScanNode scan -> scan.sortOrder(sortBy) != ScanDirection.NONE;
+            case IndexScanNode scan ->
+                    SingleFieldSortOrder.resolve(scan.getIndexDefinition(), sortBy) != ScanDirection.NONE;
+            case RangeScanNode scan ->
+                    SingleFieldSortOrder.resolve(scan.getIndexDefinition(), sortBy) != ScanDirection.NONE;
+            default -> false;
+        };
+    }
+
+    /**
+     * Scans the child picked by {@link #selectDrivingScan} and filters with the other children as a
+     * {@link TransformWithResidualPredicateNode}. If the chosen node already has a residual filter,
+     * both filters are merged.
      */
     private static PipelineNode convertToIndexScanNode(PlannerContext ctx, PipelineContext pipelineCtx, List<PipelineNode> children, PredicateEvalStrategy predicateStrategy) {
-        PipelineNode mostSelectiveIndexScan = SelectivityEstimator.estimate(ctx, pipelineCtx, children);
+        PipelineNode mostSelectiveIndexScan = selectDrivingScan(ctx, pipelineCtx, children);
 
         List<PipelineNode> otherNodes = new ArrayList<>();
         for (PipelineNode node : children) {

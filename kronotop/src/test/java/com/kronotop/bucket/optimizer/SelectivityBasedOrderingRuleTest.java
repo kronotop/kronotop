@@ -16,7 +16,10 @@
 
 package com.kronotop.bucket.optimizer;
 
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.ast.RegexVal;
+import com.kronotop.bucket.index.SingleFieldIndexDefinition;
+import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.physical.*;
@@ -24,6 +27,8 @@ import org.bson.BsonType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -123,6 +128,26 @@ public class SelectivityBasedOrderingRuleTest extends BaseOptimizerTest {
 
             // Most selective should be first (IndexScan with EQ)
             assertInstanceOf(PhysicalIndexScan.class, result.children().get(0));
+        }
+
+        @Test
+        @DisplayName("Should put the index scan on the SORTBY field first")
+        void shouldPutIndexScanOnSortFieldFirst() {
+            // Behavior: An AND has an EQ index scan on score and a GT index scan on age, in that
+            // order. With SORTBY age ASC the scan on age moves to the first position.
+            SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-index", "score", BsonType.INT32, false);
+            SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-index", "age", BsonType.INT32, false);
+
+            PhysicalIndexScan scoreScan = new PhysicalIndexScan(nextId(), createFilter("score", Operator.EQ, 5), scoreIndex);
+            PhysicalIndexScan ageScan = new PhysicalIndexScan(nextId(), createFilter("age", Operator.GT, 10), ageIndex);
+            PhysicalAnd originalAnd = createAnd(scoreScan, ageScan);
+
+            PlannerContext context = new PlannerContext(metadata);
+            context.setSortBy(List.of(new SortField("age", SortDirection.ASC)));
+            PhysicalNode optimized = rule.apply(context, originalAnd);
+
+            PhysicalAnd result = assertInstanceOf(PhysicalAnd.class, optimized);
+            assertEquals(ageScan, result.children().getFirst());
         }
 
         @Test

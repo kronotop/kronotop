@@ -61,7 +61,7 @@ class SelectivityEstimatorTest extends BaseHandlerTest {
         return new Operand.Param(new ParamRef(index));
     }
 
-    private Histogram buildHistogramWithRange(int start, int end) {
+    static Histogram buildHistogramWithRange(int start, int end) {
         TreeSet<BsonValue> values = new TreeSet<>(BSONUtil::compareBsonValues);
         for (int i = start; i <= end; i++) {
             values.add(new BsonInt32(i));

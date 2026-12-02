@@ -60,12 +60,20 @@ class BasePhysicalPlannerTest extends BaseStandaloneInstanceTest {
      * Helper method to plan a BQL query with optional sortByField and collation
      */
     PhysicalNode planQuery(String bqlQuery, String sortByField, Collation collation) {
+        List<SortField> sortBy = sortByField == null
+                ? List.of()
+                : List.of(new SortField(sortByField, SortDirection.ASC));
+        return planQueryWithSortBy(bqlQuery, sortBy, collation);
+    }
+
+    /**
+     * Helper method to plan a BQL query with a list of SORTBY fields and an optional collation
+     */
+    PhysicalNode planQueryWithSortBy(String bqlQuery, List<SortField> sortBy, Collation collation) {
         BqlExpr expr = BqlParser.parse(bqlQuery);
         LogicalNode logicalPlan = logicalPlanner.plan(expr);
         PlannerContext context = new PlannerContext(metadata);
-        if (sortByField != null) {
-            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
-        }
+        context.setSortBy(sortBy);
         if (collation != null) {
             context.setCollation(collation);
         }

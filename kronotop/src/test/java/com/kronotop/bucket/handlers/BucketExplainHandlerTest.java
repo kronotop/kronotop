@@ -20,8 +20,11 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.bucket.BucketMetadataUtil;
+import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
+import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndex;
+import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.commands.BucketCommandBuilder;
 import com.kronotop.commands.BucketCreateArgs;
 import com.kronotop.commands.BucketQueryArgs;
@@ -32,6 +35,7 @@ import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.StringCodec;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import org.bson.BsonType;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -347,6 +351,46 @@ class BucketExplainHandlerTest extends BaseBucketHandlerTest {
         assertEquals("LT", getStringValue(plan, "operator"));
         assertEquals("_id", getStringValue(plan, "selector"));
         assertTrue(hasKey(plan, "operand"));
+    }
+
+    @Test
+    void shouldExplainCompoundIndexScanForTwoSortFields() {
+        // Behavior: Compound index (status, age). EXPLAIN with an empty filter and
+        // SORTBY status ASC, age ASC shows a compound index scan on that index.
+        createIndexThenWaitForReadiness(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.explain(TEST_BUCKET, "{}", new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "ASC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        assertInstanceOf(MapRedisMessage.class, msg);
+        MapRedisMessage plan = getPlan((MapRedisMessage) msg);
+        assertEquals("COMPOUND_INDEX_SCAN", getStringValue(plan, "scanType"));
+        assertEquals("idx_status_age", getStringValue(plan, "index"));
+    }
+
+    @Test
+    void shouldRejectExplainWithTwoSortFieldsWithoutCompoundIndex() {
+        // Behavior: The bucket has no compound index. EXPLAIN with an empty filter and
+        // SORTBY status ASC, age DESC returns an error that names the compound index to create.
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        ByteBuf buf = Unpooled.buffer();
+        cmd.explain(TEST_BUCKET, "{}", new BucketQueryArgs().sortBy("status", "ASC").sortBy("age", "DESC")).encode(buf);
+        Object msg = runCommand(channel, buf);
+
+        assertInstanceOf(ErrorRedisMessage.class, msg);
+        ErrorRedisMessage errorMessage = (ErrorRedisMessage) msg;
+        assertEquals("ERR Query cannot be executed: SORTBY 'status ASC, age DESC' requires a compound index "
+                        + "that provides this ordering. Hint: create a compound index on (status ASC, age DESC)",
+                errorMessage.content());
     }
 
     @Test
