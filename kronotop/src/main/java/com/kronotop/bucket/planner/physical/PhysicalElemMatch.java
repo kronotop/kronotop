@@ -16,21 +16,37 @@
 
 package com.kronotop.bucket.planner.physical;
 
+import com.kronotop.bucket.bql.ast.ElemMatchForm;
+
 import java.util.Objects;
 
-public record PhysicalElemMatch(int id, String selector, PhysicalNode subPlan) implements PhysicalNode {
+public record PhysicalElemMatch(int id, String selector, PhysicalNode subPlan,
+                                ElemMatchForm form) implements PhysicalNode {
+
+    /**
+     * Returns a copy of this node with the given ID and sub-plan.
+     *
+     * @param newId      the ID of the copy
+     * @param newSubPlan the sub-plan of the copy
+     * @return the copy
+     */
+    public PhysicalElemMatch withSubPlan(int newId, PhysicalNode newSubPlan) {
+        return new PhysicalElemMatch(newId, selector, newSubPlan, form);
+    }
+
     @Override
     public boolean equals(Object obj) {
         if (this == obj) return true;
         if (!(obj instanceof PhysicalElemMatch other)) return false;
         return Objects.equals(selector, other.selector) &&
-                Objects.equals(subPlan, other.subPlan);
+                Objects.equals(subPlan, other.subPlan) &&
+                form == other.form;
         // Note: id is intentionally excluded from comparison
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(selector, subPlan);
+        return Objects.hash(selector, subPlan, form);
         // Note: id is intentionally excluded from hash
     }
 }

@@ -154,6 +154,52 @@ class ElemMatchNodeTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldSkipScalarElementsWhenElemMatchConditionIsAlwaysTrue() {
+        // Behavior: Three documents: items holds a document with status 'a', a document with
+        // status 'b', and the numbers 1 and 2. A query with items $elemMatch (status = 'a' OR
+        // status != 'a') returns the first two documents. The array of numbers does not match,
+        // because a condition on a field applies only to elements that are documents.
+
+        final String TEST_BUCKET_NAME = "test-bucket-elemmatch-always-true-scalars";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order1', 'items': [{'status': 'a'}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order2', 'items': [{'status': 'b'}]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order3', 'items': [1, 2]}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata,
+                "{'items': {'$elemMatch': {'$or': [{'status': 'a'}, {'status': {'$ne': 'a'}}]}}}");
+
+        assertEquals(List.of(
+                "{\"name\": \"Order1\", \"items\": [{\"status\": \"a\"}]}",
+                "{\"name\": \"Order2\", \"items\": [{\"status\": \"b\"}]}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSkipScalarElementsForFieldCondition() {
+        // Behavior: Two documents: items holds the numbers 1 and 2, and items holds a document
+        // with status 'b'. A query with items $elemMatch status != 'a' returns only the second
+        // document, because a condition on a field skips elements that are not documents.
+
+        final String TEST_BUCKET_NAME = "test-bucket-elemmatch-field-condition-scalars";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order1', 'items': [1, 2]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order2', 'items': [{'status': 'b'}]}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata, "{'items': {'$elemMatch': {'status': {'$ne': 'a'}}}}");
+
+        assertEquals(List.of("{\"name\": \"Order2\", \"items\": [{\"status\": \"b\"}]}"), actualResult);
+    }
+
+    @Test
     void shouldHandleMissingArrayField() {
         // Behavior: Documents missing the array field specified in $elemMatch do not match,
         // as there is no array to evaluate.

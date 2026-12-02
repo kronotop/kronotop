@@ -37,11 +37,8 @@ public class RedundantScanEliminationRule implements PhysicalOptimizationRule {
             case PhysicalAnd and -> optimizeAnd(context, and);
             case PhysicalOr or -> optimizeOr(context, or);
             case PhysicalNot not -> new PhysicalNot(context.nextId(), apply(context, not.child()));
-            case PhysicalElemMatch elemMatch -> new PhysicalElemMatch(
-                    context.nextId(),
-                    elemMatch.selector(),
-                    apply(context, elemMatch.subPlan())
-            );
+            case PhysicalElemMatch elemMatch ->
+                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
             default -> node; // No optimization for leaf nodes
         };
     }

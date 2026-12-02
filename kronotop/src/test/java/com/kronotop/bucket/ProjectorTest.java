@@ -104,7 +104,7 @@ class ProjectorTest {
         BsonDocument spec = BsonDocument.parse("{\"grades.$\": 1}");
         BqlExpr query = new BqlElemMatch("grades", new BqlAnd(List.of(
                 new BqlGt("mean", new Int32Val(70)),
-                new BqlGt("grade", new Int32Val(90)))));
+                new BqlGt("grade", new Int32Val(90)))), ElemMatchForm.DOCUMENT);
 
         List<BsonDocument> results = Projector.project(List.of(doc), spec, query);
 

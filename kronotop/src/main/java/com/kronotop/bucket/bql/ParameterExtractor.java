@@ -78,7 +78,7 @@ public final class ParameterExtractor {
             case BqlAnd(List<BqlExpr> children) -> extractLogical(children, output);
             case BqlOr(List<BqlExpr> children) -> extractLogical(children, output);
             case BqlNot(BqlExpr child) -> extractInto(child, output);
-            case BqlElemMatch(String ignored, BqlExpr child) -> extractInto(child, output);
+            case BqlElemMatch(String ignored, BqlExpr child, _) -> extractInto(child, output);
         }
     }
 

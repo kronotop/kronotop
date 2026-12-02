@@ -105,7 +105,8 @@ class LogicalPlanValidatorTest {
                     new LogicalAnd(Arrays.asList(
                             new LogicalFilter("price", Operator.GT, new Int32Val(100)),
                             new LogicalFilter("category", Operator.EQ, new StringVal("electronics"))
-                    ))
+                    )),
+                    ElemMatchForm.DOCUMENT
             );
 
             ValidationResult result = validator.validate(plan);
@@ -207,7 +208,7 @@ class LogicalPlanValidatorTest {
         @DisplayName("LogicalElemMatch with null selector should be invalid")
         void shouldRejectElemMatchWithNullSelector() {
             LogicalNode plan = new LogicalElemMatch(null,
-                    new LogicalFilter("price", Operator.GT, new Int32Val(100)));
+                    new LogicalFilter("price", Operator.GT, new Int32Val(100)), ElemMatchForm.DOCUMENT);
 
             ValidationResult result = validator.validate(plan);
 
@@ -220,7 +221,7 @@ class LogicalPlanValidatorTest {
         @Test
         @DisplayName("LogicalElemMatch with null subPlan should be invalid")
         void shouldRejectElemMatchWithNullSubPlan() {
-            LogicalNode plan = new LogicalElemMatch("items", null);
+            LogicalNode plan = new LogicalElemMatch("items", null, ElemMatchForm.DOCUMENT);
 
             ValidationResult result = validator.validate(plan);
 

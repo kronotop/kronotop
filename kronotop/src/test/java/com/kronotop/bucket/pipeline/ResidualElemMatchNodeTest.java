@@ -58,7 +58,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -73,7 +73,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -91,7 +91,7 @@ class ResidualElemMatchNodeTest {
                     new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100))),
                     new ResidualPredicate(2, "category", Operator.EQ, new Operand.Literal(new StringVal("electronics")))
             ));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -110,7 +110,7 @@ class ResidualElemMatchNodeTest {
                     new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100))),
                     new ResidualPredicate(2, "category", Operator.EQ, new Operand.Literal(new StringVal("electronics")))
             ));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -125,7 +125,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("other", new BsonString("value"));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -135,7 +135,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("items", new BsonString("not an array"));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -145,7 +145,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("items", new BsonArray());
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -155,7 +155,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("items", org.bson.BsonNull.VALUE);
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -175,7 +175,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "details.amount", Operator.GTE, new Operand.Literal(new Int32Val(150)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("orders", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("orders", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -196,35 +196,35 @@ class ResidualElemMatchNodeTest {
         @Test
         void shouldMatchWithEqOperator() {
             ResidualPredicate subPredicate = new ResidualPredicate(1, "value", Operator.EQ, new Operand.Literal(new Int32Val(50)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
             assertTrue(elemMatch.test(toView(toBuffer(createTestDoc())), Collections.emptyList()));
         }
 
         @Test
         void shouldMatchWithNeOperator() {
             ResidualPredicate subPredicate = new ResidualPredicate(1, "value", Operator.NE, new Operand.Literal(new Int32Val(999)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
             assertTrue(elemMatch.test(toView(toBuffer(createTestDoc())), Collections.emptyList()));
         }
 
         @Test
         void shouldMatchWithLtOperator() {
             ResidualPredicate subPredicate = new ResidualPredicate(1, "value", Operator.LT, new Operand.Literal(new Int32Val(50)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
             assertTrue(elemMatch.test(toView(toBuffer(createTestDoc())), Collections.emptyList()));
         }
 
         @Test
         void shouldMatchWithLteOperator() {
             ResidualPredicate subPredicate = new ResidualPredicate(1, "value", Operator.LTE, new Operand.Literal(new Int32Val(10)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
             assertTrue(elemMatch.test(toView(toBuffer(createTestDoc())), Collections.emptyList()));
         }
 
         @Test
         void shouldMatchWithGteOperator() {
             ResidualPredicate subPredicate = new ResidualPredicate(1, "value", Operator.GTE, new Operand.Literal(new Int32Val(100)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
             assertTrue(elemMatch.test(toView(toBuffer(createTestDoc())), Collections.emptyList()));
         }
     }
@@ -245,7 +245,7 @@ class ResidualElemMatchNodeTest {
 
             // For scalar arrays, the selector is empty string "" because elements are wrapped
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new StringVal("urgent")));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -261,7 +261,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new StringVal("urgent")));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate, ElemMatchForm.SCALAR);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -277,7 +277,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.NE, new Operand.Literal(new StringVal("critical")));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -287,7 +287,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("tags", new BsonArray());
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new StringVal("urgent")));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("tags", subPredicate, ElemMatchForm.SCALAR);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -308,7 +308,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.GT, new Operand.Literal(new Int32Val(90)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -324,7 +324,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.GT, new Operand.Literal(new Int32Val(90)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate, ElemMatchForm.SCALAR);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -340,7 +340,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.LTE, new Operand.Literal(new Int32Val(15)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("values", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("values", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -358,7 +358,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new Int32Val(3)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("values", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("values", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -368,7 +368,7 @@ class ResidualElemMatchNodeTest {
             BsonDocument doc = new BsonDocument("scores", new BsonArray());
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.GT, new Operand.Literal(new Int32Val(50)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate, ElemMatchForm.SCALAR);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -383,7 +383,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.GTE, new Operand.Literal(new Int64Val(1500000000000L)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("bigNumbers", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("bigNumbers", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -399,7 +399,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.LT, new Operand.Literal(new DoubleVal(15.0)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("prices", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("prices", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -420,7 +420,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new BooleanVal(true)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("flags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("flags", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -436,7 +436,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.EQ, new Operand.Literal(new BooleanVal(true)));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("flags", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("flags", subPredicate, ElemMatchForm.SCALAR);
 
             assertFalse(elemMatch.test(toView(toBuffer(doc)), Collections.emptyList()));
         }
@@ -466,7 +466,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "price", Operator.GT, param(0));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), List.of(new Int32Val(100))));
             assertFalse(elemMatch.test(toView(toBuffer(doc)), List.of(new Int32Val(200))));
@@ -484,7 +484,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "", Operator.GTE, param(0));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("scores", subPredicate, ElemMatchForm.SCALAR);
 
             assertTrue(elemMatch.test(toView(toBuffer(doc)), List.of(new Int32Val(90))));
             assertFalse(elemMatch.test(toView(toBuffer(doc)), List.of(new Int32Val(95))));
@@ -501,7 +501,7 @@ class ResidualElemMatchNodeTest {
             )));
 
             ResidualPredicate subPredicate = new ResidualPredicate(1, "status", Operator.IN, paramList(0, 1));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             List<BqlValue> params = List.of(new StringVal("shipped"), new StringVal("delivered"));
             assertTrue(elemMatch.test(toView(toBuffer(doc)), params));
@@ -524,7 +524,7 @@ class ResidualElemMatchNodeTest {
                     new ResidualPredicate(1, "price", Operator.GT, param(0)),
                     new ResidualPredicate(2, "qty", Operator.GTE, param(1))
             ));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             // Second element matches: price 150 > 100, qty 5 >= 3
             assertTrue(elemMatch.test(toView(toBuffer(doc)), List.of(new Int32Val(100), new Int32Val(3))));
@@ -547,7 +547,7 @@ class ResidualElemMatchNodeTest {
                     new ResidualPredicate(1, "status", Operator.EQ, param(0)),
                     new ResidualPredicate(2, "priority", Operator.GTE, param(1))
             ));
-            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate);
+            ResidualElemMatchNode elemMatch = new ResidualElemMatchNode("items", subPredicate, ElemMatchForm.DOCUMENT);
 
             // First element matches: status = "pending"
             assertTrue(elemMatch.test(toView(toBuffer(doc)), List.of(new StringVal("pending"), new Int32Val(5))));

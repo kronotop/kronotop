@@ -438,6 +438,19 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     }
 
     @Test
+    void shouldRejectSortByWhenAndHasEmptyNinAndUnindexedFilter() {
+        // Behavior: A single-field index on age and no index on city. A query with tags $nin [],
+        // city = 'x' and SORTBY age is rejected with the RESULTSORT hint, the same as the query
+        // without the empty $nin.
+        createSingleFieldIndex(TestIndexDefinitions.singleField(
+                "idx_age", "age", BsonType.INT32, false));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidate("{ 'tags': { '$nin': [] }, 'city': 'x' }", "age"));
+        assertTrue(ex.getMessage().contains("use RESULTSORT 'age' for in-memory sorting"));
+    }
+
+    @Test
     void shouldRejectSortOnThirdFieldWhenSecondFieldHasNoFilter() {
         // Behavior: Compound index (a, b, c) with EQ on a and no filter on b. SORTBY c is
         // rejected, because the scan returns entries ordered by b first.

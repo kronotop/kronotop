@@ -16,10 +16,22 @@
 
 package com.kronotop.bucket.planner.logical;
 
+import com.kronotop.bucket.bql.ast.ElemMatchForm;
+
 /**
  * Matches when at least one element of an array selector matches the sub-plan.
  * The selector points at the array, and the sub-plan holds the condition each
- * element is tested against.
+ * element is tested against. The form tells which elements the condition applies to.
  */
-public record LogicalElemMatch(String selector, LogicalNode subPlan) implements LogicalNode {
+public record LogicalElemMatch(String selector, LogicalNode subPlan, ElemMatchForm form) implements LogicalNode {
+
+    /**
+     * Returns a copy of this node with the given sub-plan.
+     *
+     * @param newSubPlan the sub-plan of the copy
+     * @return the copy
+     */
+    public LogicalElemMatch withSubPlan(LogicalNode newSubPlan) {
+        return new LogicalElemMatch(selector, newSubPlan, form);
+    }
 }

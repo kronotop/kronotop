@@ -193,24 +193,29 @@ public class BqlParser {
      * Same as {@link #parseSelectorOrOperator}, but inside {@code $elemMatch}. A {@code $} key that
      * is not a logical operator is parsed with the empty selector {@code ""}.
      *
-     * @param reader            the reader, positioned at the value
-     * @param key               the operator or selector name
-     * @param elemMatchSelector the selector that owns the {@code $elemMatch}
+     * @param reader the reader, positioned at the value
+     * @param key    the operator or selector name
+     * @param body   the {@code $elemMatch} body that holds the key
      * @return the parsed expression
+     * @throws BqlParseException if the body mixes operators and field names
      */
-    private BqlExpr parseSelectorOrOperatorInElemMatch(BsonReader reader, String key, String elemMatchSelector) {
+    private BqlExpr parseSelectorOrOperatorInElemMatch(BsonReader reader, String key, ElemMatchBody body) {
         if (key.startsWith("$")) {
             return switch (key) {
-                case "$and" -> new BqlAnd(readArrayInElemMatch(reader, elemMatchSelector));
-                case "$or" -> new BqlOr(readArrayInElemMatch(reader, elemMatchSelector));
-                case "$nor" -> new BqlNot(new BqlOr(readArrayInElemMatch(reader, elemMatchSelector)));
-                case "$not" -> new BqlNot(readElemMatchExpr(reader, elemMatchSelector));
+                case "$and" -> new BqlAnd(readArrayInElemMatch(reader, body));
+                case "$or" -> new BqlOr(readArrayInElemMatch(reader, body));
+                case "$nor" -> new BqlNot(new BqlOr(readArrayInElemMatch(reader, body)));
+                case "$not" -> new BqlNot(readElemMatchExpr(reader, body));
                 // For scalar array $elemMatch (e.g., {'tags': {'$elemMatch': {'$eq': 'urgent'}}}),
                 // use empty selector "" because scalar elements are wrapped in {"": value}
-                default -> parseSelectorOperator(reader, key, "");
+                default -> {
+                    body.add(ElemMatchForm.SCALAR);
+                    yield parseSelectorOperator(reader, key, "");
+                }
             };
         } else {
             // It's a selector name
+            body.add(ElemMatchForm.DOCUMENT);
             BsonType type = reader.getCurrentBsonType();
             if (type == BsonType.DOCUMENT) {
                 return readSelectorExpression(reader, key);
@@ -226,12 +231,12 @@ public class BqlParser {
      * Reads an array of expressions within $elemMatch context.
      * Each element is parsed with $elemMatch semantics (empty selector for scalar operators).
      */
-    private List<BqlExpr> readArrayInElemMatch(BsonReader reader, String elemMatchSelector) {
+    private List<BqlExpr> readArrayInElemMatch(BsonReader reader, ElemMatchBody body) {
         reader.readStartArray();
         List<BqlExpr> list = new ArrayList<>();
 
         while (reader.readBsonType() != BsonType.END_OF_DOCUMENT) {
-            list.add(readElemMatchExpr(reader, elemMatchSelector));
+            list.add(readElemMatchExpr(reader, body));
         }
 
         reader.readEndArray();
@@ -340,7 +345,7 @@ public class BqlParser {
                     regexOptions = reader.readString();
                     hasOptions = true;
                 }
-                case "$elemMatch" -> expressions.add(new BqlElemMatch(selector, readElemMatchExpr(reader, selector)));
+                case "$elemMatch" -> expressions.add(readElemMatch(reader, selector));
                 case "$not" -> {
                     // $not may negate an operator document ({$gt: 5}) or a regex value directly ({$not: /foo/}).
                     if (reader.getCurrentBsonType() == BsonType.REGULAR_EXPRESSION) {
@@ -371,20 +376,34 @@ public class BqlParser {
     }
 
     /**
+     * Reads an {@code $elemMatch} on the given selector and sets the form of its body.
+     *
+     * @param reader   the reader, positioned at the body document
+     * @param selector the selector that owns the {@code $elemMatch}
+     * @return the parsed {@code $elemMatch}
+     * @throws BqlParseException if the body mixes operators and field names
+     */
+    private BqlElemMatch readElemMatch(BsonReader reader, String selector) {
+        ElemMatchBody body = new ElemMatchBody(selector);
+        BqlExpr expr = readElemMatchExpr(reader, body);
+        return new BqlElemMatch(selector, expr, body.form());
+    }
+
+    /**
      * Reads the body of an {@code $elemMatch}. Multiple expressions are combined into a {@code BqlAnd}.
      *
-     * @param reader            the reader, positioned at the document
-     * @param elemMatchSelector the selector that owns the {@code $elemMatch}
+     * @param reader the reader, positioned at the document
+     * @param body   the {@code $elemMatch} body being read
      * @return the parsed expression
      */
-    private BqlExpr readElemMatchExpr(BsonReader reader, String elemMatchSelector) {
+    private BqlExpr readElemMatchExpr(BsonReader reader, ElemMatchBody body) {
         reader.readStartDocument();
 
         List<BqlExpr> expressions = new ArrayList<>();
 
         while (reader.readBsonType() != BsonType.END_OF_DOCUMENT) {
             String key = reader.readName();
-            expressions.add(parseSelectorOrOperatorInElemMatch(reader, key, elemMatchSelector));
+            expressions.add(parseSelectorOrOperatorInElemMatch(reader, key, body));
         }
 
         reader.readEndDocument();
@@ -530,5 +549,33 @@ public class BqlParser {
             case ARRAY -> new ArrayVal(readValueArray(reader));
             default -> throw new BqlParseException("Unsupported value type: " + reader.getCurrentBsonType());
         };
+    }
+
+    /**
+     * Tracks the form of one {@code $elemMatch} body while it is parsed.
+     */
+    private static final class ElemMatchBody {
+        private final String selector;
+        private ElemMatchForm form;
+
+        private ElemMatchBody(String selector) {
+            this.selector = selector;
+        }
+
+        // Records the form of one condition. Example for {scores: {$elemMatch: {...}}}:
+        //   {$gte: 80, $lt: 90}         works, both are operators
+        //   {$gte: 80, subject: 'math'} fails, an operator and a field name
+        private void add(ElemMatchForm conditionForm) {
+            if (form == null) {
+                form = conditionForm;
+            } else if (form != conditionForm) {
+                throw new BqlParseException("$elemMatch cannot mix operators and field names: '" + selector + "'");
+            }
+        }
+
+        // A body without conditions is DOCUMENT.
+        private ElemMatchForm form() {
+            return form == null ? ElemMatchForm.DOCUMENT : form;
+        }
     }
 }

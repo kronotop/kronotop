@@ -16,6 +16,7 @@
 
 package com.kronotop.bucket.optimizer;
 
+import com.kronotop.bucket.bql.ast.ElemMatchForm;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.planner.Operator;
@@ -431,7 +432,7 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
             PhysicalIndexScan lteScan = new PhysicalIndexScan(nextId(), lteFilter, pricesIndex);
 
             PhysicalAnd innerAnd = createAnd(gteScan, lteScan);
-            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "prices", innerAnd);
+            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "prices", innerAnd, ElemMatchForm.SCALAR);
 
             // Optimize
             PhysicalNode optimized = optimize(elemMatch);
@@ -475,7 +476,7 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
             PhysicalIndexScan ltScan = new PhysicalIndexScan(nextId(), ltFilter, scoresIndex);
 
             PhysicalAnd innerAnd = createAnd(gtScan, ltScan);
-            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerAnd);
+            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerAnd, ElemMatchForm.SCALAR);
 
             // Optimize
             PhysicalNode optimized = optimize(elemMatch);
@@ -549,7 +550,7 @@ class RangeScanConsolidationRuleTest extends BaseOptimizerTest {
             // Single GT operator - should not consolidate to range scan (needs both bounds)
             PhysicalFilter gtFilter = createFilter("", Operator.GT, 90);
             PhysicalIndexScan gtScan = new PhysicalIndexScan(nextId(), gtFilter, tagsIndex);
-            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "values", gtScan);
+            PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "values", gtScan, ElemMatchForm.SCALAR);
 
             // Optimize
             PhysicalNode optimized = optimize(elemMatch);

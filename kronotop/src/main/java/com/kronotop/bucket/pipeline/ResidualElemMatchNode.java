@@ -19,6 +19,7 @@ package com.kronotop.bucket.pipeline;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.CollatorCache;
 import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.bql.ast.ElemMatchForm;
 import com.kronotop.bucket.index.SelectorMatcher;
 import org.bson.BsonDocument;
 import org.bson.BsonValue;
@@ -33,10 +34,12 @@ import java.util.List;
 public class ResidualElemMatchNode implements ResidualPredicateNode {
     private final String selector;
     private final ResidualPredicateNode subPredicate;
+    private final ElemMatchForm form;
 
-    public ResidualElemMatchNode(String selector, ResidualPredicateNode subPredicate) {
+    public ResidualElemMatchNode(String selector, ResidualPredicateNode subPredicate, ElemMatchForm form) {
         this.selector = selector;
         this.subPredicate = subPredicate;
+        this.form = form;
     }
 
     public String selector() {
@@ -81,6 +84,11 @@ public class ResidualElemMatchNode implements ResidualPredicateNode {
             } finally {
                 elementBuffer.rewind();
             }
+        }
+
+        // A condition on a field name applies only to elements that are documents
+        if (form == ElemMatchForm.DOCUMENT) {
+            return false;
         }
 
         // For scalar elements, wrap in a document with an empty key for comparison

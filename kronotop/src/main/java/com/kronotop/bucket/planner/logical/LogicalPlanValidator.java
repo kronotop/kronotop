@@ -131,7 +131,7 @@ public final class LogicalPlanValidator {
                     checkStructuralValidity(child, issues);
                 }
             }
-            case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
+            case LogicalElemMatch(String selector, LogicalNode subPlan, _) -> {
                 if (selector == null) {
                     issues.add(new ValidationIssue(Severity.ERROR,
                             "LogicalElemMatch has null selector", null, node));
@@ -194,7 +194,7 @@ public final class LogicalPlanValidator {
                     checkOperatorCompatibility(child, issues);
                 }
             }
-            case LogicalElemMatch(String ignored, LogicalNode subPlan) -> {
+            case LogicalElemMatch(String ignored, LogicalNode subPlan, _) -> {
                 if (subPlan != null) {
                     checkOperatorCompatibility(subPlan, issues);
                 }
@@ -324,7 +324,7 @@ public final class LogicalPlanValidator {
                     checkOptimizationQuality(child, issues);
                 }
             }
-            case LogicalElemMatch(String ignored, LogicalNode subPlan) -> {
+            case LogicalElemMatch(String ignored, LogicalNode subPlan, _) -> {
                 if (subPlan != null) {
                     checkOptimizationQuality(subPlan, issues);
                 }
@@ -390,13 +390,10 @@ public final class LogicalPlanValidator {
                     checkConstantNodes(child, issues);
                 }
             }
-            case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
+            case LogicalElemMatch(String selector, LogicalNode subPlan, _) -> {
                 if (subPlan instanceof LogicalFalse) {
                     issues.add(new ValidationIssue(Severity.WARNING,
                             "ElemMatch with FALSE condition should have been optimized to FALSE", selector, node));
-                } else if (subPlan instanceof LogicalTrue) {
-                    issues.add(new ValidationIssue(Severity.WARNING,
-                            "ElemMatch with TRUE condition should have been optimized to TRUE", selector, node));
                 }
                 if (subPlan != null) {
                     checkConstantNodes(subPlan, issues);

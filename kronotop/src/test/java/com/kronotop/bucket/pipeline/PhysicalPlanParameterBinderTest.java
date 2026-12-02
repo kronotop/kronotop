@@ -556,7 +556,7 @@ class PhysicalPlanParameterBinderTest {
         // Behavior: PhysicalElemMatch delegates binding to its subPlan
         Int32Val value = new Int32Val(80);
         PhysicalFilter innerFilter = filter(Operator.GTE, "score", value);
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerFilter);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerFilter, ElemMatchForm.DOCUMENT);
         List<BqlValue> parameters = List.of(value);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
@@ -590,7 +590,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter filterGte = filter(Operator.GTE, "score", v1);
         PhysicalFilter filterLte = filter(Operator.LTE, "score", v2);
         PhysicalAnd innerAnd = new PhysicalAnd(nextId(), List.of(filterGte, filterLte));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "results", innerAnd);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "results", innerAnd, ElemMatchForm.DOCUMENT);
         List<BqlValue> parameters = List.of(v1, v2);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
@@ -1026,7 +1026,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter filterGte = filter(Operator.GTE, "qty", v1);
         PhysicalFilter filterLte = filter(Operator.LTE, "price", v2);
         PhysicalAnd innerAnd = new PhysicalAnd(nextId(), List.of(filterGte, filterLte));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", innerAnd);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", innerAnd, ElemMatchForm.DOCUMENT);
         List<BqlValue> parameters = List.of(v1, v2);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
@@ -1234,7 +1234,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter tagsAll = filter(Operator.ALL, "tags", tagValues);
 
         PhysicalFilter qtyGte = filter(Operator.GTE, "qty", qtyVal);
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", qtyGte);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", qtyGte, ElemMatchForm.DOCUMENT);
 
         PhysicalAnd query = new PhysicalAnd(nextId(), List.of(tagsAll, elemMatch));
         List<BqlValue> parameters = List.of(tagA, tagB, qtyVal);
@@ -1312,7 +1312,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFilter filterLt = filter(Operator.LT, "score", v1);
         PhysicalFilter filterGt = filter(Operator.GT, "score", v2);
         PhysicalOr innerOr = new PhysicalOr(nextId(), List.of(filterLt, filterGt));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerOr);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerOr, ElemMatchForm.DOCUMENT);
         List<BqlValue> parameters = List.of(v1, v2);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
@@ -1520,7 +1520,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFullScan fullScanCategory = new PhysicalFullScan(nextId(), filterCategory);
         PhysicalFullScan fullScanBrand = new PhysicalFullScan(nextId(), filterBrand);
         PhysicalOr physicalOr = new PhysicalOr(nextId(), List.of(fullScanCategory, fullScanBrand));
-        PhysicalElemMatch physicalElemMatch = new PhysicalElemMatch(nextId(), "items", physicalOr);
+        PhysicalElemMatch physicalElemMatch = new PhysicalElemMatch(nextId(), "items", physicalOr, ElemMatchForm.DOCUMENT);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
                 PhysicalPlanParameterBinder.bind(physicalElemMatch, extractedParams);
@@ -1657,7 +1657,7 @@ class PhysicalPlanParameterBinderTest {
         PhysicalFullScan fullScanScore = new PhysicalFullScan(nextId(), filterScore);
         PhysicalFullScan fullScanGrade = new PhysicalFullScan(nextId(), filterGrade);
         PhysicalAnd innerAnd = new PhysicalAnd(nextId(), List.of(fullScanScore, fullScanGrade));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "results", innerAnd);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "results", innerAnd, ElemMatchForm.DOCUMENT);
 
         Map<Integer, List<PhysicalPlanParameterBinder.ParamBinding>> bindings =
                 PhysicalPlanParameterBinder.bind(elemMatch, extractedParams);

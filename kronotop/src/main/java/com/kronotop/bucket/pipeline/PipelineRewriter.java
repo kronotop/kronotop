@@ -133,67 +133,54 @@ public class PipelineRewriter {
     }
 
     /**
-     * Converts a full scan, index scan, range scan or union node into a residual predicate that
-     * matches the same documents.
+     * Converts a full scan, index scan, range scan, compound index scan, union or ordered concat
+     * node into a residual predicate that matches the same documents.
      *
      * @throws KronotopException if the node type is not supported
      */
     static ResidualPredicateNode transformNodeToResidualPredicate(PlannerContext ctx, PipelineNode node) {
+        if (!(node.next() instanceof TransformWithResidualPredicateNode transform)) {
+            return scanPredicate(ctx, node);
+        }
+        // An $elemMatch filter attached by createScanWithElemMatchPredicate already contains
+        // the scan predicate.
+        if (transform.predicate() instanceof ResidualElemMatchNode) {
+            return transform.predicate();
+        }
+        return new ResidualAndNode(List.of(scanPredicate(ctx, node), transform.predicate()));
+    }
+
+    /**
+     * Converts the scan condition of a node into a residual predicate. The residual filter attached
+     * to the node is not included.
+     *
+     * @throws KronotopException if the node type is not supported
+     */
+    private static ResidualPredicateNode scanPredicate(PlannerContext ctx, PipelineNode node) {
         return switch (node) {
             case FullScanNode fullScanNode -> fullScanNode.predicate();
             case IndexScanNode indexScanNode -> {
-                // If the transform's predicate is ResidualElemMatchNode, return it directly.
-                // The ResidualElemMatchNode already contains the full predicate (including
-                // the scan predicate) because it was created by createScanWithElemMatchPredicate.
-                if (indexScanNode.next() instanceof TransformWithResidualPredicateNode transform &&
-                        transform.predicate() instanceof ResidualElemMatchNode) {
-                    yield transform.predicate();
-                }
-
-                // Convert the index scan predicate to residual
                 IndexScanPredicate predicate = indexScanNode.predicate();
-                ResidualPredicateNode scanPredicate = new ResidualPredicate(
+                yield new ResidualPredicate(
                         predicate.id(), predicate.selector(), predicate.op(), predicate.operand(),
                         CollationResolver.resolve(ctx.getMetadata(), predicate.selector(), ctx.getCollation())
                 );
-
-                // If this node has a TransformWithResidualPredicateNode attached,
-                // combine the scan predicate with the existing residual
-                if (indexScanNode.next() instanceof TransformWithResidualPredicateNode transform) {
-                    yield new ResidualAndNode(List.of(scanPredicate, transform.predicate()));
-                }
-                yield scanPredicate;
             }
-            case RangeScanNode rangeScanNode -> {
-                // If the transform's predicate is ResidualElemMatchNode, return it directly.
-                if (rangeScanNode.next() instanceof TransformWithResidualPredicateNode transform &&
-                        transform.predicate() instanceof ResidualElemMatchNode) {
-                    yield transform.predicate();
+            case RangeScanNode rangeScanNode -> rangeScanPredicateToResidualAndNode(ctx, rangeScanNode.predicate());
+            case UnionNode unionNode ->
+                    transformToResidualPredicate(ctx, unionNode.children(), PredicateEvalStrategy.OR);
+            case CompoundIndexScanNode compoundScanNode -> {
+                List<ResidualPredicateNode> predicates = new ArrayList<>();
+                for (CompoundIndexScanNode.CompoundIndexScanFilter filter : compoundScanNode.filters()) {
+                    predicates.add(new ResidualPredicate(
+                            ctx.nextId(), filter.selector(), filter.op(), filter.operand(),
+                            CollationResolver.resolve(ctx.getMetadata(), filter.selector(), ctx.getCollation())
+                    ));
                 }
-
-                // Convert the range scan predicate to residual
-                ResidualPredicateNode scanPredicate = rangeScanPredicateToResidualAndNode(ctx, rangeScanNode.predicate());
-
-                // If this node has a TransformWithResidualPredicateNode attached,
-                // combine the scan predicate with the existing residual
-                if (rangeScanNode.next() instanceof TransformWithResidualPredicateNode transform) {
-                    yield new ResidualAndNode(List.of(scanPredicate, transform.predicate()));
-                }
-                yield scanPredicate;
+                yield new ResidualAndNode(predicates);
             }
-            case UnionNode unionNode -> {
-                // If the transform's predicate is ResidualElemMatchNode, return it directly.
-                if (unionNode.next() instanceof TransformWithResidualPredicateNode transform &&
-                        transform.predicate() instanceof ResidualElemMatchNode) {
-                    yield transform.predicate();
-                }
-
-                // Convert UnionNode children to ResidualOrNode
-                List<ResidualPredicateNode> unionPredicates = unionNode.children().stream()
-                        .map(child -> transformNodeToResidualPredicate(ctx, child))
-                        .toList();
-                yield new ResidualOrNode(unionPredicates);
-            }
+            case OrderedConcatNode concatNode ->
+                    transformToResidualPredicate(ctx, concatNode.children(), PredicateEvalStrategy.OR);
             default -> throw new KronotopException("Cannot transform " + node.getClass().getSimpleName()
                     + " to " + ResidualPredicateNode.class.getSimpleName());
         };
@@ -252,6 +239,10 @@ public class PipelineRewriter {
                 // For AND with nested OR (e.g., $in with index + other predicates),
                 // use the indexed nodes and apply others as residual predicates
                 if (PredicateEvalStrategy.AND.equals(predicateStrategy)) {
+                    // A child that provides the SORTBY order drives the scan, like in a flat AND
+                    if (findSortProvider(ctx, intermediatePlan.children()) != null) {
+                        yield convertToIndexScanNode(ctx, pipelineCtx, intermediatePlan.children(), predicateStrategy);
+                    }
                     yield convertNestedAndToIndexedPlan(ctx, pipelineCtx, intermediatePlan.children());
                 }
                 // For OR with nested children, use UnionNode to combine all branches
@@ -333,23 +324,15 @@ public class PipelineRewriter {
             return new FullScanNode(ctx.nextId(), getPrimaryIndexDefinition(ctx), predicate);
         }
 
-        // Select the primary indexed node by selectivity
-        PipelineNode primaryNode;
-        List<PipelineNode> otherIndexedNodes;
+        // The indexed child drives the scan, or the most selective one when there are several
+        PipelineNode primaryNode = indexedNodes.size() == 1
+                ? indexedNodes.getFirst()
+                : selectDrivingScan(ctx, pipelineCtx, indexedNodes);
 
-        if (indexedNodes.size() == 1) {
-            primaryNode = indexedNodes.getFirst();
-            otherIndexedNodes = List.of();
-        } else {
-            primaryNode = selectDrivingScan(ctx, pipelineCtx, indexedNodes);
-            otherIndexedNodes = indexedNodes.stream()
-                    .filter(n -> n.id() != primaryNode.id())
-                    .toList();
-        }
-
-        // Convert remaining indexed nodes and full scan nodes to residual predicates
-        List<PipelineNode> allResidualSources = new ArrayList<>(otherIndexedNodes);
+        // Every other child becomes a residual predicate
+        List<PipelineNode> allResidualSources = new ArrayList<>(indexedNodes);
         allResidualSources.addAll(residualNodes);
+        allResidualSources.remove(primaryNode);
 
         // Also include any existing residual predicates from the primary node's chain
         if (primaryNode.next() instanceof TransformWithResidualPredicateNode existingTransform) {
@@ -467,15 +450,25 @@ public class PipelineRewriter {
      * most selective node.
      */
     private static PipelineNode selectDrivingScan(PlannerContext ctx, PipelineContext pipelineCtx, List<PipelineNode> nodes) {
-        List<SortField> sortBy = ctx.getSortBy();
-        if (!sortBy.isEmpty()) {
-            for (PipelineNode node : nodes) {
-                if (providesSortOrder(node, sortBy)) {
-                    return node;
-                }
-            }
+        PipelineNode sortProvider = findSortProvider(ctx, nodes);
+        if (sortProvider != null) {
+            return sortProvider;
         }
         return SelectivityEstimator.estimate(ctx, pipelineCtx, nodes);
+    }
+
+    // Returns the first node that returns its entries in the SORTBY order, or null if there is none.
+    private static PipelineNode findSortProvider(PlannerContext ctx, List<PipelineNode> nodes) {
+        List<SortField> sortBy = ctx.getSortBy();
+        if (sortBy.isEmpty()) {
+            return null;
+        }
+        for (PipelineNode node : nodes) {
+            if (providesSortOrder(node, sortBy)) {
+                return node;
+            }
+        }
+        return null;
     }
 
     // Returns true if the scan returns its entries in the SORTBY order.
@@ -485,6 +478,8 @@ public class PipelineRewriter {
             // A full scan reads the primary index, so it provides the order for SORTBY _id.
             case ScanNode scan when scan.getIndexDefinition() instanceof SingleFieldIndexDefinition index ->
                     SingleFieldSortOrder.resolve(index, sortBy) != ScanDirection.NONE;
+            // Every child of an ordered concat is an EQ scan on the same index.
+            case OrderedConcatNode concat -> providesSortOrder(concat.children().getFirst(), sortBy);
             default -> false;
         };
     }
@@ -672,12 +667,19 @@ public class PipelineRewriter {
                 }
                 yield new CompoundIndexScanNode(ctx.nextId(), definition, scanFilters);
             }
+            // Every element matches, so the array only needs at least one element
+            case PhysicalElemMatch elemMatch when elemMatch.subPlan() instanceof PhysicalTrue -> new FullScanNode(
+                    elemMatch.id(),
+                    getPrimaryIndexDefinition(ctx),
+                    new ResidualElemMatchNode(elemMatch.selector(), new AlwaysTruePredicate(), elemMatch.form())
+            );
             case PhysicalElemMatch elemMatch -> {
                 // Rewrite the subPlan to get a pipeline node, then convert to residual predicate
                 PipelineNode subPlanNode = rewrite(ctx, pipelineCtx, elemMatch.subPlan());
                 assert subPlanNode != null : "PhysicalElemMatch subPlan rewrite produced null for selector: " + elemMatch.selector();
                 ResidualPredicateNode subPredicate = transformNodeToResidualPredicate(ctx, subPlanNode);
-                ResidualElemMatchNode elemMatchPredicate = new ResidualElemMatchNode(elemMatch.selector(), subPredicate);
+                ResidualElemMatchNode elemMatchPredicate = new ResidualElemMatchNode(
+                        elemMatch.selector(), subPredicate, elemMatch.form());
 
                 // For scalar array $elemMatch with an indexed array field, use the index scan
                 // as the primary access method and add elemMatch as a residual predicate.

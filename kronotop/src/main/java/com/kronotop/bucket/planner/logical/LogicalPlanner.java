@@ -129,8 +129,8 @@ public final class LogicalPlanner {
         if (expr instanceof BqlNot(BqlExpr _expr)) {
             return new LogicalNot(convert(_expr));
         }
-        if (expr instanceof BqlElemMatch(String selector, BqlExpr _expr)) {
-            return new LogicalElemMatch(selector, convert(_expr));
+        if (expr instanceof BqlElemMatch(String selector, BqlExpr _expr, ElemMatchForm form)) {
+            return new LogicalElemMatch(selector, convert(_expr), form);
         }
         // Selector comparisons -> filter
         if (expr instanceof BqlEq(String selector, BqlValue value)) return toFilter(selector, Operator.EQ, value);
@@ -139,10 +139,11 @@ public final class LogicalPlanner {
         if (expr instanceof BqlGte(String selector, BqlValue value)) return toFilter(selector, Operator.GTE, value);
         if (expr instanceof BqlLt(String selector, BqlValue value)) return toFilter(selector, Operator.LT, value);
         if (expr instanceof BqlLte(String selector, BqlValue value)) return toFilter(selector, Operator.LTE, value);
+        // An empty $in matches nothing and an empty $nin matches everything
         if (expr instanceof BqlIn(String selector, List<BqlValue> values))
-            return toFilter(selector, Operator.IN, values);
+            return values.isEmpty() ? LogicalFalse.INSTANCE : toFilter(selector, Operator.IN, values);
         if (expr instanceof BqlNin(String selector, List<BqlValue> values))
-            return toFilter(selector, Operator.NIN, values);
+            return values.isEmpty() ? LogicalTrue.INSTANCE : toFilter(selector, Operator.NIN, values);
         if (expr instanceof BqlAll(String selector, List<BqlValue> values))
             return toFilter(selector, Operator.ALL, values);
         if (expr instanceof BqlSize(String selector, int size)) return toFilter(selector, Operator.SIZE, size);
@@ -348,6 +349,17 @@ public final class LogicalPlanner {
         }
 
         /**
+         * Simplifies ElemMatch node based on its sub-plan. A FALSE sub-plan makes it FALSE. A TRUE
+         * sub-plan stays, because the array still needs at least one element.
+         */
+        static LogicalNode simplifyElemMatchNode(LogicalElemMatch elemMatch, LogicalNode subPlan) {
+            if (subPlan instanceof LogicalFalse) {
+                return LogicalFalse.INSTANCE;
+            }
+            return elemMatch.withSubPlan(subPlan);
+        }
+
+        /**
          * Common pattern for checking selector-specific properties in filters.
          * Used for contradictions, tautologies, etc.
          */
@@ -395,8 +407,8 @@ public final class LogicalPlanner {
             if (n instanceof LogicalNot(LogicalNode child)) {
                 return new LogicalNot(rewrite(child));
             }
-            if (n instanceof LogicalElemMatch(String selector, LogicalNode subPlan)) {
-                return new LogicalElemMatch(selector, rewrite(subPlan));
+            if (n instanceof LogicalElemMatch elemMatch) {
+                return elemMatch.withSubPlan(rewrite(elemMatch.subPlan()));
             }
             return n; // Filter or untouched node
         }
@@ -427,8 +439,8 @@ public final class LogicalPlanner {
             if (n instanceof LogicalOr(List<LogicalNode> children)) {
                 return new LogicalOr(children.stream().map(this::rewrite).toList());
             }
-            if (n instanceof LogicalElemMatch(String selector, LogicalNode subPlan)) {
-                return new LogicalElemMatch(selector, rewrite(subPlan));
+            if (n instanceof LogicalElemMatch elemMatch) {
+                return elemMatch.withSubPlan(rewrite(elemMatch.subPlan()));
             }
             return n; // Filter or untouched node
         }
@@ -522,15 +534,8 @@ public final class LogicalPlanner {
                         return new LogicalNot(rewrittenChild);
                     }
                 }
-                case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
-                    LogicalNode rewrittenSubPlan = rewrite(subPlan);
-                    if (rewrittenSubPlan instanceof LogicalFalse) {
-                        return LogicalFalse.INSTANCE; // ElemMatch with FALSE condition is FALSE
-                    } else if (rewrittenSubPlan instanceof LogicalTrue) {
-                        return LogicalTrue.INSTANCE; // ElemMatch with TRUE condition is TRUE
-                    } else {
-                        return new LogicalElemMatch(selector, rewrittenSubPlan);
-                    }
+                case LogicalElemMatch elemMatch -> {
+                    return TransformUtil.simplifyElemMatchNode(elemMatch, rewrite(elemMatch.subPlan()));
                 }
                 default -> {
                     return n; // Filter, TRUE, FALSE - no rewriting needed
@@ -638,9 +643,8 @@ public final class LogicalPlanner {
                         return new LogicalNot(rewrittenChild);
                     }
                 }
-                case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
-                    LogicalNode rewrittenSubPlan = rewrite(subPlan);
-                    return new LogicalElemMatch(selector, rewrittenSubPlan);
+                case LogicalElemMatch elemMatch -> {
+                    return elemMatch.withSubPlan(rewrite(elemMatch.subPlan()));
                 }
                 default -> {
                     return n; // Filter, TRUE, FALSE - no rewriting needed
@@ -773,8 +777,8 @@ public final class LogicalPlanner {
                 case LogicalNot(LogicalNode child) -> {
                     return new LogicalNot(rewrite(child));
                 }
-                case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
-                    return new LogicalElemMatch(selector, rewrite(subPlan));
+                case LogicalElemMatch elemMatch -> {
+                    return elemMatch.withSubPlan(rewrite(elemMatch.subPlan()));
                 }
                 default -> {
                     return n; // Filter, TRUE, FALSE - no rewriting needed
@@ -1023,15 +1027,8 @@ public final class LogicalPlanner {
                         return new LogicalNot(rewrittenChild);
                     }
                 }
-                case LogicalElemMatch(String selector, LogicalNode subPlan) -> {
-                    LogicalNode rewrittenSubPlan = rewrite(subPlan);
-                    if (rewrittenSubPlan instanceof LogicalFalse) {
-                        return LogicalFalse.INSTANCE; // ElemMatch with FALSE is FALSE
-                    } else if (rewrittenSubPlan instanceof LogicalTrue) {
-                        return LogicalTrue.INSTANCE; // ElemMatch with TRUE is TRUE
-                    } else {
-                        return new LogicalElemMatch(selector, rewrittenSubPlan);
-                    }
+                case LogicalElemMatch elemMatch -> {
+                    return TransformUtil.simplifyElemMatchNode(elemMatch, rewrite(elemMatch.subPlan()));
                 }
                 default -> {
                     return n; // Filter, TRUE, FALSE - already constants

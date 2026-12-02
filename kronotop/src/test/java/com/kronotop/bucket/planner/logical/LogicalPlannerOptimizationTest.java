@@ -522,8 +522,11 @@ class LogicalPlannerOptimizationTest {
         }
 
         @Test
-        @DisplayName("ElemMatch with TRUE condition should become TRUE")
-        void shouldFoldElemMatchWithTrue() {
+        @DisplayName("ElemMatch with TRUE condition should stay an ElemMatch")
+        void shouldKeepElemMatchWithTrue() {
+            // Behavior: An $elemMatch on items whose condition is always true (status = 'active'
+            // OR status != 'active') stays a LogicalElemMatch with a LogicalTrue sub-plan, because
+            // the array still needs at least one element.
             BqlExpr expr = BqlParser.parse("""
                     {
                       "items": {
@@ -539,8 +542,9 @@ class LogicalPlannerOptimizationTest {
 
             LogicalNode result = planner.plan(expr);
 
-            // ElemMatch with TRUE condition is TRUE
-            assertInstanceOf(LogicalTrue.class, result);
+            LogicalElemMatch elemMatch = assertInstanceOf(LogicalElemMatch.class, result);
+            assertEquals("items", elemMatch.selector());
+            assertInstanceOf(LogicalTrue.class, elemMatch.subPlan());
         }
     }
 

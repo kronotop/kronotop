@@ -128,10 +128,13 @@ public class PhysicalPlanner {
                     context.nextId(),
                     elemMatch.selector(),
                     // Pass the $elemMatch selector down so a scalar array can look up its index
-                    plan(context, elemMatch.subPlan(), elemMatch.selector())
+                    plan(context, elemMatch.subPlan(), elemMatch.selector()),
+                    elemMatch.form()
             );
 
-            case LogicalTrue ignored -> transposeTrue(context);
+            // Inside $elemMatch, TRUE matches every array element. It is not a scan of the bucket.
+            case LogicalTrue ignored ->
+                    elemMatchSelector == null ? transposeTrue(context) : new PhysicalTrue(context.nextId());
             case LogicalFalse ignored -> new PhysicalFalse(context.nextId());
         };
     }
@@ -305,9 +308,8 @@ public class PhysicalPlanner {
      * and the operator and type fit, a compound index scan when the field leads a compound index,
      * and a full scan otherwise.
      * <p>
-     * An empty $in becomes PhysicalFalse and an empty $nin becomes PhysicalTrue. With a matching
-     * index, $in becomes a union of EQ index scans and $nin an intersection of NE index scans
-     * ($nin only on non-multi-key indexes).
+     * With a matching index, $in becomes a union of EQ index scans and $nin an intersection of NE
+     * index scans ($nin only on non-multi-key indexes).
      * <p>
      * Inside a scalar array $elemMatch the filter selector is empty, so the $elemMatch selector
      * is used for index lookup.
@@ -333,16 +335,6 @@ public class PhysicalPlanner {
 
         if (index != null && !isCollationCompatible(context.getCollation(), index.definition())) {
             index = null;
-        }
-
-        // Handle empty $in: matches nothing regardless of index
-        if (filter.op() == Operator.IN && filter.operand() instanceof List<?> list && list.isEmpty()) {
-            return new PhysicalFalse(context.nextId());
-        }
-
-        // Handle empty $nin: matches everything regardless of index
-        if (filter.op() == Operator.NIN && filter.operand() instanceof List<?> list && list.isEmpty()) {
-            return new PhysicalTrue(context.nextId());
         }
 
         // Handle $in operator with index: transform to OR with multiple EQ index scans

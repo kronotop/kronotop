@@ -57,11 +57,8 @@ public class RangeScanFallbackRule implements PhysicalOptimizationRule {
                     context.nextId(),
                     apply(context, not.child())
             );
-            case PhysicalElemMatch elemMatch -> new PhysicalElemMatch(
-                    context.nextId(),
-                    elemMatch.selector(),
-                    apply(context, elemMatch.subPlan())
-            );
+            case PhysicalElemMatch elemMatch ->
+                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
             default -> node; // No optimization for other nodes
         };
     }

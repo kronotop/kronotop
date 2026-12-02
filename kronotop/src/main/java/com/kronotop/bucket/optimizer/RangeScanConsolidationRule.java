@@ -42,11 +42,8 @@ public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
         return switch (node) {
             case PhysicalAnd and -> optimizeAnd(context, and);
             case PhysicalNot not -> new PhysicalNot(context.nextId(), apply(context, not.child()));
-            case PhysicalElemMatch elemMatch -> new PhysicalElemMatch(
-                    context.nextId(),
-                    elemMatch.selector(),
-                    apply(context, elemMatch.subPlan())
-            );
+            case PhysicalElemMatch elemMatch ->
+                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
             case PhysicalOr or -> new PhysicalOr(
                     context.nextId(),
                     or.children().stream()

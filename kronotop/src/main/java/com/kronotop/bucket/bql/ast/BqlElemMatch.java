@@ -23,7 +23,7 @@ package com.kronotop.bucket.bql.ast;
  * during JSON serialization, so the output reads {@code {"$eq": "value"}}
  * instead of {@code {"": "value"}}.
  */
-public record BqlElemMatch(String selector, BqlExpr expr) implements BqlExpr {
+public record BqlElemMatch(String selector, BqlExpr expr, ElemMatchForm form) implements BqlExpr {
     private static final String EMPTY_SELECTOR_PREFIX = "{\"\": ";
 
     public String toJson() {

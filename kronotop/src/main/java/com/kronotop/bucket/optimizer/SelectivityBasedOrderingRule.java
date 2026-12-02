@@ -50,11 +50,8 @@ public class SelectivityBasedOrderingRule implements PhysicalOptimizationRule {
             case PhysicalAnd and -> optimizeAnd(context, and, estimator);
             case PhysicalOr or -> optimizeOr(context, or, estimator);
             case PhysicalNot not -> new PhysicalNot(context.nextId(), apply(context, not.child()));
-            case PhysicalElemMatch elemMatch -> new PhysicalElemMatch(
-                    context.nextId(),
-                    elemMatch.selector(),
-                    apply(context, elemMatch.subPlan())
-            );
+            case PhysicalElemMatch elemMatch ->
+                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
             default -> node; // No optimization for other nodes
         };
     }

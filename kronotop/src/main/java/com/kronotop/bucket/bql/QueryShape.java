@@ -115,7 +115,7 @@ public final class QueryShape extends BaseShapeHash {
                 yield computeExpr(child, h);
             }
 
-            case BqlElemMatch(String selector, BqlExpr child) -> {
+            case BqlElemMatch(String selector, BqlExpr child, _) -> {
                 long h = mix(hash, OP_ELEMMATCH);
                 h = mixString(h, selector);
                 yield computeExpr(child, h);

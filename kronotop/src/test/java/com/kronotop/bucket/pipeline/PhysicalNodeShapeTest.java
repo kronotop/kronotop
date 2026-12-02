@@ -539,10 +539,10 @@ class PhysicalNodeShapeTest {
     void shouldHandleNestedElemMatch() {
         // Behavior: Nested elemMatch structures produce correct hash
         PhysicalFilter innerFilter = filter(Operator.GTE, "score", new Int32Val(80));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerFilter);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", innerFilter, ElemMatchForm.DOCUMENT);
 
         PhysicalFilter innerFilter2 = filter(Operator.GTE, "score", new Int32Val(90));
-        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "scores", innerFilter2);
+        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "scores", innerFilter2, ElemMatchForm.DOCUMENT);
 
         long hash1 = PhysicalNodeShape.compute(elemMatch);
         long hash2 = PhysicalNodeShape.compute(elemMatch2);
@@ -555,8 +555,8 @@ class PhysicalNodeShapeTest {
         // Behavior: ElemMatch on "scores" vs "grades" produce different hashes
         PhysicalFilter innerFilter = filter(Operator.GTE, "value", new Int32Val(80));
 
-        PhysicalElemMatch elemMatch1 = new PhysicalElemMatch(nextId(), "scores", innerFilter);
-        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "grades", innerFilter);
+        PhysicalElemMatch elemMatch1 = new PhysicalElemMatch(nextId(), "scores", innerFilter, ElemMatchForm.DOCUMENT);
+        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "grades", innerFilter, ElemMatchForm.DOCUMENT);
 
         long hash1 = PhysicalNodeShape.compute(elemMatch1);
         long hash2 = PhysicalNodeShape.compute(elemMatch2);
@@ -917,13 +917,13 @@ class PhysicalNodeShapeTest {
         PhysicalFilter filterGte = filter(Operator.GTE, "score", new Int32Val(80));
         PhysicalFilter filterLte = filter(Operator.LTE, "score", new Int32Val(100));
         PhysicalAnd innerAnd = new PhysicalAnd(nextId(), List.of(filterGte, filterLte));
-        PhysicalElemMatch elemMatch1 = new PhysicalElemMatch(nextId(), "results", innerAnd);
+        PhysicalElemMatch elemMatch1 = new PhysicalElemMatch(nextId(), "results", innerAnd, ElemMatchForm.DOCUMENT);
 
         // Same structure, different values
         PhysicalFilter filterGte2 = filter(Operator.GTE, "score", new Int32Val(70));
         PhysicalFilter filterLte2 = filter(Operator.LTE, "score", new Int32Val(90));
         PhysicalAnd innerAnd2 = new PhysicalAnd(nextId(), List.of(filterGte2, filterLte2));
-        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "results", innerAnd2);
+        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "results", innerAnd2, ElemMatchForm.DOCUMENT);
 
         long hash1 = PhysicalNodeShape.compute(elemMatch1);
         long hash2 = PhysicalNodeShape.compute(elemMatch2);
@@ -1074,7 +1074,7 @@ class PhysicalNodeShapeTest {
         PhysicalFilter tagsAll = filter(Operator.ALL, "tags", tagValues);
 
         PhysicalFilter qtyGte = filter(Operator.GTE, "qty", new Int32Val(10));
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", qtyGte);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "items", qtyGte, ElemMatchForm.DOCUMENT);
 
         PhysicalAnd query1 = new PhysicalAnd(nextId(), List.of(tagsAll, elemMatch));
 
@@ -1083,7 +1083,7 @@ class PhysicalNodeShapeTest {
         PhysicalFilter tagsAll2 = filter(Operator.ALL, "tags", tagValues2);
 
         PhysicalFilter qtyGte2 = filter(Operator.GTE, "qty", new Int32Val(50));
-        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "items", qtyGte2);
+        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "items", qtyGte2, ElemMatchForm.DOCUMENT);
 
         PhysicalAnd query2 = new PhysicalAnd(nextId(), List.of(elemMatch2, tagsAll2));
 
@@ -1680,11 +1680,11 @@ class PhysicalNodeShapeTest {
         // Behavior: ElemMatch with wrapped subplan produces correct binding hash
         PhysicalFilter innerFilter = filter(Operator.GTE, "score", new Int32Val(80));
         PhysicalFullScan wrappedFilter = new PhysicalFullScan(nextId(), innerFilter);
-        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", wrappedFilter);
+        PhysicalElemMatch elemMatch = new PhysicalElemMatch(nextId(), "scores", wrappedFilter, ElemMatchForm.DOCUMENT);
 
         // Create same structure without wrapper
         PhysicalFilter innerFilter2 = filter(Operator.GTE, "score", new Int32Val(80));
-        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "scores", innerFilter2);
+        PhysicalElemMatch elemMatch2 = new PhysicalElemMatch(nextId(), "scores", innerFilter2, ElemMatchForm.DOCUMENT);
 
         long hashWithWrapper = PhysicalNodeShape.computeForBinding(elemMatch);
         long hashWithoutWrapper = PhysicalNodeShape.computeForBinding(elemMatch2);
@@ -1742,7 +1742,7 @@ class PhysicalNodeShapeTest {
         BqlExpr bqlCategory = new BqlEq("category", new StringVal("electronics"));
         BqlExpr bqlBrand = new BqlEq("brand", new StringVal("acme"));
         BqlOr bqlOr = new BqlOr(List.of(bqlCategory, bqlBrand));
-        BqlElemMatch bqlElemMatch = new BqlElemMatch("items", bqlOr);
+        BqlElemMatch bqlElemMatch = new BqlElemMatch("items", bqlOr, ElemMatchForm.DOCUMENT);
 
         // Get BQL children ordering
         List<BqlExpr> bqlChildren = new ArrayList<>(List.of(bqlCategory, bqlBrand));
@@ -1756,7 +1756,7 @@ class PhysicalNodeShapeTest {
         PhysicalFullScan fullScanBrand = new PhysicalFullScan(nextId(), filterBrand);
 
         PhysicalOr physicalOr = new PhysicalOr(nextId(), List.of(fullScanCategory, fullScanBrand));
-        PhysicalElemMatch physicalElemMatch = new PhysicalElemMatch(nextId(), "items", physicalOr);
+        PhysicalElemMatch physicalElemMatch = new PhysicalElemMatch(nextId(), "items", physicalOr, ElemMatchForm.DOCUMENT);
 
         // Get physical children ordering using computeForBinding
         List<PhysicalNode> physicalChildren = new ArrayList<>(List.of(fullScanCategory, fullScanBrand));

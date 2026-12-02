@@ -175,7 +175,7 @@ public final class PositionalMatchFinder {
         switch (expr) {
             case BqlElemMatch elemMatch -> {
                 if (elemMatch.selector().equals(arrayPath)) {
-                    predicates.add(new ElemMatchPredicate(elemMatch.expr()));
+                    predicates.add(new ElemMatchPredicate(elemMatch.expr(), elemMatch.form()));
                 }
             }
             case BqlEq eq -> addScalarPredicate(eq.selector(), eq.value(), arrayPath, predicates);
@@ -562,9 +562,13 @@ public final class PositionalMatchFinder {
         }
     }
 
-    private record ElemMatchPredicate(BqlExpr innerExpr) implements ArrayPredicate {
+    private record ElemMatchPredicate(BqlExpr innerExpr, ElemMatchForm form) implements ArrayPredicate {
         @Override
         public boolean matches(BsonValue element) {
+            // A condition on a field name applies only to elements that are documents
+            if (form == ElemMatchForm.DOCUMENT && !element.isDocument()) {
+                return false;
+            }
             return evaluateExpr(element, innerExpr);
         }
 
@@ -602,16 +606,15 @@ public final class PositionalMatchFinder {
             };
         }
 
-        private boolean matchField(BsonValue element, String selector, BqlValue expected, ComparisonOp op) {
-            BsonValue actual;
-            if (selector.isEmpty()) {
-                actual = element;
-            } else if (element.isDocument()) {
-                actual = SelectorMatcher.match(selector, element.asDocument());
-            } else {
-                return false;
-            }
+        // Returns the value a condition tests: the element itself for an empty selector, otherwise
+        // that field of the element. A field selector only reaches document elements, because
+        // matches() skips the other elements for the DOCUMENT form.
+        private BsonValue testedValue(BsonValue element, String selector) {
+            return selector.isEmpty() ? element : SelectorMatcher.match(selector, element.asDocument());
+        }
 
+        private boolean matchField(BsonValue element, String selector, BqlValue expected, ComparisonOp op) {
+            BsonValue actual = testedValue(element, selector);
             if (actual == null) {
                 return op == ComparisonOp.NE;
             }
@@ -620,15 +623,7 @@ public final class PositionalMatchFinder {
         }
 
         private boolean matchInField(BsonValue element, String selector, List<BqlValue> values) {
-            BsonValue actual;
-            if (selector.isEmpty()) {
-                actual = element;
-            } else if (element.isDocument()) {
-                actual = SelectorMatcher.match(selector, element.asDocument());
-            } else {
-                return false;
-            }
-
+            BsonValue actual = testedValue(element, selector);
             if (actual == null) {
                 return false;
             }
@@ -642,15 +637,7 @@ public final class PositionalMatchFinder {
         }
 
         private boolean matchNinField(BsonValue element, String selector, List<BqlValue> values) {
-            BsonValue actual;
-            if (selector.isEmpty()) {
-                actual = element;
-            } else if (element.isDocument()) {
-                actual = SelectorMatcher.match(selector, element.asDocument());
-            } else {
-                return true; // Field doesn't exist, so it's not in the excluded list
-            }
-
+            BsonValue actual = testedValue(element, selector);
             if (actual == null) {
                 return true;
             }
@@ -664,29 +651,12 @@ public final class PositionalMatchFinder {
         }
 
         private boolean matchExistsField(BsonValue element, String selector, boolean shouldExist) {
-            if (selector.isEmpty()) {
-                return shouldExist;
-            }
-
-            if (!element.isDocument()) {
-                return !shouldExist;
-            }
-
-            BsonValue fieldValue = SelectorMatcher.match(selector, element.asDocument());
-            boolean exists = fieldValue != null;
+            boolean exists = testedValue(element, selector) != null;
             return exists == shouldExist;
         }
 
         private boolean matchRegexField(BsonValue element, String selector, RegexVal regex) {
-            BsonValue actual;
-            if (selector.isEmpty()) {
-                actual = element;
-            } else if (element.isDocument()) {
-                actual = SelectorMatcher.match(selector, element.asDocument());
-            } else {
-                return false;
-            }
-
+            BsonValue actual = testedValue(element, selector);
             if (actual == null) {
                 return false;
             }
@@ -695,21 +665,13 @@ public final class PositionalMatchFinder {
         }
 
         private boolean evaluateNestedElemMatch(BsonValue element, BqlElemMatch nested) {
-            BsonValue arrayValue;
-            if (nested.selector().isEmpty()) {
-                arrayValue = element;
-            } else if (element.isDocument()) {
-                arrayValue = SelectorMatcher.match(nested.selector(), element.asDocument());
-            } else {
-                return false;
-            }
-
+            BsonValue arrayValue = testedValue(element, nested.selector());
             if (arrayValue == null || !arrayValue.isArray()) {
                 return false;
             }
 
             BsonArray array = arrayValue.asArray();
-            ElemMatchPredicate nestedPredicate = new ElemMatchPredicate(nested.expr());
+            ElemMatchPredicate nestedPredicate = new ElemMatchPredicate(nested.expr(), nested.form());
             for (BsonValue arrayElement : array) {
                 if (nestedPredicate.matches(arrayElement)) {
                     return true;

@@ -799,6 +799,7 @@ class BqlParserTest {
 
         BqlElemMatch elemMatchNode = (BqlElemMatch) result;
         assertEquals("tags", elemMatchNode.selector(), "ElemMatch selector should be 'tags'");
+        assertEquals(ElemMatchForm.SCALAR, elemMatchNode.form(), "A body of operators should be SCALAR");
 
         // The inner expression should be BqlEq with empty selector
         assertInstanceOf(BqlEq.class, elemMatchNode.expr(), "Inner expression should be BqlEq");
@@ -857,6 +858,7 @@ class BqlParserTest {
 
         BqlElemMatch elemMatchNode = (BqlElemMatch) result;
         assertEquals("items", elemMatchNode.selector(), "ElemMatch selector should be 'items'");
+        assertEquals(ElemMatchForm.DOCUMENT, elemMatchNode.form(), "A body of field names should be DOCUMENT");
 
         // The inner expression should be BqlGt with 'price' as selector
         assertInstanceOf(BqlGt.class, elemMatchNode.expr(), "Inner expression should be BqlGt");
@@ -865,6 +867,28 @@ class BqlParserTest {
         // For document array field conditions, selector is the field name
         assertEquals("price", gtExpr.selector(), "Document field selector should be 'price'");
         assertEquals(100, ((Int32Val) gtExpr.value()).value());
+    }
+
+    @Test
+    void shouldRejectElemMatchMixingOperatorsAndFieldNames() {
+        // Behavior: A $elemMatch body with the operator $gte and the field name subject is
+        // rejected with a parse error that names the array selector.
+        String query = "{ scores: { $elemMatch: { $gte: 80, subject: 'math' } } }";
+
+        BqlParseException exception = assertThrows(BqlParseException.class, () -> BqlParser.parse(query));
+
+        assertTrue(exception.getMessage().contains("$elemMatch cannot mix operators and field names: 'scores'"));
+    }
+
+    @Test
+    void shouldRejectElemMatchMixingInsideOr() {
+        // Behavior: A $elemMatch body whose $or holds the operator $gt in one branch and the
+        // field name subject in the other is rejected with a parse error.
+        String query = "{ scores: { $elemMatch: { $or: [{ $gt: 5 }, { subject: 'math' }] } } }";
+
+        BqlParseException exception = assertThrows(BqlParseException.class, () -> BqlParser.parse(query));
+
+        assertTrue(exception.getMessage().contains("$elemMatch cannot mix operators and field names: 'scores'"));
     }
 
     // Tests for $or/$and/$not inside $elemMatch

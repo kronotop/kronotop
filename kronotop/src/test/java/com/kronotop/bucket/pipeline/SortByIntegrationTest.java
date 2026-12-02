@@ -1034,6 +1034,162 @@ class SortByIntegrationTest extends BasePipelineTest {
         ), actualResult);
     }
 
+    @Test
+    void shouldSortByIdWhenAndHasInFilterAndFullScan() {
+        // Behavior: A single-field index on role and no index on city. A query with
+        // role $in ['a', 'b'], city = 'x', SORTBY _id ASC and BATCH 2 returns the matching
+        // documents over several batches, ordered by _id, which is the order they were inserted in.
+        final String BUCKET = "test-sortby-id-in-filter-and-full-scan";
+
+        SingleFieldIndexDefinition roleIndex = TestIndexDefinitions.singleField("role-idx", "role", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, roleIndex);
+        insertJson(BUCKET,
+                "{'role': 'a', 'city': 'x', 'seq': 1}",
+                "{'role': 'a', 'city': 'x', 'seq': 2}",
+                "{'role': 'a', 'city': 'x', 'seq': 3}",
+                "{'role': 'b', 'city': 'x', 'seq': 4}",
+                "{'role': 'c', 'city': 'x', 'seq': 5}",
+                "{'role': 'a', 'city': 'y', 'seq': 6}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'role': {'$in': ['a', 'b']}, 'city': 'x'}",
+                List.of(new SortField("_id", SortDirection.ASC)), 2);
+
+        assertEquals(List.of(
+                "{\"role\": \"a\", \"city\": \"x\", \"seq\": 1}",
+                "{\"role\": \"a\", \"city\": \"x\", \"seq\": 2}",
+                "{\"role\": \"a\", \"city\": \"x\", \"seq\": 3}",
+                "{\"role\": \"b\", \"city\": \"x\", \"seq\": 4}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByIdWhenAndHasFullScanAndCompoundIndexScan() {
+        // Behavior: Compound index (status, age) and no index on city. A query with status = 'a',
+        // age > 5, city = 'x' and SORTBY _id ASC returns the matching documents ordered by _id,
+        // which is the order they were inserted in.
+        final String BUCKET = "test-sortby-id-full-scan-and-compound-scan";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'a', 'age': 9, 'city': 'x'}",
+                "{'status': 'a', 'age': 7, 'city': 'x'}",
+                "{'status': 'a', 'age': 8, 'city': 'y'}",
+                "{'status': 'a', 'age': 6, 'city': 'x'}",
+                "{'status': 'a', 'age': 3, 'city': 'x'}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': 'a', 'age': {'$gt': 5}, 'city': 'x'}",
+                List.of(new SortField("_id", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 9, \"city\": \"x\"}",
+                "{\"status\": \"a\", \"age\": 7, \"city\": \"x\"}",
+                "{\"status\": \"a\", \"age\": 6, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByFieldWhenAndHasInFilterOnSortFieldAndFullScan() {
+        // Behavior: A single-field index on age and no index on city. A query with
+        // age $in [30, 10, 20], city = 'x' and SORTBY age ASC returns the matching documents
+        // ordered by age.
+        final String BUCKET = "test-sortby-in-on-sort-field-and-full-scan";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'age': 30, 'city': 'x'}",
+                "{'age': 10, 'city': 'x'}",
+                "{'age': 20, 'city': 'y'}",
+                "{'age': 20, 'city': 'x'}",
+                "{'age': 40, 'city': 'x'}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'age': {'$in': [30, 10, 20]}, 'city': 'x'}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"age\": 10, \"city\": \"x\"}",
+                "{\"age\": 20, \"city\": \"x\"}",
+                "{\"age\": 30, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByFieldWhenAndHasInFilterAndRangeOnSortField() {
+        // Behavior: A single-field index on age and no index on city. A query with
+        // age $in [30, 10, 20], age > 15, city = 'x' and SORTBY age ASC returns the matching
+        // documents ordered by age.
+        final String BUCKET = "test-sortby-in-and-range-on-sort-field";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'age': 30, 'city': 'x'}",
+                "{'age': 10, 'city': 'x'}",
+                "{'age': 20, 'city': 'y'}",
+                "{'age': 20, 'city': 'x'}",
+                "{'age': 40, 'city': 'x'}");
+
+        List<String> actualResult = queryWithSortBy(metadata,
+                "{'$and': [{'age': {'$in': [30, 10, 20]}}, {'age': {'$gt': 15}}, {'city': 'x'}]}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"age\": 20, \"city\": \"x\"}",
+                "{\"age\": 30, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldKeepIndexFilterInsideNorWhenSortingById() {
+        // Behavior: A single-field index on age and no index on name or city. A query with
+        // name = 'a', $nor of (city = 'x' and age > 15) and SORTBY _id ASC returns the documents
+        // with name 'a' that are not both in city 'x' and older than 15, in insertion order.
+        final String BUCKET = "test-sortby-id-nor-with-index-filter";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'name': 'a', 'city': 'x', 'age': 10}",
+                "{'name': 'a', 'city': 'x', 'age': 20}",
+                "{'name': 'a', 'city': 'y', 'age': 20}",
+                "{'name': 'b', 'city': 'y', 'age': 20}");
+
+        List<String> actualResult = queryWithSortBy(metadata,
+                "{'name': 'a', '$nor': [{'city': 'x', 'age': {'$gt': 15}}]}",
+                List.of(new SortField("_id", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"name\": \"a\", \"city\": \"x\", \"age\": 10}",
+                "{\"name\": \"a\", \"city\": \"y\", \"age\": 20}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldKeepUnindexedFilterInsideNorWhenInIsOnSortField() {
+        // Behavior: A single-field index on age and no index on city. A query with age >= 0,
+        // $nor of (age $in [10, 20] and city = 'x') and SORTBY age ASC returns the documents
+        // that are not both in city 'x' and aged 10 or 20, ordered by age.
+        final String BUCKET = "test-sortby-nor-with-in-on-sort-field";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, ageIndex);
+        insertJson(BUCKET,
+                "{'age': 10, 'city': 'x'}",
+                "{'age': 10, 'city': 'y'}",
+                "{'age': 30, 'city': 'x'}",
+                "{'age': 20, 'city': 'x'}");
+
+        List<String> actualResult = queryWithSortBy(metadata,
+                "{'$and': [{'age': {'$gte': 0}}, {'$nor': [{'age': {'$in': [10, 20]}, 'city': 'x'}]}]}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"age\": 10, \"city\": \"y\"}",
+                "{\"age\": 30, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
     // SORTBY with two fields
 
     private static final List<SortField> STATUS_ASC_AGE_ASC = List.of(

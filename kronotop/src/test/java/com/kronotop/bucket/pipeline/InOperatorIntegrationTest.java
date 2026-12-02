@@ -288,6 +288,40 @@ class InOperatorIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldReturnEmptyWhenAndHasEmptyIn() {
+        // Behavior: A query with role $in [] and name = 'Alice' has a null plan, because the
+        // empty $in matches nothing and makes the whole AND match nothing.
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata("test-bucket-and-with-empty-in");
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'role': {'$in': []}, 'name': 'Alice'}");
+        assertNull(planWithParams.plan());
+    }
+
+    @Test
+    void shouldIgnoreEmptyInInsideOr() {
+        // Behavior: A query with $or of role $in [] and name = 'Alice' drops the empty $in,
+        // because it matches nothing. The plan is a full scan with only the name filter.
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata("test-bucket-or-with-empty-in");
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata,
+                "{'$or': [{'role': {'$in': []}}, {'name': 'Alice'}]}");
+
+        FullScanNode fullScan = assertInstanceOf(FullScanNode.class, planWithParams.plan());
+        ResidualPredicate predicate = assertInstanceOf(ResidualPredicate.class, fullScan.predicate());
+        assertEquals("name", predicate.selector());
+    }
+
+    @Test
+    void shouldReturnEmptyForEmptyInInsideElemMatch() {
+        // Behavior: A query with scores $elemMatch $in [] has a null plan, because no array
+        // element can match an empty $in.
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata("test-bucket-elem-match-with-empty-in");
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'scores': {'$elemMatch': {'$in': []}}}");
+        assertNull(planWithParams.plan());
+    }
+
+    @Test
     void shouldMatchNullInList() {
         final String TEST_BUCKET_NAME = "test-bucket-null-in-list";
 

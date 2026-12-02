@@ -337,6 +337,27 @@ class NinOperatorIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldMatchOnlyNonEmptyArraysForEmptyNinInsideElemMatch() {
+        // Behavior: Four documents: scores is an array with elements, an empty array, a number,
+        // and missing. A query with scores $elemMatch $nin [] returns only the document whose
+        // scores array has elements, because the empty $nin matches every element.
+        final String TEST_BUCKET_NAME = "test-bucket-elem-match-with-empty-nin";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'scores': [1, 2]}"),
+                BSONUtil.jsonToDocumentThenBytes("{'scores': []}"),
+                BSONUtil.jsonToDocumentThenBytes("{'scores': 5}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'x'}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata, "{'scores': {'$elemMatch': {'$nin': []}}}");
+
+        assertEquals(List.of("{\"scores\": [1, 2]}"), actualResult);
+    }
+
+    @Test
     void shouldReturnAllForEmptyNin() {
         final String TEST_BUCKET_NAME = "test-bucket-empty-nin";
 

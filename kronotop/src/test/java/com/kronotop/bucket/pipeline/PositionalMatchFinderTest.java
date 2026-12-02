@@ -327,7 +327,7 @@ class PositionalMatchFinderTest {
                     new BqlGte("price", new Int32Val(100)),
                     new BqlGte("qty", new Int32Val(5))
             ));
-            BqlExpr query = new BqlElemMatch("items", innerExpr);
+            BqlExpr query = new BqlElemMatch("items", innerExpr, ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -348,7 +348,7 @@ class PositionalMatchFinderTest {
             ByteBuffer buffer = createDocument(doc);
             // Query: tags: { $elemMatch: { name: "blue" } }
             BqlExpr innerExpr = new BqlEq("name", new StringVal("blue"));
-            BqlExpr query = new BqlElemMatch("tags", innerExpr);
+            BqlExpr query = new BqlElemMatch("tags", innerExpr, ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("tags"));
@@ -412,7 +412,7 @@ class PositionalMatchFinderTest {
                     )));
 
             ByteBuffer buffer = createDocument(doc);
-            BqlExpr query = new BqlElemMatch("items", new BqlRegex("name", new RegexVal("^bl", "")));
+            BqlExpr query = new BqlElemMatch("items", new BqlRegex("name", new RegexVal("^bl", "")), ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -467,7 +467,7 @@ class PositionalMatchFinderTest {
                     )));
 
             ByteBuffer buffer = createDocument(doc);
-            BqlExpr query = new BqlElemMatch("items", new BqlIn("name", List.of(new RegexVal("^B", ""))));
+            BqlExpr query = new BqlElemMatch("items", new BqlIn("name", List.of(new RegexVal("^B", ""))), ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -485,7 +485,7 @@ class PositionalMatchFinderTest {
                     )));
 
             ByteBuffer buffer = createDocument(doc);
-            BqlExpr query = new BqlElemMatch("items", new BqlNin("name", List.of(new RegexVal("^Al", ""))));
+            BqlExpr query = new BqlElemMatch("items", new BqlNin("name", List.of(new RegexVal("^Al", ""))), ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -781,7 +781,7 @@ class PositionalMatchFinderTest {
             // Query: items: { $elemMatch: { $not: { price: { $gte: 100 } } } }
             // Matches element where price is NOT >= 100 (i.e., price < 100)
             BqlExpr innerExpr = new BqlNot(new BqlGte("price", new Int32Val(100)));
-            BqlExpr query = new BqlElemMatch("items", innerExpr);
+            BqlExpr query = new BqlElemMatch("items", innerExpr, ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -807,7 +807,7 @@ class PositionalMatchFinderTest {
                     )));
 
             ByteBuffer buffer = createDocument(doc);
-            BqlExpr query = new BqlElemMatch("items", new BqlExists("discount", true));
+            BqlExpr query = new BqlElemMatch("items", new BqlExists("discount", true), ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("items"));
@@ -838,7 +838,7 @@ class PositionalMatchFinderTest {
                     new BqlIn("status", List.of(new StringVal("shipped"), new StringVal("delivered"))),
                     new BqlGte("amount", new Int32Val(200))
             ));
-            BqlExpr query = new BqlElemMatch("orders", innerExpr);
+            BqlExpr query = new BqlElemMatch("orders", innerExpr, ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("orders"));
@@ -877,8 +877,8 @@ class PositionalMatchFinderTest {
             BqlExpr nestedElemMatch = new BqlElemMatch("items", new BqlAnd(List.of(
                     new BqlEq("name", new StringVal("Widget")),
                     new BqlGte("qty", new Int32Val(5))
-            )));
-            BqlExpr query = new BqlElemMatch("orders", nestedElemMatch);
+            )), ElemMatchForm.DOCUMENT);
+            BqlExpr query = new BqlElemMatch("orders", nestedElemMatch, ElemMatchForm.DOCUMENT);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("orders"));
@@ -1144,12 +1144,33 @@ class PositionalMatchFinderTest {
 
             ByteBuffer buffer = createDocument(doc);
             // $elemMatch with Int32 value against Int64 array elements
-            BqlExpr query = new BqlElemMatch("scores", new BqlGte("", new Int32Val(90)));
+            BqlExpr query = new BqlElemMatch("scores", new BqlGte("", new Int32Val(90)), ElemMatchForm.SCALAR);
 
             Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
                     buffer, query, Set.of("scores"));
 
             assertEquals(1, result.get("scores"), "Should match index 1 (Int64 92 >= Int32 90)");
+        }
+
+        @Test
+        void shouldSkipScalarElementsForDocumentElemMatch() {
+            // Behavior: The items array holds the number 5 and then a document with status 'b'.
+            // A $elemMatch with status $nin ['a'] matches index 1, because a condition on a
+            // field name skips elements that are not documents.
+            BsonDocument doc = new BsonDocument()
+                    .append("items", new BsonArray(List.of(
+                            new BsonInt32(5),
+                            new BsonDocument().append("status", new BsonString("b"))
+                    )));
+
+            ByteBuffer buffer = createDocument(doc);
+            BqlExpr query = new BqlElemMatch("items",
+                    new BqlNin("status", List.of(new StringVal("a"))), ElemMatchForm.DOCUMENT);
+
+            Map<String, Integer> result = PositionalMatchFinder.findMatchedPositions(
+                    buffer, query, Set.of("items"));
+
+            assertEquals(1, result.get("items"));
         }
 
         @Test

@@ -512,6 +512,42 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     }
 
     @Test
+    void shouldEmitCompoundIndexScanForEmptyNinWithTwoSortFields() {
+        // Behavior: A query with tags $nin [] matches every document, like an empty query. With
+        // SORTBY status ASC, age ASC and a compound index (status, age) it produces a
+        // PhysicalCompoundIndexScan on that index with no filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQueryWithSortBy("{ 'tags': { '$nin': [] } }", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC)), null);
+
+        PhysicalCompoundIndexScan scan = assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        assertEquals("idx_status_age", scan.index().name());
+        assertTrue(scan.filters().isEmpty());
+    }
+
+    @Test
+    void shouldKeepPhysicalTrueInsideElemMatchWithTwoSortFields() {
+        // Behavior: A compound index (status, age) and SORTBY status ASC, age ASC. A query with
+        // scores $elemMatch $nin [] produces a PhysicalElemMatch with a PhysicalTrue sub-plan.
+        // The always-true condition inside $elemMatch does not become a compound index scan.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQueryWithSortBy("{ 'scores': { '$elemMatch': { '$nin': [] } } }", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC)), null);
+
+        PhysicalElemMatch elemMatch = assertInstanceOf(PhysicalElemMatch.class, result);
+        assertEquals("scores", elemMatch.selector());
+        assertInstanceOf(PhysicalTrue.class, elemMatch.subPlan());
+    }
+
+    @Test
     void shouldEmitCompoundIndexScanForEmptyQueryWithTwoSortFields() {
         // Behavior: An empty query with SORTBY status ASC, age ASC and a compound index
         // (status, age) produces a PhysicalCompoundIndexScan on that index with no filters.

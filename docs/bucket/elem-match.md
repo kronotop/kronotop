@@ -414,6 +414,8 @@ the only conditions, the query falls back to a full scan with the `$elemMatch` f
 | Field is an empty array `[]`                 | `$elemMatch` evaluates to false                                                                              |
 | Array contains `null` elements               | `null` elements are evaluated normally. `$eq: null` matches them. Comparison operators like `$gt` skip them. |
 | Single-element array                         | Normal evaluation. The single element must satisfy all conditions.                                           |
+| Conditions on field names, scalar element    | The element is skipped. `{"status": {"$ne": "a"}}` never matches an element that is not a document.          |
+| Operators and field names in the same body   | The query fails with a parse error. `{"$gte": 80, "subject": "math"}` is not a valid `$elemMatch` body.      |
 
 ## Supported operators
 

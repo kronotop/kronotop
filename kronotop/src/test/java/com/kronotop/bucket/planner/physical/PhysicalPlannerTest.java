@@ -18,6 +18,7 @@ package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ast.BqlExpr;
+import com.kronotop.bucket.bql.ast.ElemMatchForm;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.logical.*;
 import org.junit.jupiter.api.DisplayName;
@@ -135,7 +136,7 @@ class PhysicalPlannerTest extends BasePhysicalPlannerTest {
         @DisplayName("LogicalElemMatch should transpose to PhysicalElemMatch with subplan transposition")
         void shouldTransposeLogicalElemMatchToPhysicalElemMatch() {
             LogicalElemMatch logicalElemMatch = new LogicalElemMatch("items",
-                    new LogicalFilter("price", Operator.GT, 100));
+                    new LogicalFilter("price", Operator.GT, 100), ElemMatchForm.DOCUMENT);
             PhysicalNode result = planLogical(logicalElemMatch);
 
             assertInstanceOf(PhysicalElemMatch.class, result);
