@@ -482,10 +482,9 @@ public class PipelineRewriter {
     private static boolean providesSortOrder(PipelineNode node, List<SortField> sortBy) {
         return switch (node) {
             case CompoundIndexScanNode scan -> scan.sortOrder(sortBy) != ScanDirection.NONE;
-            case IndexScanNode scan ->
-                    SingleFieldSortOrder.resolve(scan.getIndexDefinition(), sortBy) != ScanDirection.NONE;
-            case RangeScanNode scan ->
-                    SingleFieldSortOrder.resolve(scan.getIndexDefinition(), sortBy) != ScanDirection.NONE;
+            // A full scan reads the primary index, so it provides the order for SORTBY _id.
+            case ScanNode scan when scan.getIndexDefinition() instanceof SingleFieldIndexDefinition index ->
+                    SingleFieldSortOrder.resolve(index, sortBy) != ScanDirection.NONE;
             default -> false;
         };
     }

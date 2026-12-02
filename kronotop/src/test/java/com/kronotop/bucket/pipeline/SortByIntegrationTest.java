@@ -1008,6 +1008,32 @@ class SortByIntegrationTest extends BasePipelineTest {
         ), actualResult);
     }
 
+    @Test
+    void shouldSortByIdWhenAndHasFullScanAndIndexScan() {
+        // Behavior: A single-field index on score and no index on city. A query with city = 'x',
+        // score > 90 and SORTBY _id ASC returns the matching documents ordered by _id, which is
+        // the order they were inserted in.
+        final String BUCKET = "test-sortby-id-full-scan-and-index-scan";
+
+        SingleFieldIndexDefinition scoreIndex = TestIndexDefinitions.singleField("score-idx", "score", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET, scoreIndex);
+        insertJson(BUCKET,
+                "{'city': 'x', 'score': 99}",
+                "{'city': 'x', 'score': 91}",
+                "{'city': 'y', 'score': 95}",
+                "{'city': 'x', 'score': 95}",
+                "{'city': 'x', 'score': 50}");
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'city': 'x', 'score': {'$gt': 90}}",
+                List.of(new SortField("_id", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"city\": \"x\", \"score\": 99}",
+                "{\"city\": \"x\", \"score\": 91}",
+                "{\"city\": \"x\", \"score\": 95}"
+        ), actualResult);
+    }
+
     // SORTBY with two fields
 
     private static final List<SortField> STATUS_ASC_AGE_ASC = List.of(
