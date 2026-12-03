@@ -2397,4 +2397,40 @@ class CollationIntegrationTest extends BasePipelineTest {
             assertEquals(Set.of("istanbul", "\u0130stanbul"), extractNamesFromResults(results));
         }
     }
+
+    @Test
+    void shouldNotUseBinaryIndexForRangeWithCollatedQuery() {
+        // Behavior: The bucket has a binary STRING index on name. The documents are 'apple', 'Banana'
+        // and 'cherry'. A query with name > 'a' and name < 'd' and an English PRIMARY query collation
+        // uses a full scan, not the index, and returns all three documents.
+
+        final String BUCKET_NAME = "test-range-binary-index-vs-collation";
+
+        createBucket(BUCKET_NAME);
+        SingleFieldIndexDefinition indexDef = TestIndexDefinitions.singleField(
+                "name_1", "name", BsonType.STRING, false);
+        createIndexThenWaitForReadiness(TEST_NAMESPACE, BUCKET_NAME, indexDef);
+        BucketMetadata metadata = getBucketMetadata(BUCKET_NAME);
+
+        insertDocumentsAndGetObjectIds(BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'apple'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Banana'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'cherry'}")
+        ));
+
+        Collation englishPrimary = Collation.create("en", 1, null, null, null, null, null, null, null);
+        BsonDocument query = new BsonDocument("name", new BsonDocument("$gt", new BsonString("a"))
+                .append("$lt", new BsonString("d")));
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, BSONUtil.toBytes(query), null, englishPrimary);
+        assertInstanceOf(FullScanNode.class, planWithParams.plan());
+
+        QueryOptions options = QueryOptions.builder().build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
+
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            assertEquals(Set.of("apple", "Banana", "cherry"), extractNamesFromResults(results));
+        }
+    }
 }
