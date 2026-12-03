@@ -2,8 +2,7 @@
 
 [![Website](https://img.shields.io/badge/kronotop.com-docs-00c5d1?labelColor=061827)](https://kronotop.com) [![Build](https://img.shields.io/github/actions/workflow/status/kronotop/kronotop/maven.yaml?branch=main&label=build)](https://github.com/kronotop/kronotop/actions/workflows/maven.yaml) [![Release](https://img.shields.io/github/v/release/kronotop/kronotop)](https://github.com/kronotop/kronotop/releases/latest) [![Docker](https://img.shields.io/badge/ghcr.io-kronotop%2Fkronotop-2496ED?logo=docker&logoColor=white)](https://github.com/kronotop/kronotop/pkgs/container/kronotop) [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0) [![Discord](https://img.shields.io/discord/1004765247212638239.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/VPRNvdh2C)
 
-Kronotop is a distributed, transactional document database backed
-by [FoundationDB](https://github.com/apple/foundationdb).
+Kronotop is a distributed, transactional document database backed by [FoundationDB](https://github.com/apple/foundationdb).
 
 > Millions of databases. One cluster.
 
@@ -85,8 +84,7 @@ See the [roadmap](ROADMAP.md) for where Kronotop is headed.
 ## Quickstart
 
 The fastest way to try Kronotop is with Docker Compose. Prebuilt jars are also published on the
-[Releases page](https://github.com/kronotop/kronotop/releases); download them and run with `java -jar`,
-which requires Java 25 or newer.
+[Releases page](https://github.com/kronotop/kronotop/releases); download them and run with `java -jar`, which requires Java 25 or newer.
 
 Download the Docker Compose file:
 
@@ -520,8 +518,7 @@ initialization, shard routing, and replication configuration.
 The `INFO` command reports runtime metrics: clients, traffic, transactions, memory, Bucket, ZMap and vector index
 activity. Kronotop can also push these metrics to an OpenTelemetry collector over OTLP/HTTP. Ready-made Grafana
 dashboards are in [extras/observability](extras/observability). For a local setup with collector, Prometheus and
-Grafana,
-see [docker/observability](docker/observability).
+Grafana, see [docker/observability](docker/observability).
 
 ## Why These Building Blocks?
 
@@ -550,11 +547,10 @@ libraries like [JVector](https://github.com/datastax/jvector), which powers Kron
 
 ## About the Name
 
-[Chronotope](https://en.wikipedia.org/wiki/Chronotope) is a concept from literary theory introduced
-by [Mikhail Bakhtin](https://en.wikipedia.org/wiki/Mikhail_Bakhtin). It refers to the relationship
-between time and space in a narrative. An early goal of the project was to bring OLTP and OLAP workloads together under
-different data models. The name felt appropriate: the idea of time and space aligned with that ambition, and nobody in
-the database world seemed to be using it. Kronotop is the Turkish phonetic spelling of Chronotope.
+[Chronotope](https://en.wikipedia.org/wiki/Chronotope) is a concept from literary theory introduced by [Mikhail Bakhtin](https://en.wikipedia.org/wiki/Mikhail_Bakhtin). 
+It refers to the relationship between time and space in a narrative. An early goal of the project was to bring OLTP and 
+OLAP workloads together under different data models. The name felt appropriate: the idea of time and space aligned with 
+that ambition, and nobody in the database world seemed to be using it. Kronotop is the Turkish phonetic spelling of Chronotope.
 
 ## License
 
