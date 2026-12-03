@@ -220,7 +220,7 @@ class CommandMetadataLoaderTest {
         CommandMetadata zgetrange = CommandMetadataLoader.load("test-commands-keyspecs").get(ServerKind.EXTERNAL).get("ZGETRANGE");
 
         assertEquals(2, zgetrange.keySpecs().size());
-        KeySpec keyword = zgetrange.keySpecs().get(0);
+        KeySpec keyword = zgetrange.keySpecs().getFirst();
         assertEquals(BeginSearch.Type.KEYWORD, keyword.beginSearch().type());
         assertEquals("KEYS", keyword.beginSearch().keyword().keyword());
         assertEquals(-2, keyword.beginSearch().keyword().startfrom());
@@ -254,7 +254,7 @@ class CommandMetadataLoaderTest {
         assertNotNull(query);
         assertEquals(CommandGroup.BUCKET, query.group());
         assertEquals(-3, query.arity());
-        assertEquals(10, query.arguments().size());
+        assertEquals(9, query.arguments().size());
         assertEquals("SORTBY", query.arguments().get(2).token());
 
         CommandMetadata zset = commands.get("ZSET");
