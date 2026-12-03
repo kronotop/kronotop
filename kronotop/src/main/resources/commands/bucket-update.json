@@ -55,25 +55,32 @@
         "type": "block",
         "token": "SORTBY",
         "optional": true,
-        "summary": "Process the matching documents in this order.",
+        "summary": "Process the matching documents in the order of one or more fields. A comma separates the fields.",
         "arguments": [
           {
-            "name": "field",
-            "type": "string"
-          },
-          {
-            "name": "direction",
-            "type": "oneof",
+            "name": "sort-field",
+            "type": "block",
+            "multiple": true,
             "arguments": [
               {
-                "name": "asc",
-                "type": "pure-token",
-                "token": "ASC"
+                "name": "field",
+                "type": "string"
               },
               {
-                "name": "desc",
-                "type": "pure-token",
-                "token": "DESC"
+                "name": "direction",
+                "type": "oneof",
+                "arguments": [
+                  {
+                    "name": "asc",
+                    "type": "pure-token",
+                    "token": "ASC"
+                  },
+                  {
+                    "name": "desc",
+                    "type": "pure-token",
+                    "token": "DESC"
+                  }
+                ]
               }
             ]
           }

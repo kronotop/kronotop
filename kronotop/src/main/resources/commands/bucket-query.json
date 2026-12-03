@@ -50,25 +50,32 @@
         "type": "block",
         "token": "SORTBY",
         "optional": true,
-        "summary": "Return the results ordered by this field.",
+        "summary": "Return the results ordered by one or more fields. A comma separates the fields.",
         "arguments": [
           {
-            "name": "field",
-            "type": "string"
-          },
-          {
-            "name": "direction",
-            "type": "oneof",
+            "name": "sort-field",
+            "type": "block",
+            "multiple": true,
             "arguments": [
               {
-                "name": "asc",
-                "type": "pure-token",
-                "token": "ASC"
+                "name": "field",
+                "type": "string"
               },
               {
-                "name": "desc",
-                "type": "pure-token",
-                "token": "DESC"
+                "name": "direction",
+                "type": "oneof",
+                "arguments": [
+                  {
+                    "name": "asc",
+                    "type": "pure-token",
+                    "token": "ASC"
+                  },
+                  {
+                    "name": "desc",
+                    "type": "pure-token",
+                    "token": "DESC"
+                  }
+                ]
               }
             ]
           }
