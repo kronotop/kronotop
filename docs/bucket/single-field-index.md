@@ -286,12 +286,12 @@ Returns Bob (25) and Alice (30). Charlie (40) is excluded by `$lt: 40`, Diana (2
 2# "plan" =>
     1# "planner_version" => (integer) 1
     2# "nodeType" => "RangeScan"
-    3# "id" => (integer) 7
+    3# "id" => (integer) 6
     4# "scanType" => "RANGE_SCAN"
-    5# "index" => "selector:age.bsonType:INT32"
+    5# "index" => "idx_age"
     6# "selector" => "age"
-    7# "lowerBound" => "Param[ref=ParamRef[index=0]]"
-    8# "upperBound" => "Param[ref=ParamRef[index=1]]"
+    7# "lowerBound" => "?0"
+    8# "upperBound" => "?1"
     9# "includeLower" => (true)
    10# "includeUpper" => (false)
 ```

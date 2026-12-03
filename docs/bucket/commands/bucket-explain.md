@@ -47,10 +47,10 @@ The command returns a map containing the plan cache status and the execution pla
    6# "filters" =>
       1) 1# "selector" => "category"
          2# "operator" => "EQ"
-         3# "operand" => "Param[ref=ParamRef[index=0]]"
+         3# "operand" => "?0"
       2) 1# "selector" => "price"
          2# "operator" => "GT"
-         3# "operand" => "Param[ref=ParamRef[index=1]]"
+         3# "operand" => "?1"
 ```
 
 **RESP2 (array format):**
@@ -72,10 +72,10 @@ The command returns a map containing the plan cache status and the execution pla
    11) "filters"
    12) 1) 1# "selector" => "category"
           2# "operator" => "EQ"
-          3# "operand" => "Param[ref=ParamRef[index=0]]"
+          3# "operand" => "?0"
        2) 1# "selector" => "price"
           2# "operator" => "GT"
-          3# "operand" => "Param[ref=ParamRef[index=1]]"
+          3# "operand" => "?1"
 ```
 
 The `query_collation` field reflects the effective collation used during planning. It is omitted when no `COLLATION`
@@ -272,7 +272,7 @@ Response (RESP3):
    5# "index" => "primary-index"
    6# "selector" => "_id"
    7# "operator" => "EQ"
-   8# "operand" => "Param[ref=ParamRef[index=0]]"
+   8# "operand" => "?0"
 ```
 
 **Explain a range scan:**
@@ -292,8 +292,8 @@ Response (RESP3):
     4# "scanType" => "RANGE_SCAN"
     5# "index" => "primary-index"
     6# "selector" => "_id"
-    7# "lowerBound" => "Param[ref=ParamRef[index=0]]"
-    8# "upperBound" => "Param[ref=ParamRef[index=1]]"
+    7# "lowerBound" => "?0"
+    8# "upperBound" => "?1"
     9# "includeLower" => (true)
    10# "includeUpper" => (true)
 ```
@@ -319,7 +319,7 @@ Response (RESP3):
    5# "index" => "selector:age.bsonType:INT32"
    6# "selector" => "age"
    7# "operator" => "EQ"
-   8# "operand" => "Param[ref=ParamRef[index=1]]"
+   8# "operand" => "?1"
    9# "next" =>
       1# "planner_version" => (integer) 1
       2# "nodeType" => "TransformWithResidualPredicate"
@@ -331,7 +331,7 @@ Response (RESP3):
             1) 1# "type" => "PREDICATE"
                2# "selector" => "name"
                3# "operator" => "EQ"
-               4# "operand" => "Param[ref=ParamRef[index=0]]"
+               4# "operand" => "?0"
 ```
 
 **Explain a compound index scan:**
@@ -361,10 +361,10 @@ Response (RESP3):
    6# "filters" =>
       1) 1# "selector" => "category"
          2# "operator" => "EQ"
-         3# "operand" => "Param[ref=ParamRef[index=0]]"
+         3# "operand" => "?0"
       2) 1# "selector" => "price"
          2# "operator" => "GT"
-         3# "operand" => "Param[ref=ParamRef[index=1]]"
+         3# "operand" => "?1"
 ```
 
 **Explain a cached plan:**
@@ -388,5 +388,5 @@ After running a query, explaining the same query shape returns the cached plan:
       1# "type" => "PREDICATE"
       2# "selector" => "status"
       3# "operator" => "EQ"
-      4# "operand" => "Param[ref=ParamRef[index=0]]"
+      4# "operand" => "?0"
 ```

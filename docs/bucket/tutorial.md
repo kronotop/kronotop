@@ -828,7 +828,7 @@ Use `BUCKET.EXPLAIN` to see the plan for a query without running it:
    5# "index" => "selector:age.bsonType:INT32"
    6# "selector" => "age"
    7# "operator" => "GT"
-   8# "operand" => "Param[ref=ParamRef[index=0]]"
+   8# "operand" => "?0"
 ```
 
 ### Common node types
@@ -858,7 +858,7 @@ When `age` is indexed but `name` is not:
    5# "index" => "selector:age.bsonType:INT32"
    6# "selector" => "age"
    7# "operator" => "EQ"
-   8# "operand" => "Param[ref=ParamRef[index=1]]"
+   8# "operand" => "?1"
    9# "next" =>
       1# "planner_version" => (integer) 1
       2# "nodeType" => "TransformWithResidualPredicate"
@@ -870,7 +870,7 @@ When `age` is indexed but `name` is not:
             1) 1# "type" => "PREDICATE"
                2# "selector" => "name"
                3# "operator" => "EQ"
-               4# "operand" => "Param[ref=ParamRef[index=0]]"
+               4# "operand" => "?0"
 ```
 
 The plan uses an `IndexScan` on `age` followed by a `TransformWithResidualPredicate` that filters on `name`.

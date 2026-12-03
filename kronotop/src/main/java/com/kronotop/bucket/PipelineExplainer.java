@@ -16,10 +16,41 @@
 
 package com.kronotop.bucket;
 
-import com.kronotop.bucket.bql.ast.*;
+import com.kronotop.bucket.bql.ast.ArrayVal;
+import com.kronotop.bucket.bql.ast.BinaryVal;
+import com.kronotop.bucket.bql.ast.BooleanVal;
+import com.kronotop.bucket.bql.ast.BqlValue;
+import com.kronotop.bucket.bql.ast.DateTimeVal;
+import com.kronotop.bucket.bql.ast.DoubleVal;
+import com.kronotop.bucket.bql.ast.Int32Val;
+import com.kronotop.bucket.bql.ast.Int64Val;
+import com.kronotop.bucket.bql.ast.NullVal;
+import com.kronotop.bucket.bql.ast.StringVal;
+import com.kronotop.bucket.bql.ast.TimestampVal;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
-import com.kronotop.bucket.pipeline.*;
-import com.kronotop.server.resp3.*;
+import com.kronotop.bucket.pipeline.AlwaysTruePredicate;
+import com.kronotop.bucket.pipeline.CompoundIndexScanNode;
+import com.kronotop.bucket.pipeline.FullScanNode;
+import com.kronotop.bucket.pipeline.IndexScanNode;
+import com.kronotop.bucket.pipeline.Operand;
+import com.kronotop.bucket.pipeline.OrderedConcatNode;
+import com.kronotop.bucket.pipeline.ParamRef;
+import com.kronotop.bucket.pipeline.PipelineNode;
+import com.kronotop.bucket.pipeline.RangeScanNode;
+import com.kronotop.bucket.pipeline.ResidualAndNode;
+import com.kronotop.bucket.pipeline.ResidualOrNode;
+import com.kronotop.bucket.pipeline.ResidualPredicate;
+import com.kronotop.bucket.pipeline.ResidualPredicateNode;
+import com.kronotop.bucket.pipeline.TransformWithResidualPredicateNode;
+import com.kronotop.bucket.pipeline.UnionNode;
+import com.kronotop.server.resp3.ArrayRedisMessage;
+import com.kronotop.server.resp3.BooleanRedisMessage;
+import com.kronotop.server.resp3.DoubleRedisMessage;
+import com.kronotop.server.resp3.FullBulkStringRedisMessage;
+import com.kronotop.server.resp3.IntegerRedisMessage;
+import com.kronotop.server.resp3.MapRedisMessage;
+import com.kronotop.server.resp3.NullRedisMessage;
+import com.kronotop.server.resp3.RedisMessage;
 import io.netty.buffer.Unpooled;
 
 import java.nio.charset.StandardCharsets;
@@ -306,6 +337,6 @@ public class PipelineExplainer {
     }
 
     private static String placeholder(ParamRef ref) {
-        return Integer.toString(ref.index());
+        return "?" + ref.index();
     }
 }

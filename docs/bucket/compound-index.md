@@ -402,5 +402,5 @@ to a single-field index on `price` (if one exists) or a full scan.
       1# "type" => "PREDICATE"
       2# "selector" => "price"
       3# "operator" => "GT"
-      4# "operand" => "Param[ref=ParamRef[index=0]]"
+      4# "operand" => "?0"
 ```
