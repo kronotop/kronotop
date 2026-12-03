@@ -20,7 +20,6 @@ public enum QueryArgumentKey {
     BATCH,
     LIMIT,
     SORTBY,
-    RESULTSORT,
     PROJECTION,
     COLLATION,
     NAMESPACE,

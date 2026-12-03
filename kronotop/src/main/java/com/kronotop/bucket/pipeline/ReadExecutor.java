@@ -17,14 +17,6 @@
 package com.kronotop.bucket.pipeline;
 
 import com.apple.foundationdb.Transaction;
-import com.ibm.icu.text.Collator;
-import com.kronotop.bucket.Collation;
-import com.kronotop.bucket.TypeBracketComparator;
-import com.kronotop.bucket.index.SortDirection;
-import com.kronotop.bucket.index.SelectorMatcher;
-import com.kronotop.internal.StringUtil;
-import org.bson.BsonType;
-import org.bson.BsonValue;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -72,7 +64,7 @@ public final class ReadExecutor extends BaseExecutor implements Executor<List<By
                     for (PersistedEntry entry : persistedEntrySink.entries()) {
                         result.add(entry.document());
                     }
-                    yield applyLimit(ctx, resultSortIfNeeded(ctx, result));
+                    yield applyLimit(ctx, result);
                 }
                 case DocumentLocationSink documentLocationSink -> {
                     // Deduplicate by ObjectId only when a multi-key index produced the results
@@ -89,8 +81,7 @@ public final class ReadExecutor extends BaseExecutor implements Executor<List<By
 
                     result.addAll(documents);
 
-                    // Apply in-memory sorting if needed
-                    yield applyLimit(ctx, resultSortIfNeeded(ctx, result));
+                    yield applyLimit(ctx, result);
                 }
             };
         } finally {
@@ -104,57 +95,5 @@ public final class ReadExecutor extends BaseExecutor implements Executor<List<By
             return result.subList(0, batch);
         }
         return result;
-    }
-
-    /**
-     * Applies in-memory sorting when RESULTSORT is specified.
-     * Uses decorate-sort-undecorate to extract sort keys once instead of per comparison.
-     */
-    private List<ByteBuffer> resultSortIfNeeded(QueryContext ctx, List<ByteBuffer> result) {
-        if (result.size() <= 1) {
-            return result;
-        }
-
-        String resultSortByField = ctx.options().getResultSortField();
-        if (resultSortByField == null) {
-            return result;
-        }
-
-        SortDirection direction = ctx.options().getResultSortDirection();
-
-        Collation collation = CollationResolver.resolve(ctx.metadata(), resultSortByField, ctx.options().getCollation());
-        Collator collator = collation != null ? ctx.env().collatorCache().acquire(collation) : null;
-
-        // Decorate: extract sort keys once (O(N) extractions)
-        String[] sortSegments = StringUtil.split(resultSortByField);
-        List<SortEntry> decorated = new ArrayList<>(result.size());
-        for (ByteBuffer doc : result) {
-            BsonValue key = SelectorMatcher.match(sortSegments, doc);
-            decorated.add(new SortEntry(key, doc));
-        }
-
-        // Sort: compare pre-extracted keys only
-        decorated.sort((e1, e2) -> {
-            BsonValue a = e1.key();
-            BsonValue b = e2.key();
-            int cmp;
-            if (collator != null && a != null && b != null
-                    && a.getBsonType() == BsonType.STRING && b.getBsonType() == BsonType.STRING) {
-                cmp = collator.compare(a.asString().getValue(), b.asString().getValue());
-            } else {
-                cmp = TypeBracketComparator.INSTANCE.compare(a, b);
-            }
-            return direction == SortDirection.DESC ? -cmp : cmp;
-        });
-
-        // Undecorate: collect documents in sorted order
-        List<ByteBuffer> sorted = new ArrayList<>(decorated.size());
-        for (SortEntry entry : decorated) {
-            sorted.add(entry.document());
-        }
-        return sorted;
-    }
-
-    private record SortEntry(BsonValue key, ByteBuffer document) {
     }
 }

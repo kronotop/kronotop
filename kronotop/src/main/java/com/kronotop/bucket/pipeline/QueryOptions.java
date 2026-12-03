@@ -47,24 +47,12 @@ public class QueryOptions {
      */
     private final int batch;
 
-    /**
-     * The field name to use for in-memory result sorting. Defaults to null (no result sort).
-     */
-    private final String resultSortField;
-
-    /**
-     * The sort direction for in-memory result sorting (ASC or DESC). Defaults to ASC.
-     */
-    private final SortDirection resultSortDirection;
-
     private final UpdateOptions update;
 
     private final Collation collation;
 
     private QueryOptions(Builder builder) {
         this.sortBy = List.copyOf(builder.sortBy);
-        this.resultSortField = builder.resultSortField;
-        this.resultSortDirection = builder.resultSortDirection;
         this.limit = builder.limit;
         this.batch = builder.batch;
         this.update = builder.update;
@@ -125,24 +113,6 @@ public class QueryOptions {
         return batch;
     }
 
-    /**
-     * Returns the field name used for in-memory result sorting, or null if not requested.
-     *
-     * @return the result sort field name, or null
-     */
-    public String getResultSortField() {
-        return resultSortField;
-    }
-
-    /**
-     * Returns the sort direction for in-memory result sorting.
-     *
-     * @return the result sort direction
-     */
-    public SortDirection getResultSortDirection() {
-        return resultSortDirection;
-    }
-
     public UpdateOptions update() {
         return update;
     }
@@ -157,16 +127,6 @@ public class QueryOptions {
     public static class Builder {
         private UpdateOptions update;
         private Collation collation;
-
-        /**
-         * Field name for in-memory result sorting. Defaults to null.
-         */
-        private String resultSortField;
-
-        /**
-         * Result sort direction. Defaults to ASC.
-         */
-        private SortDirection resultSortDirection = SortDirection.ASC;
 
         /**
          * The SORTBY fields in the given order. The list starts empty.
@@ -225,28 +185,6 @@ public class QueryOptions {
                 throw new IllegalArgumentException("Batch size must be a non-negative integer");
             }
             this.batch = batch;
-            return this;
-        }
-
-        /**
-         * Sets the field name to use for in-memory result sorting.
-         *
-         * @param resultSortField the field name to sort results by
-         * @return this builder
-         */
-        public Builder resultSortField(String resultSortField) {
-            this.resultSortField = resultSortField;
-            return this;
-        }
-
-        /**
-         * Sets the sort direction for in-memory result sorting.
-         *
-         * @param resultSortDirection the sort direction
-         * @return this builder
-         */
-        public Builder resultSortDirection(SortDirection resultSortDirection) {
-            this.resultSortDirection = resultSortDirection;
             return this;
         }
 

@@ -26,8 +26,6 @@ public class BucketQueryArgs {
     private int batch;
     private final List<String> sortFields = new ArrayList<>();
     private final List<String> sortDirections = new ArrayList<>();
-    private String resultSortBy;
-    private String resultSortDirection;
     private String projection;
     private String collation;
     private String namespace;
@@ -46,12 +44,6 @@ public class BucketQueryArgs {
     public BucketQueryArgs sortBy(String field, String direction) {
         sortFields.add(field);
         sortDirections.add(direction);
-        return this;
-    }
-
-    public BucketQueryArgs resultSort(String field, String direction) {
-        this.resultSortBy = field;
-        this.resultSortDirection = direction;
         return this;
     }
 
@@ -94,12 +86,6 @@ public class BucketQueryArgs {
                 // A comma after a direction means another field follows.
                 args.add(i < last ? sortDirections.get(i) + "," : sortDirections.get(i));
             }
-        }
-
-        if (resultSortBy != null) {
-            args.add("RESULTSORT");
-            args.add(resultSortBy);
-            args.add(resultSortDirection);
         }
 
         if (projection != null) {

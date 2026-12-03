@@ -28,7 +28,6 @@ public class BucketQueryMessage extends AbstractBucketMessage implements Protoco
     public static final int MINIMUM_ARGUMENT_COUNT = 2;
     private static final Set<QueryArgumentKey> supportedArguments = EnumSet.of(
             QueryArgumentKey.SORTBY,
-            QueryArgumentKey.RESULTSORT,
             QueryArgumentKey.BATCH,
             QueryArgumentKey.PROJECTION,
             QueryArgumentKey.COLLATION,

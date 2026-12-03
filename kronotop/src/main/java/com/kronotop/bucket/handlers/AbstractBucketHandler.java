@@ -19,7 +19,13 @@ package com.kronotop.bucket.handlers;
 
 import com.kronotop.Context;
 import com.kronotop.KronotopException;
-import com.kronotop.bucket.*;
+import com.kronotop.bucket.BSONUtil;
+import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.bucket.BucketObjectIdArrayResponse;
+import com.kronotop.bucket.BucketService;
+import com.kronotop.bucket.BucketShard;
+import com.kronotop.bucket.Projector;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.BqlParser;
 import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.ast.BqlExpr;
@@ -35,8 +41,22 @@ import com.kronotop.bucket.pipeline.UpdateOptions;
 import com.kronotop.bucket.vector.VectorGraphIndexGroup;
 import com.kronotop.bucket.vector.VectorIndexNotReadyException;
 import com.kronotop.cluster.Route;
-import com.kronotop.server.*;
-import com.kronotop.server.resp3.*;
+import com.kronotop.server.Handler;
+import com.kronotop.server.InputType;
+import com.kronotop.server.ObjectIdFormat;
+import com.kronotop.server.RESPUtil;
+import com.kronotop.server.RejectException;
+import com.kronotop.server.ReplyType;
+import com.kronotop.server.Request;
+import com.kronotop.server.Response;
+import com.kronotop.server.Session;
+import com.kronotop.server.SessionAttributes;
+import com.kronotop.server.resp3.ArrayRedisMessage;
+import com.kronotop.server.resp3.DoubleRedisMessage;
+import com.kronotop.server.resp3.FullBulkStringRedisMessage;
+import com.kronotop.server.resp3.IntegerRedisMessage;
+import com.kronotop.server.resp3.MapRedisMessage;
+import com.kronotop.server.resp3.RedisMessage;
 import com.kronotop.transaction.TransactionUtil;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -46,7 +66,11 @@ import org.bson.types.ObjectId;
 import javax.annotation.Nonnull;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 /**
  * Base class for bucket command handlers providing common functionality for query execution,
@@ -362,15 +386,7 @@ public abstract class AbstractBucketHandler implements Handler {
         builder.limit(arguments.getLimit());
 
         for (SortField sortField : arguments.getSortBy()) {
-            if (sortField.field().equals(arguments.getResultSortBy())) {
-                throw new KronotopException("SORTBY and RESULTSORT cannot use the same field: '" + sortField.field() + "'");
-            }
             builder.sortBy(sortField.field(), sortField.direction());
-        }
-
-        if (arguments.getResultSortBy() != null) {
-            builder.resultSortField(arguments.getResultSortBy());
-            builder.resultSortDirection(arguments.getResultSortDirection());
         }
 
         if (updateOptions != null) {

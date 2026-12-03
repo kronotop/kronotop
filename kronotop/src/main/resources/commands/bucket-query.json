@@ -75,35 +75,6 @@
         ]
       },
       {
-        "name": "resultsort",
-        "type": "block",
-        "token": "RESULTSORT",
-        "optional": true,
-        "summary": "Sort each returned batch by this field.",
-        "arguments": [
-          {
-            "name": "field",
-            "type": "string"
-          },
-          {
-            "name": "direction",
-            "type": "oneof",
-            "arguments": [
-              {
-                "name": "asc",
-                "type": "pure-token",
-                "token": "ASC"
-              },
-              {
-                "name": "desc",
-                "type": "pure-token",
-                "token": "DESC"
-              }
-            ]
-          }
-        ]
-      },
-      {
         "name": "spec",
         "type": "string",
         "token": "PROJECTION",

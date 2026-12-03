@@ -18,7 +18,6 @@ package com.kronotop.bucket.handlers.protocol;
 
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.SortField;
-import com.kronotop.bucket.index.SortDirection;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,8 +32,6 @@ public class QueryArguments {
     private int batch;
     private int limit;
     private final List<SortField> sortBy = new ArrayList<>();
-    private String resultSortBy;
-    private SortDirection resultSortDirection;
     private byte[] projection;
     private Collation collation;
     private String namespace;
@@ -71,28 +68,6 @@ public class QueryArguments {
 
     public void addSortBy(SortField sortField) {
         sortBy.add(sortField);
-    }
-
-    /**
-     * Returns the result sort field name, or null if not specified.
-     */
-    public String getResultSortBy() {
-        return resultSortBy;
-    }
-
-    public void setResultSortBy(String resultSortBy) {
-        this.resultSortBy = resultSortBy;
-    }
-
-    /**
-     * Returns the result sort direction (ASC or DESC), or null if not specified.
-     */
-    public SortDirection getResultSortDirection() {
-        return resultSortDirection;
-    }
-
-    public void setResultSortDirection(SortDirection resultSortDirection) {
-        this.resultSortDirection = resultSortDirection;
     }
 
     /**

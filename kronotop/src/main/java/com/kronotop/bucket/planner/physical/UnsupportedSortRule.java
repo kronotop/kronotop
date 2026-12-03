@@ -68,7 +68,7 @@ public final class UnsupportedSortRule {
             }
             return new Violation(
                     "SORTBY '" + sortByField + "' cannot be used because the query's execution plan does not provide natural ordering on this field",
-                    "use RESULTSORT '" + sortByField + "' for in-memory sorting");
+                    "create a compound index with equality-filtered fields followed by '" + sortByField + "'");
         }
 
         return new Violation(

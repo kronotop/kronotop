@@ -135,18 +135,6 @@ public abstract class AbstractBucketMessage implements ProtocolMessage<Void> {
                     }
                     i = parseSortBy(request.getArguments(), i, arguments);
                 }
-                case RESULTSORT -> {
-                    if (!supportedArguments.contains(QueryArgumentKey.RESULTSORT)) {
-                        throw new UnsupportedArgumentException(QueryArgumentKey.RESULTSORT);
-                    }
-                    if (request.getArguments().size() <= i + 2) {
-                        throw ProtocolMessageUtil.illegalValue(argument.name(), FIELD_AND_DIRECTION);
-                    }
-                    arguments.setResultSortBy(ProtocolMessageUtil.readAsString(request.getArguments().get(i + 1)));
-                    arguments.setResultSortDirection(ProtocolMessageUtil.readEnum(
-                            SortDirection.class, request.getArguments().get(i + 2), SORT_DIRECTION));
-                    i += 2;
-                }
                 case PROJECTION -> {
                     if (!supportedArguments.contains(QueryArgumentKey.PROJECTION)) {
                         throw new UnsupportedArgumentException(QueryArgumentKey.PROJECTION);
