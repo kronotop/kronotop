@@ -10,7 +10,7 @@ Queries documents from a bucket using a filter expression.
 ## Syntax
 
 ```kronotop
-BUCKET.QUERY <bucket> <query> [SORTBY <field> <ASC|DESC>] [RESULTSORT <field> <ASC|DESC>] [PROJECTION <spec>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
+BUCKET.QUERY <bucket> <query> [SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]] [RESULTSORT <field> <ASC|DESC>] [PROJECTION <spec>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
 ```
 
 ## Arguments
@@ -21,7 +21,7 @@ Keyword names are not case-sensitive, and each keyword can appear at most once.
 |--------------|--------------------|----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `bucket`     | string             | Yes      | Name of the bucket to query.                                                                                                                                                                                                                                                                                           |
 | `query`      | JSON or BSON       | Yes      | Filter expression to match documents. Use `{}` to match all documents.                                                                                                                                                                                                                                                 |
-| `SORTBY`     | string + direction | No       | Sort results by a field. Requires field name followed by `ASC` or `DESC`.                                                                                                                                                                                                                                              |
+| `SORTBY`     | string + direction | No       | Sort results by one or more fields. Each field is followed by `ASC` or `DESC`, and a comma separates the fields. See [SORTBY](../sortby.md).                                                                                                                                                                           |
 | `RESULTSORT` | string + direction | No       | Sort each result batch in memory by any field (indexed or not). Requires field name followed by `ASC` or `DESC`. Does not guarantee global ordering across `BUCKET.ADVANCE` calls. See [RESULTSORT](../sortby.md#resultsort).                                                                                          |
 | `PROJECTION` | JSON or BSON       | No       | Projection specification that controls which fields appear in returned documents. Use `{"field": 1}` for inclusion or `{"field": 0}` for exclusion. See [Projection](../projection.md).                                                                                                                                |
 | `BATCH`      | integer            | No       | Maximum number of documents to return per batch. Must be non-negative. It does not cap the total number of results, use `LIMIT` for that. Use `BUCKET.ADVANCE` to get the next batch. When not specified, the session's default batch size is used (default: 100, configurable via `SESSION.ATTRIBUTE SET BATCH <n>`). |
@@ -120,14 +120,16 @@ standby, rejects the request with a redirect to the primary. Use `BUCKET.LOCATE`
 
 Argument errors:
 
-| Error Code | Error message                                               | Cause                                          |
-|------------|-------------------------------------------------------------|------------------------------------------------|
-| `ERR`      | `BATCH argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `LIMIT argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `Unknown sort direction: '<value>'`                         | The `SORTBY` direction is not `ASC` or `DESC`. |
-| `ERR`      | `Unknown argument: '<keyword>'`                             | -                                              |
-| `ERR`      | `Duplicate argument: '<keyword>'`                           | -                                              |
-| `ERR`      | `NAMESPACE argument must be followed by a namespace`        | -                                              |
+| Error Code | Error message                                                                  | Cause                                                                |
+|------------|--------------------------------------------------------------------------------|----------------------------------------------------------------------|
+| `ERR`      | `BATCH argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `LIMIT argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `Unknown sort direction: '<value>'`                                            | The `SORTBY` direction is not `ASC` or `DESC`.                       |
+| `ERR`      | `SORTBY argument must be followed by a field name and direction (ASC or DESC)` | A `SORTBY` field has no direction, or a comma has no field after it. |
+| `ERR`      | `SORTBY and RESULTSORT cannot use the same field: '<field>'`                   | A `SORTBY` field is also the `RESULTSORT` field.                     |
+| `ERR`      | `Unknown argument: '<keyword>'`                                                | -                                                                    |
+| `ERR`      | `Duplicate argument: '<keyword>'`                                              | -                                                                    |
+| `ERR`      | `NAMESPACE argument must be followed by a namespace`                           | -                                                                    |
 
 Namespace errors:
 
@@ -175,6 +177,15 @@ BUCKET.QUERY users '{"name": "Alice"}'
 ```kronotop
 BUCKET.QUERY users '{}' SORTBY age DESC
 ```
+
+**Query sorted by more than one field:**
+
+```kronotop
+BUCKET.QUERY users '{}' SORTBY status ASC, age DESC
+```
+
+Sorts by `status`, then by `age` when `status` is equal. This needs a compound index on `status` ascending and `age`
+descending. See [Sorting by More Than One Field](../sortby.md#sorting-by-more-than-one-field).
 
 **Query with a batch size:**
 

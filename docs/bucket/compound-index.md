@@ -270,22 +270,37 @@ predicates, evaluated against each candidate document after the index scan.
 A compound index can provide natural sort order for SORTBY, eliminating in-memory sorting. The query engine determines
 this as follows:
 
-1. Fields with equality (`$eq`) filters form a prefix of constant values. These are trivially sorted.
-2. The first field after the equality prefix is naturally sorted by the underlying tuple ordering.
-3. SORTBY is satisfied if the sort field is either in the equality prefix or is the first field after it.
+1. Fields with equality (`$eq`) filters have one value in every scanned entry, so they are already sorted. They are left
+   out of the remaining steps, both as index fields and as SORTBY fields. A SORTBY that names only such fields always
+   works, in any direction.
+2. The SORTBY fields must follow the remaining index fields from the left, in the same order, and skip none. A SORTBY
+   field that is not in the index fails this step.
+3. Every SORTBY direction matches the direction of its index field, or every direction is the opposite. In the second
+   case the engine reads the index backward. Mixed directions do not work.
+4. With two or more SORTBY fields, the index must not contain a multi-key field. One SORTBY field can use an index
+   with a multi-key field, but a query with no filter never uses such an index.
 
-### Example: compound index on `(a, b, c)`
+### Example: compound index on `(a, b, c)`, all fields ascending
 
-| Query filters   | SORTBY field | Index provides sort? | Why                                        |
-|-----------------|--------------|----------------------|--------------------------------------------|
-| `a = 1, b = 2`  | `c`          | Yes                  | EQ prefix on a, b. First non-EQ field is c |
-| `a = 1, b >= 5` | `b`          | Yes                  | EQ prefix on a. First non-EQ field is b    |
-| `a = 1, b >= 5` | `c`          | No                   | First non-EQ field is b, not c             |
-| `a = 1`         | `b`          | Yes                  | EQ prefix on a. First non-EQ field is b    |
-| `a = 1`         | `c`          | No                   | First non-EQ field is b, not c             |
+| Query filters   | SORTBY                       | Index provides sort? | Why                                        |
+|-----------------|------------------------------|----------------------|--------------------------------------------|
+| `a = 1, b = 2`  | `c ASC`                      | Yes                  | EQ on a, b. First non-EQ field is c        |
+| `a = 1, b >= 5` | `b ASC`                      | Yes                  | EQ on a. First non-EQ field is b           |
+| `a = 1, b >= 5` | `c ASC`                      | No                   | First non-EQ field is b, not c             |
+| `a = 1`         | `b DESC`                     | Yes                  | EQ on a. The index is read backward        |
+| `a = 1`         | `c ASC`                      | No                   | First non-EQ field is b, not c             |
+| none            | `a ASC, b ASC`               | Yes                  | Sort fields follow the index from the left |
+| none            | `a DESC, b DESC`             | Yes                  | All directions opposite, read backward     |
+| none            | `a ASC, b DESC`              | No                   | Mixed directions                           |
+| none            | `a ASC, c ASC`               | No                   | b is skipped                               |
+| none            | `b ASC, c ASC`               | No                   | Sort fields do not start at a              |
+| none            | `a ASC, b ASC, c ASC, d ASC` | No                   | d is not in the index                      |
+| `a = 1`         | `b ASC, c ASC`               | Yes                  | EQ on a. Sort fields start at b            |
+| `a = 1`         | `a ASC, b ASC`               | Yes                  | EQ on a. Sort fields start at b            |
+| `a = 1`         | `a DESC`                     | Yes                  | Only EQ fields, direction does not matter  |
 
 When a compound index can satisfy SORTBY, the query engine may prefer it over a single-field index to avoid in-memory
-sorting. Both ASC and DESC sort directions are supported.
+sorting. A SORTBY with two or more fields always needs a compound index. See [SORTBY](sortby.md).
 
 ## Constraints
 

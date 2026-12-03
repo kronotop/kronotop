@@ -3,21 +3,24 @@ title: "Sorting"
 description: "SORTBY controls the ordering of documents returned by BUCKET.QUERY and BUCKET.UPDATE."
 ---
 
-`SORTBY` controls the ordering of documents returned by `BUCKET.QUERY` and `BUCKET.UPDATE`. It accepts a field name and
-a direction (`ASC` or `DESC`). `BUCKET.DELETE` does not support `SORTBY`.
+`SORTBY` controls the ordering of documents returned by `BUCKET.QUERY` and `BUCKET.UPDATE`. It accepts one or more
+fields, each followed by a direction (`ASC` or `DESC`). A comma separates the fields. `BUCKET.DELETE` does not support
+`SORTBY`.
 
 ```kronotop
 BUCKET.QUERY users '{}' SORTBY age ASC BATCH 10
+BUCKET.QUERY users '{}' SORTBY status ASC, age DESC BATCH 10
 ```
 
-`SORTBY` requires an index on the sort field. The index provides natural ordering. FoundationDB stores index entries in
+With one field, `SORTBY` requires an index on the sort field. With two or more fields, it requires a compound index
+(see [Sorting by More Than One Field](#sorting-by-more-than-one-field)). The index provides natural ordering. FoundationDB stores index entries in
 sorted key order, so iterating through the index returns documents in the requested order without any in-memory sorting.
 
 If no suitable index exists, the query is rejected at planning time with an actionable error message.
 
 ## How SORTBY Works
 
-When the SORTBY field has a matching index and the optimizer selects it, the index itself provides the sort order.
+When the SORTBY fields have a matching index and the optimizer selects it, the index itself provides the sort order.
 
 - The index is read forward or backward, whichever gives the requested order. `ASC` and `DESC` both work on any
   index, whatever its own [sort order](single-field-index.md#sort-order-and-null-position) is.
@@ -102,7 +105,111 @@ BUCKET.QUERY users '{"status": {"$gt": "a"}}' SORTBY age ASC BATCH 10
 ```
 
 The last query is rejected because the range filter on `status` (a prefix field) breaks the ordering of `age` within the
-compound index.
+compound index. For the rules on two or more sort fields, see
+[Sorting by More Than One Field](#sorting-by-more-than-one-field).
+
+## Sorting by More Than One Field
+
+With two or more fields, `SORTBY` orders documents by the first field. A later field decides the order only when all
+earlier fields are equal.
+
+Only a compound index can provide this order, and the index must meet three rules:
+
+- The sort fields follow the index fields from the left, in the same order, and skip none. An index field with an
+  equality filter in the query does not count, because every scanned entry has the same value in it. A sort field that
+  is not in the index fails this rule.
+- Every sort direction matches the direction of its index field, or every sort direction is the opposite. In the
+  second case the engine reads the index backward. Mixed directions are rejected.
+- The index has no multi-key field. A multi-key field stores one entry for each array element, so the same document
+  can appear more than once in the index.
+
+Example: a compound index on `status` ascending and `age` descending.
+
+```kronotop
+BUCKET.INDEX CREATE users '{
+  "$compound": [{
+    "fields": [
+      {"selector": "status", "bson_type": "string"},
+      {"selector": "age", "bson_type": "int32", "direction": "desc"}
+    ]
+  }]
+}'
+```
+
+Insert six users. Each `status` value appears three times, with a different `age`:
+
+```kronotop
+127.0.0.1:5484> BUCKET.INSERT users DOCS '{"country": "TR", "status": "pending", "age": 19}' '{"country": "DE", "status": "active", "age": 25}' '{"country": "TR", "status": "pending", "age": 33}' '{"country": "TR", "status": "active", "age": 40}' '{"country": "DE", "status": "active", "age": 31}' '{"country": "TR", "status": "pending", "age": 27}'
+1) "69ce80c76597b10d87d13500"
+2) "69ce80c76597b10d87d13501"
+3) "69ce80c76597b10d87d13502"
+4) "69ce80c76597b10d87d13503"
+5) "69ce80c76597b10d87d13504"
+6) "69ce80c76597b10d87d13505"
+```
+
+Sort by `status` ascending, then by `age` descending:
+
+```kronotop
+127.0.0.1:5484> BUCKET.QUERY users '{}' SORTBY status ASC, age DESC BATCH 4
+1# "cursor_id" => (integer) 1
+2# "entries" =>
+   1) {"_id": "69ce80c76597b10d87d13503", "country": "TR", "status": "active", "age": 40}
+   2) {"_id": "69ce80c76597b10d87d13504", "country": "DE", "status": "active", "age": 31}
+   3) {"_id": "69ce80c76597b10d87d13501", "country": "DE", "status": "active", "age": 25}
+   4) {"_id": "69ce80c76597b10d87d13502", "country": "TR", "status": "pending", "age": 33}
+```
+
+The three `active` users come first, from the oldest to the youngest. The next batch continues inside `pending` in the
+same order:
+
+```kronotop
+127.0.0.1:5484> BUCKET.ADVANCE QUERY 1
+1# "cursor_id" => (integer) -1
+2# "entries" =>
+   1) {"_id": "69ce80c76597b10d87d13505", "country": "TR", "status": "pending", "age": 27}
+   2) {"_id": "69ce80c76597b10d87d13500", "country": "TR", "status": "pending", "age": 19}
+```
+
+With this index:
+
+| SORTBY                 | Works? | Why                                             |
+|------------------------|--------|-------------------------------------------------|
+| `status ASC, age DESC` | Yes    | Same directions as the index                    |
+| `status DESC, age ASC` | Yes    | Opposite directions, the index is read backward |
+| `status ASC, age ASC`  | No     | Mixed directions                                |
+| `age DESC, status ASC` | No     | The sort fields do not start at `status`        |
+
+An equality filter removes its field from the rule. Add a compound index on `country`, `status` and `age`, all
+ascending:
+
+```kronotop
+BUCKET.INDEX CREATE users '{
+  "$compound": [{
+    "fields": [
+      {"selector": "country", "bson_type": "string"},
+      {"selector": "status", "bson_type": "string"},
+      {"selector": "age", "bson_type": "int32"}
+    ]
+  }]
+}'
+```
+
+The sort fields skip `country`, but the query still works. The equality filter gives `country` one value in every
+scanned entry:
+
+```kronotop
+127.0.0.1:5484> BUCKET.QUERY users '{"country": "TR"}' SORTBY status ASC, age ASC BATCH 10
+1# "cursor_id" => (integer) -1
+2# "entries" =>
+   1) {"_id": "69ce80c76597b10d87d13503", "country": "TR", "status": "active", "age": 40}
+   2) {"_id": "69ce80c76597b10d87d13500", "country": "TR", "status": "pending", "age": 19}
+   3) {"_id": "69ce80c76597b10d87d13505", "country": "TR", "status": "pending", "age": 27}
+   4) {"_id": "69ce80c76597b10d87d13502", "country": "TR", "status": "pending", "age": 33}
+```
+
+The comma may stand alone or touch a field. `status ASC, age DESC`, `status ASC ,age DESC` and `status ASC,age DESC`
+are the same.
 
 ## Filter and Sort on Separate Single-Field Indexes
 
@@ -147,6 +254,16 @@ Compound index on `(status, age)`. The range on `status` breaks `age` ordering. 
 
 Two ways to fix: change the prefix filter to equality or create a dedicated single-field index on the sort field.
 
+### No compound index for two or more sort fields
+
+No compound index provides the order of the sort fields. The hint names the index to create. Fields with an equality
+filter come first in the hint.
+
+```kronotop
+127.0.0.1:5484> BUCKET.QUERY users '{}' SORTBY status ASC, age DESC
+(error) ERR Query cannot be executed: SORTBY 'status ASC, age DESC' requires a compound index that provides this ordering. Hint: create a compound index on (status ASC, age DESC)
+```
+
 ## Negation and Set Operators
 
 `$ne`, `$nin`, `$in`, and `$nor` interact with `SORTBY` differently depending on whether the operator targets the same
@@ -166,7 +283,8 @@ BUCKET.QUERY users '{"age": {"$nin": [20, 40]}}' SORTBY age ASC BATCH 10
 
 Both queries scan the `age` index in ascending order and skip excluded values. Global sort ordering is guaranteed.
 
-`$ne` and `$nin` on a **different** field than the sort field are rejected:
+`$ne` and `$nin` on a **different** field than the sort field are rejected, unless a compound index provides the order
+(see [Equality prefix on a compound index](#equality-prefix-on-a-compound-index)):
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{
@@ -190,7 +308,8 @@ The engine executes EQ scans in order: first `age = 10`, then `age = 30`, then `
 the next begins. Pagination across value boundaries is handled correctly. A `BUCKET.ADVANCE` call may resume mid-value
 or cross into the next value.
 
-`$in` on a **different** field than the sort field is rejected:
+`$in` on a **different** field than the sort field is rejected, unless a compound index provides the order
+(see [Equality prefix on a compound index](#equality-prefix-on-a-compound-index)):
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{
@@ -198,6 +317,18 @@ or cross into the next value.
 }' SORTBY age ASC
 (error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use RESULTSORT 'age' for in-memory sorting
 ```
+
+### Equality prefix on a compound index
+
+When the query has equality filters on the compound index fields before the sort field, the compound index provides the
+order. `$ne`, `$nin` and `$in` on other fields then only remove documents, and the query is accepted.
+
+```kronotop
+-- compound index on (status, age)
+BUCKET.QUERY users '{"status": "active", "role": {"$nin": ["admin", "editor"]}}' SORTBY age ASC BATCH 10
+```
+
+The index returns the `active` users in `age` order, and the `role` filter skips `admin` and `editor`.
 
 ### $nor
 
@@ -304,13 +435,16 @@ See [type-bracketing.md](type-bracketing.md) for the full type order and compari
 
 ## Plan Cache Interaction
 
-The SORTBY field is part of the plan cache key. Two queries with the same filter but different SORTBY fields produce
-different cache entries because different sort fields lead to different index selection during physical planning.
+The SORTBY fields, their directions and their order are part of the plan cache key. Two queries with the same filter
+but a different SORTBY produce different cache entries, because the sort fields and directions decide which index the
+physical planner selects and in which direction it reads the index.
 
 ```kronotop
 -- These produce separate cache entries:
 BUCKET.QUERY users '{}' SORTBY age ASC
 BUCKET.QUERY users '{}' SORTBY name ASC
+BUCKET.QUERY users '{}' SORTBY status ASC, age DESC
+BUCKET.QUERY users '{}' SORTBY age DESC, status ASC
 ```
 
 See [plan-cache.md](plan-cache.md) for details on cache keys, TTL, and eviction.
@@ -322,3 +456,5 @@ See [plan-cache.md](plan-cache.md) for details on cache keys, TTL, and eviction.
 - **Use `RESULTSORT`** when you need within-batch ordering on a field that doesn't have an index and global ordering is
   not required.
 - **Keep compound index prefix fields as EQ filters** when you need to sort on a trailing field in the compound index.
+- **Create a compound index for each multi-field sort order you use.** Its fields and directions must match the sort
+  fields, or all be the opposite.

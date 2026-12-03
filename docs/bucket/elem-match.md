@@ -140,7 +140,7 @@ BUCKET.QUERY orders '{"items": {"$elemMatch": {"status": {"$in": ["shipped", "de
 
 Matches Alice (shipped Headphones, delivered Novel) and Carol (shipped Desk).
 
-**Negative set.** Find orders with at least one item not in ["cancelled", "processing"]:
+**Negative set.** Find orders with at least one item not in `["cancelled", "processing"]`:
 
 ```kronotop
 BUCKET.QUERY orders '{"items": {"$elemMatch": {"status": {"$nin": ["cancelled", "processing"]}}}}'
@@ -187,7 +187,7 @@ Matches Alice (Headphones has both) and Bob (Laptop has both).
 BUCKET.QUERY orders '{"items": {"$elemMatch": {"tags": {"$size": 3}}}}'
 ```
 
-Matches only Bob (Laptop has ["sale", "new", "featured"]).
+Matches only Bob (Laptop has `["sale", "new", "featured"]`).
 
 **Combining $all and $size.** Find orders with at least one item tagged both "sale" and "new" with exactly 2 tags:
 
@@ -195,7 +195,7 @@ Matches only Bob (Laptop has ["sale", "new", "featured"]).
 BUCKET.QUERY orders '{"items": {"$elemMatch": {"tags": {"$all": ["sale", "new"], "$size": 2}}}}'
 ```
 
-Matches only Alice (Headphones has ["sale", "new"], exactly 2 tags). Bob's Laptop has those tags but 3 tags total.
+Matches only Alice (Headphones has `["sale", "new"]`, exactly 2 tags). Bob's Laptop has those tags but 3 tags total.
 
 ## Nested fields
 
@@ -325,7 +325,7 @@ does not match, so it stays unchanged.
 BUCKET.UPDATE sensors '{"readings": {"$elemMatch": {"$gte": 85}}}' '{"$set": {"readings.$": 100}}'
 ```
 
-For temp-02 (readings: [78, 82, 95]), 95 is the first element satisfying the condition. The result is [78, 82, 100].
+For temp-02 (readings: `[78, 82, 95]`), 95 is the first element satisfying the condition. The result is `[78, 82, 100]`.
 
 **Scalar string array.** Replace the first tag equal to "featured" with "promoted":
 
@@ -440,4 +440,4 @@ Quick reference for all operators supported inside `$elemMatch`:
 | `$elemMatch` | document field (array) | Nested `$elemMatch` for arrays within arrays       |
 
 `$in`, `$nin`, and `$all` also accept regular expression literals as elements, matched with `$regex` semantics. See
-[$regex](regex.md).
+[$regex](regular-expressions.md).

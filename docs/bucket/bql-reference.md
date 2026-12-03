@@ -35,6 +35,46 @@ Queries are JSON objects that specify conditions for matching documents.
 | `$lt`    | Less than             | `{ "age": { "$lt": 65 } }`           |
 | `$lte`   | Less than or equal    | `{ "price": { "$lte": 100 } }`       |
 
+Boolean values order `false` before `true`, so `{ "active": { "$gt": false } }` matches documents where `active` is
+`true`.
+
+### Comparison on Array Fields
+
+When a field holds an array, a comparison operator tests the elements of the array.
+
+| Operator                            | Matches when                             |
+|-------------------------------------|------------------------------------------|
+| `$eq`, `$gt`, `$gte`, `$lt`, `$lte` | At least one element meets the condition |
+| `$ne`                               | No element is equal to the value         |
+
+Take this document:
+
+```json
+{ "name": "Alice", "tags": [5, 7] }
+```
+
+These three queries match it:
+
+```json
+{ "tags": 5 }
+{ "tags": { "$gt": 6 } }
+{ "tags": { "$ne": 9 } }
+```
+
+`{ "tags": { "$ne": 5 } }` does not match, because one element is equal to 5.
+
+Each condition is tested on its own, so different elements can meet different conditions. This query matches the
+document, because the array holds both 5 and 7:
+
+```json
+{ "$and": [
+    { "tags": 5 },
+    { "tags": 7 }
+] }
+```
+
+To require that one element meets every condition, use [$elemMatch](elem-match.md).
+
 ### Range Queries
 
 Multiple operators on the same field are implicitly combined with AND:
@@ -110,7 +150,7 @@ Only string values match, and an array field matches if any string element match
 Regular expression literals are also accepted as elements of `$in`, `$nin`, and `$all` (BSON input only), where each
 regex element is matched with `$regex` semantics.
 
-Patterns use RE2 syntax. Backreferences and lookaround are not supported. See [$regex](regex.md) for matching
+Patterns use RE2 syntax. Backreferences and lookaround are not supported. See [$regex](regular-expressions.md) for matching
 semantics, negation with `$not`, use inside `$in`/`$nin`/`$all`, vector search filtering, and indexing behavior.
 
 ## Logical Operators

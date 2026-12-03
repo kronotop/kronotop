@@ -10,7 +10,7 @@ Returns the query execution plan for a given query without executing it.
 ## Syntax
 
 ```kronotop
-BUCKET.EXPLAIN <bucket> <query> [SORTBY <field> <ASC|DESC>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>]
+BUCKET.EXPLAIN <bucket> <query> [SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>]
 ```
 
 ## Arguments
@@ -21,7 +21,7 @@ Keyword names are not case-sensitive, and each keyword can appear at most once.
 |-------------|--------------------|----------|----------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `bucket`    | string             | Yes      | Name of the bucket to explain the query against.                                                                                                         |
 | `query`     | JSON or BSON       | Yes      | Filter expression to analyze. Use `{}` to match all documents.                                                                                           |
-| `SORTBY`    | string + direction | No       | Sort specification. Requires field name followed by `ASC` or `DESC`.                                                                                     |
+| `SORTBY`    | string + direction | No       | Sort specification. One or more fields, each followed by `ASC` or `DESC`, separated by commas.                                                           |
 | `BATCH`     | integer            | No       | Maximum number of documents per batch.                                                                                                                   |
 | `LIMIT`     | integer            | No       | Maximum total number of documents across all batches. `0` means no limit.                                                                                |
 | `COLLATION` | JSON               | No       | Query-level collation spec. When provided, the plan reflects how collation affects index selection.                                                      |
@@ -86,8 +86,9 @@ argument is provided.
 The `is_cached` field indicates whether the returned plan was retrieved from the plan cache.
 
 - `true`: The plan was previously built and cached by a command that runs the same query shape. Any query-executing
-  command populates the cache: `BUCKET.QUERY`, `BUCKET.DELETE`, `BUCKET.UPDATE`, and filtered `BUCKET.VECTOR`.
-  `BUCKET.EXPLAIN` itself never writes to the cache.
+  command populates the cache: `BUCKET.QUERY`, `BUCKET.DELETE`, and `BUCKET.UPDATE`. A filtered `BUCKET.VECTOR`
+  caches its filter plan under a separate key, so `BUCKET.EXPLAIN` never returns that plan. `BUCKET.EXPLAIN` itself
+  never writes to the cache.
 - `false`: The plan was freshly generated for this `BUCKET.EXPLAIN` call.
 
 A query shape is determined by the structure and operators in the query, not the literal operand values. Two queries
@@ -206,15 +207,16 @@ Residual predicates represent filter conditions that are evaluated after index s
 
 Argument errors:
 
-| Error Code | Error message                                               | Cause                                          |
-|------------|-------------------------------------------------------------|------------------------------------------------|
-| `ERR`      | `'CLOSE' is an unsupported argument`                        | `BUCKET.EXPLAIN` does not open a cursor.       |
-| `ERR`      | `BATCH argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `LIMIT argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `Unknown sort direction: '<value>'`                         | The `SORTBY` direction is not `ASC` or `DESC`. |
-| `ERR`      | `Unknown argument: '<keyword>'`                             | -                                              |
-| `ERR`      | `Duplicate argument: '<keyword>'`                           | -                                              |
-| `ERR`      | `NAMESPACE argument must be followed by a namespace`        | -                                              |
+| Error Code | Error message                                                                  | Cause                                                                |
+|------------|--------------------------------------------------------------------------------|----------------------------------------------------------------------|
+| `ERR`      | `'CLOSE' is an unsupported argument`                                           | `BUCKET.EXPLAIN` does not open a cursor.                             |
+| `ERR`      | `BATCH argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `LIMIT argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `Unknown sort direction: '<value>'`                                            | The `SORTBY` direction is not `ASC` or `DESC`.                       |
+| `ERR`      | `SORTBY argument must be followed by a field name and direction (ASC or DESC)` | A `SORTBY` field has no direction, or a comma has no field after it. |
+| `ERR`      | `Unknown argument: '<keyword>'`                                                | -                                                                    |
+| `ERR`      | `Duplicate argument: '<keyword>'`                                              | -                                                                    |
+| `ERR`      | `NAMESPACE argument must be followed by a namespace`                           | -                                                                    |
 
 Namespace errors:
 

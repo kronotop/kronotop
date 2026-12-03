@@ -103,9 +103,9 @@ Each cached plan is keyed by:
 | Bucket ID  | UUID of the bucket                    |
 | Shape hash | FNV-1a 64-bit hash of the query shape |
 
-The shape hash incorporates the `SORTBY` field and the collation setting when present. Two queries that differ
-only in their `SORTBY` field or collation produce different cache entries because these affect index selection
-and comparison behavior.
+The shape hash includes the `SORTBY` fields with their directions and order, and the collation setting when present.
+Two queries that differ only in `SORTBY` or collation produce different cache entries because these affect index
+selection and comparison behavior.
 
 ## Eviction and TTL
 

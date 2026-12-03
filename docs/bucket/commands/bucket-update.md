@@ -10,7 +10,7 @@ Updates documents in a bucket that match a filter expression.
 ## Syntax
 
 ```kronotop
-BUCKET.UPDATE <bucket> <query> <update> [SORTBY <field> <ASC|DESC>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
+BUCKET.UPDATE <bucket> <query> <update> [SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
 ```
 
 ## Arguments
@@ -22,7 +22,7 @@ Keyword names are not case-sensitive, and each keyword can appear at most once.
 | `bucket`    | string             | Yes      | Name of the bucket to update.                                                                                                                                                                                                                                                                |
 | `query`     | JSON or BSON       | Yes      | Filter expression to match documents. Use `{}` to match all documents.                                                                                                                                                                                                                       |
 | `update`    | JSON or BSON       | Yes      | Update document with update operators. Cannot be empty.                                                                                                                                                                                                                                      |
-| `SORTBY`    | string + direction | No       | Process documents in sorted order. Requires field name followed by `ASC` or `DESC`.                                                                                                                                                                                                          |
+| `SORTBY`    | string + direction | No       | Process documents in sorted order by one or more fields. Each field is followed by `ASC` or `DESC`, and a comma separates the fields. See [SORTBY](../sortby.md).                                                                                                                            |
 | `BATCH`     | integer            | No       | Maximum number of documents to update per batch. Must be non-negative. It does not cap the total number of results, use `LIMIT` for that. Use `BUCKET.ADVANCE` to get the next batch.                                                                                                        |
 | `LIMIT`     | integer            | No       | Maximum total number of documents the cursor updates across the first call and all `BUCKET.ADVANCE` calls. Must be non-negative. `0` means no limit (default). When the limit is reached, the response carries `cursor_id` `-1` and the cursor is removed. An upsert counts as one document. |
 | `COLLATION` | JSON               | No       | Query-level collation spec for locale-aware string comparison. Overrides index collation for this query.                                                                                                                                                                                     |
@@ -150,16 +150,17 @@ standby, rejects the request with a redirect to the primary. Use `BUCKET.LOCATE`
 
 Argument errors:
 
-| Error Code | Error message                                               | Cause                                          |
-|------------|-------------------------------------------------------------|------------------------------------------------|
-| `ERR`      | `Update argument cannot be empty`                           | -                                              |
-| `ERR`      | `Update document cannot be an empty document`               | -                                              |
-| `ERR`      | `BATCH argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `LIMIT argument must be followed by a non-negative integer` | -                                              |
-| `ERR`      | `Unknown sort direction: '<value>'`                         | The `SORTBY` direction is not `ASC` or `DESC`. |
-| `ERR`      | `Unknown argument: '<keyword>'`                             | -                                              |
-| `ERR`      | `Duplicate argument: '<keyword>'`                           | -                                              |
-| `ERR`      | `NAMESPACE argument must be followed by a namespace`        | -                                              |
+| Error Code | Error message                                                                  | Cause                                                                |
+|------------|--------------------------------------------------------------------------------|----------------------------------------------------------------------|
+| `ERR`      | `Update argument cannot be empty`                                              | -                                                                    |
+| `ERR`      | `Update document cannot be an empty document`                                  | -                                                                    |
+| `ERR`      | `BATCH argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `LIMIT argument must be followed by a non-negative integer`                    | -                                                                    |
+| `ERR`      | `Unknown sort direction: '<value>'`                                            | The `SORTBY` direction is not `ASC` or `DESC`.                       |
+| `ERR`      | `SORTBY argument must be followed by a field name and direction (ASC or DESC)` | A `SORTBY` field has no direction, or a comma has no field after it. |
+| `ERR`      | `Unknown argument: '<keyword>'`                                                | -                                                                    |
+| `ERR`      | `Duplicate argument: '<keyword>'`                                              | -                                                                    |
+| `ERR`      | `NAMESPACE argument must be followed by a namespace`                           | -                                                                    |
 
 Namespace errors:
 
@@ -221,6 +222,16 @@ BUCKET.UPDATE users '{"username": "alice"}' '{"$set": {"username": "alice", "sta
 ```kronotop
 BUCKET.UPDATE users '{"status": "pending"}' '{"$set": {"status": "active"}}' SORTBY created_at ASC
 ```
+
+**Update with sorting by more than one field:**
+
+```kronotop
+BUCKET.UPDATE users '{"status": "pending"}' '{"$set": {"status": "active"}}' SORTBY priority DESC, created_at ASC BATCH 50
+```
+
+Updates the pending users with the highest `priority` first, and the oldest first when `priority` is equal. With the
+`status` equality filter, this needs a compound index on `status`, `priority` descending and `created_at` ascending. See
+[Sorting by More Than One Field](../sortby.md#sorting-by-more-than-one-field).
 
 **Update with a batch size:**
 

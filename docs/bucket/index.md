@@ -79,11 +79,11 @@ containing field names and operator expressions.
 
 ### Sorting and Pagination
 
-`BUCKET.QUERY` and `BUCKET.UPDATE` accept `SORTBY <field> <ASC|DESC>` to control result ordering and `BATCH <n>` to
-cap the number of documents processed per batch. `LIMIT <n>` caps the total number of documents across all batches.
-Results are paginated through cursors. Call `BUCKET.ADVANCE` to fetch the next batch. When the result set ends or the
-`LIMIT` is reached, the response carries `cursor_id` `-1` and the cursor is removed automatically. Call
-`BUCKET.CLOSE` to release a cursor before that.
+`BUCKET.QUERY` and `BUCKET.UPDATE` accept `SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]` to control result
+ordering and `BATCH <n>` to cap the number of documents processed per batch. `LIMIT <n>` caps the total number of 
+documents across all batches. Results are paginated through cursors. Call `BUCKET.ADVANCE` to fetch the next batch. 
+When the result set ends or the `LIMIT` is reached, the response carries `cursor_id` `-1` and the cursor is removed 
+automatically. Call `BUCKET.CLOSE` to release a cursor before that.
 
 ```kronotop
 > BUCKET.QUERY users '{"age": {"$gte": 18}}' SORTBY name ASC BATCH 2
