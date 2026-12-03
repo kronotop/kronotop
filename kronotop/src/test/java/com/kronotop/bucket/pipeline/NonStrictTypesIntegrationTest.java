@@ -20,7 +20,6 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.TestUtil;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.BucketMetadata;
-import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
@@ -3026,123 +3025,6 @@ class NonStrictTypesIntegrationTest extends BasePipelineTest {
         assertTrue(actualResult.stream().anyMatch(r -> r.contains("\"name\": \"Alice\"")));
         assertTrue(actualResult.stream().anyMatch(r -> r.contains("\"name\": \"Bob\"")));
         assertTrue(actualResult.stream().anyMatch(r -> r.contains("\"name\": \"Diana\"")));
-    }
-
-    // RESULTSORT with Mixed Numeric Types
-
-    @Test
-    void shouldResultSortAscOnFieldWithMixedNumericTypes() {
-        // Behavior: RESULTSORT ASC on a field containing INT32, INT64, and DOUBLE values. All numeric
-        // types share the same type bracket and are sorted by numeric value using lossless widening.
-        final String TEST_BUCKET_NAME = "test-bucket-resultsort-mixed-numeric-asc";
-
-        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-index", "status", BsonType.STRING, false);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, statusIndex);
-
-        BsonDocument doc1 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonDouble(25.5));
-        BsonDocument doc2 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt32(10));
-        BsonDocument doc3 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt64(50));
-        BsonDocument doc4 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt32(30));
-        BsonDocument doc5 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonDouble(5.5));
-
-        List<byte[]> documents = List.of(
-                BSONUtil.toBytes(doc1),
-                BSONUtil.toBytes(doc2),
-                BSONUtil.toBytes(doc3),
-                BSONUtil.toBytes(doc4),
-                BSONUtil.toBytes(doc5)
-        );
-        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
-
-        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'status': 'active'}");
-        QueryOptions config = QueryOptions.builder()
-                .resultSortField("value")
-                .resultSortDirection(SortDirection.ASC)
-                .build();
-        QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
-
-        List<String> actualResult = new ArrayList<>();
-        try (Transaction tr = createTransaction()) {
-            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
-            for (ByteBuffer buffer : results) {
-                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
-            }
-        }
-
-        assertEquals(5, actualResult.size());
-        assertEquals("{\"status\": \"active\", \"value\": 5.5}", actualResult.get(0));
-        assertEquals("{\"status\": \"active\", \"value\": 10}", actualResult.get(1));
-        assertEquals("{\"status\": \"active\", \"value\": 25.5}", actualResult.get(2));
-        assertEquals("{\"status\": \"active\", \"value\": 30}", actualResult.get(3));
-        assertEquals("{\"status\": \"active\", \"value\": 50}", actualResult.get(4));
-    }
-
-    @Test
-    void shouldResultSortDescOnFieldWithMixedNumericTypes() {
-        // Behavior: RESULTSORT DESC on a field containing INT32, INT64, and DOUBLE values. All numeric
-        // types share the same type bracket and are sorted in descending numeric order using lossless
-        // widening.
-        final String TEST_BUCKET_NAME = "test-bucket-resultsort-mixed-numeric-desc";
-
-        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-index", "status", BsonType.STRING, false);
-        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, statusIndex);
-
-        BsonDocument doc1 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt32(10));
-        BsonDocument doc2 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonDouble(25.5));
-        BsonDocument doc3 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt64(50));
-        BsonDocument doc4 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonInt32(30));
-        BsonDocument doc5 = new BsonDocument()
-                .append("status", new BsonString("active"))
-                .append("value", new BsonDouble(5.5));
-
-        List<byte[]> documents = List.of(
-                BSONUtil.toBytes(doc1),
-                BSONUtil.toBytes(doc2),
-                BSONUtil.toBytes(doc3),
-                BSONUtil.toBytes(doc4),
-                BSONUtil.toBytes(doc5)
-        );
-        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
-
-        PlanWithParams planWithParams = createPlanWithParams(metadata, "{'status': 'active'}");
-        QueryOptions config = QueryOptions.builder()
-                .resultSortField("value")
-                .resultSortDirection(SortDirection.DESC)
-                .build();
-        QueryContext ctx = new QueryContext(getSession(), metadata, config, planWithParams.plan(), planWithParams.parameters());
-
-        List<String> actualResult = new ArrayList<>();
-        try (Transaction tr = createTransaction()) {
-            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
-            for (ByteBuffer buffer : results) {
-                actualResult.add(TestUtil.bsonToJsonWithoutId(buffer));
-            }
-        }
-
-        assertEquals(5, actualResult.size());
-        assertEquals("{\"status\": \"active\", \"value\": 50}", actualResult.get(0));
-        assertEquals("{\"status\": \"active\", \"value\": 30}", actualResult.get(1));
-        assertEquals("{\"status\": \"active\", \"value\": 25.5}", actualResult.get(2));
-        assertEquals("{\"status\": \"active\", \"value\": 10}", actualResult.get(3));
-        assertEquals("{\"status\": \"active\", \"value\": 5.5}", actualResult.get(4));
     }
 
     @Test

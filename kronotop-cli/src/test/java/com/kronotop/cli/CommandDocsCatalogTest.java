@@ -83,7 +83,6 @@ class CommandDocsCatalogTest {
                         scalar("bucket"),
                         scalar("query"),
                         sortBlock("sortby", "SORTBY"),
-                        sortBlock("resultsort", "RESULTSORT"),
                         optionalScalar("spec", "PROJECTION"),
                         optionalScalar("count", "BATCH"),
                         optionalScalar("limit", "LIMIT"),
@@ -142,7 +141,7 @@ class CommandDocsCatalogTest {
         CommandDocsCatalog catalog = new CommandDocsCatalog(bucketQueryDocs());
         assertEquals(List.of(
                 "bucket", "query",
-                "[SORTBY", "field", "ASC|DESC]", "[RESULTSORT", "field", "ASC|DESC]",
+                "[SORTBY", "field", "ASC|DESC]",
                 "[PROJECTION", "spec]", "[BATCH", "count]", "[LIMIT", "limit]", "[COLLATION", "spec]"
         ), catalog.usage("bucket.query"));
     }

@@ -44,7 +44,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Integration tests for index-based SORTBY functionality.
  * SORTBY requires a supporting index, single field or compound.
- * For in-memory result sorting tests, see {@link ResultSortIntegrationTest}.
  */
 class SortByIntegrationTest extends BasePipelineTest {
 
@@ -686,7 +685,7 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$ne': 'Alice'}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     // SORTBY with $nin
@@ -970,7 +969,7 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$nin': ['Alice', 'Bob']}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     // SORTBY Validation
@@ -988,7 +987,7 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'$nor': [{'age': 10}, {'age': 30}]}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     @Test
@@ -1005,7 +1004,7 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$in': ['Alice', 'Bob']}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     @Test

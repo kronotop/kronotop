@@ -177,7 +177,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "priority"));
         assertTrue(ex.getMessage().contains("SORTBY 'priority'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'priority'"));
     }
 
     @Test
@@ -190,7 +190,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'age': { '$gt': 20 } }", "score"));
         assertTrue(ex.getMessage().contains("SORTBY 'score'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'score'"));
     }
 
     @Test
@@ -207,7 +207,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ '$or': [{'role': 'admin'}, {'status': 'active'}] }", "salary"));
         assertTrue(ex.getMessage().contains("SORTBY 'salary'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'salary'"));
     }
 
     @Test
@@ -225,7 +225,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'score': { '$gt': 50 } }", "age"));
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     // Reject with "create an index"
@@ -445,14 +445,14 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     @Test
     void shouldRejectSortByWhenAndHasEmptyNinAndUnindexedFilter() {
         // Behavior: A single-field index on age and no index on city. A query with tags $nin [],
-        // city = 'x' and SORTBY age is rejected with the RESULTSORT hint, the same as the query
+        // city = 'x' and SORTBY age is rejected with the compound index hint, the same as the query
         // without the empty $nin.
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_age", "age", BsonType.INT32, false));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'tags': { '$nin': [] }, 'city': 'x' }", "age"));
-        assertTrue(ex.getMessage().contains("use RESULTSORT 'age' for in-memory sorting"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
     }
 
     @Test
@@ -583,7 +583,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
                 () -> planAndValidate("{ 'category': 'bugs' }", "name", collation("en"))
         );
         assertTrue(ex.getMessage().contains("SORTBY 'name'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'name'"));
     }
 
     @Test
@@ -598,7 +598,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
                 () -> planAndValidate("{ 'category': 'bugs' }", "name", null)
         );
         assertTrue(ex.getMessage().contains("SORTBY 'name'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'name'"));
     }
 
     @Test
@@ -612,7 +612,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
                 () -> planAndValidate("{ 'category': 'bugs' }", "score", collation("tr"))
         );
         assertTrue(ex.getMessage().contains("SORTBY 'score'"));
-        assertTrue(ex.getMessage().contains("RESULTSORT"));
+        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'score'"));
     }
 
     @Test
