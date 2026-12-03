@@ -16,8 +16,6 @@
 
 package com.kronotop.bucket.optimizer;
 
-import com.kronotop.bucket.index.IndexSelectionPolicy;
-import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.planner.Operator;
 import com.kronotop.bucket.planner.physical.*;
@@ -33,28 +31,12 @@ import java.util.List;
  * - AND(PhysicalIndexScan(name="john"), PhysicalIndexScan(age=25))
  * -> PhysicalIndexIntersection([name_index, age_index], [filters])
  */
-public class IndexIntersectionRule implements PhysicalOptimizationRule {
+public class IndexIntersectionRule extends AndOptimizationRule {
 
     private static final int MIN_INDEXES_FOR_INTERSECTION = 2;
 
     @Override
-    public PhysicalNode apply(PlannerContext context, PhysicalNode node) {
-        return switch (node) {
-            case PhysicalAnd and -> optimizeAnd(context, and);
-            case PhysicalNot not -> new PhysicalNot(context.nextId(), apply(context, not.child()));
-            case PhysicalElemMatch elemMatch ->
-                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
-            case PhysicalOr or -> new PhysicalOr(
-                    context.nextId(),
-                    or.children().stream()
-                            .map(child -> apply(context, child))
-                            .toList()
-            );
-            default -> node; // No optimization for other nodes
-        };
-    }
-
-    private PhysicalNode optimizeAnd(PlannerContext context, PhysicalAnd and) {
+    protected PhysicalNode optimizeAnd(PlannerContext context, PhysicalAnd and) {
         List<PhysicalNode> nonIndexedChildren = new ArrayList<>();
         List<IndexScanCandidate> indexCandidates = new ArrayList<>();
 
@@ -63,16 +45,14 @@ public class IndexIntersectionRule implements PhysicalOptimizationRule {
             PhysicalNode optimized = apply(context, child);
 
             // Check if this is an index scan with an equality condition
-            if (optimized instanceof PhysicalIndexScan(int ignoredId, PhysicalNode node, var ignoredIndex) &&
+            // Use the index that the planner chose. In a document array $elemMatch, the filter selector
+            // is relative to the array, so it does not name the index.
+            if (optimized instanceof PhysicalIndexScan(
+                    int ignoredId, PhysicalNode node, SingleFieldIndexDefinition index
+            ) &&
                     node instanceof PhysicalFilter filter &&
                     isEqualityOperator(filter.op())) {
-
-                SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(filter.selector(), IndexSelectionPolicy.READ);
-                if (index != null) {
-                    indexCandidates.add(new IndexScanCandidate(filter, index.definition()));
-                } else {
-                    nonIndexedChildren.add(optimized);
-                }
+                indexCandidates.add(new IndexScanCandidate(filter, index));
             } else {
                 nonIndexedChildren.add(optimized);
             }

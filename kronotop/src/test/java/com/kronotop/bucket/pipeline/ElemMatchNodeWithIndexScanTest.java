@@ -2287,4 +2287,26 @@ class ElemMatchNodeWithIndexScanTest extends BasePipelineTest {
         }
     }
 
+    @Test
+    void shouldUseNestedIndexForElemMatchWhenTopLevelFieldHasSameNameIndex() {
+        // Behavior: The bucket has an index on items.status and another index on the top-level
+        // status field. The document has top-level status 'x' and one item with status 'a' and
+        // qty 5. A query with items $elemMatch status 'a' and qty 5 returns that document.
+
+        final String TEST_BUCKET_NAME = "test-bucket-elemmatch-nested-and-top-level-index";
+
+        SingleFieldIndexDefinition nestedStatusIndex = TestIndexDefinitions.singleField("items-status-index", "items.status", BsonType.STRING, true);
+        SingleFieldIndexDefinition topLevelStatusIndex = TestIndexDefinitions.singleField("status-index", "status", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME, nestedStatusIndex, topLevelStatusIndex);
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Order1', 'status': 'x', 'items': [{'status': 'a', 'qty': 5}]}")
+        ));
+
+        List<String> actualResult = runQueryOnBucket(metadata,
+                "{'items': {'$elemMatch': {'status': 'a', 'qty': 5}}}");
+
+        assertEquals(List.of("{\"name\": \"Order1\", \"status\": \"x\", \"items\": [{\"status\": \"a\", \"qty\": 5}]}"), actualResult);
+    }
+
 }

@@ -32,26 +32,10 @@ import java.util.Map;
  * - AND(age >= 18, age < 65) -> PhysicalRangeScan("age", 18, 65, true, false, age_index)
  * - AND(score > 50, score <= 100) -> PhysicalRangeScan("score", 50, 100, false, true, score_index)
  */
-public class RangeScanConsolidationRule implements PhysicalOptimizationRule {
+public class RangeScanConsolidationRule extends AndOptimizationRule {
 
     @Override
-    public PhysicalNode apply(PlannerContext context, PhysicalNode node) {
-        return switch (node) {
-            case PhysicalAnd and -> optimizeAnd(context, and);
-            case PhysicalNot not -> new PhysicalNot(context.nextId(), apply(context, not.child()));
-            case PhysicalElemMatch elemMatch ->
-                    elemMatch.withSubPlan(context.nextId(), apply(context, elemMatch.subPlan()));
-            case PhysicalOr or -> new PhysicalOr(
-                    context.nextId(),
-                    or.children().stream()
-                            .map(child -> apply(context, child))
-                            .toList()
-            );
-            default -> node; // No optimization for other nodes
-        };
-    }
-
-    private PhysicalNode optimizeAnd(PlannerContext context, PhysicalAnd and) {
+    protected PhysicalNode optimizeAnd(PlannerContext context, PhysicalAnd and) {
         List<PhysicalNode> optimizedChildren = new ArrayList<>();
         Map<String, List<RangeCondition>> rangeConditions = new HashMap<>();
 
