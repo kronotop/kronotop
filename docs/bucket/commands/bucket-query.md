@@ -10,7 +10,7 @@ Queries documents from a bucket using a filter expression.
 ## Syntax
 
 ```kronotop
-BUCKET.QUERY <bucket> <query> [SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]] [RESULTSORT <field> <ASC|DESC>] [PROJECTION <spec>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
+BUCKET.QUERY <bucket> <query> [SORTBY <field> <ASC|DESC> [, <field> <ASC|DESC> ...]] [PROJECTION <spec>] [BATCH <n>] [LIMIT <n>] [COLLATION <spec>] [NAMESPACE <path>] [CLOSE]
 ```
 
 ## Arguments
@@ -22,7 +22,6 @@ Keyword names are not case-sensitive, and each keyword can appear at most once.
 | `bucket`     | string             | Yes      | Name of the bucket to query.                                                                                                                                                                                                                                                                                           |
 | `query`      | JSON or BSON       | Yes      | Filter expression to match documents. Use `{}` to match all documents.                                                                                                                                                                                                                                                 |
 | `SORTBY`     | string + direction | No       | Sort results by one or more fields. Each field is followed by `ASC` or `DESC`, and a comma separates the fields. See [SORTBY](../sortby.md).                                                                                                                                                                           |
-| `RESULTSORT` | string + direction | No       | Sort each result batch in memory by any field (indexed or not). Requires field name followed by `ASC` or `DESC`. Does not guarantee global ordering across `BUCKET.ADVANCE` calls. See [RESULTSORT](../sortby.md#resultsort).                                                                                          |
 | `PROJECTION` | JSON or BSON       | No       | Projection specification that controls which fields appear in returned documents. Use `{"field": 1}` for inclusion or `{"field": 0}` for exclusion. See [Projection](../projection.md).                                                                                                                                |
 | `BATCH`      | integer            | No       | Maximum number of documents to return per batch. Must be non-negative. It does not cap the total number of results, use `LIMIT` for that. Use `BUCKET.ADVANCE` to get the next batch. When not specified, the session's default batch size is used (default: 100, configurable via `SESSION.ATTRIBUTE SET BATCH <n>`). |
 | `LIMIT`      | integer            | No       | Maximum total number of documents the cursor returns across the first call and all `BUCKET.ADVANCE` calls. Must be non-negative. `0` means no limit (default). When the limit is reached, the response carries `cursor_id` `-1` and the cursor is removed.                                                             |
@@ -126,7 +125,6 @@ Argument errors:
 | `ERR`      | `LIMIT argument must be followed by a non-negative integer`                    | -                                                                    |
 | `ERR`      | `Unknown sort direction: '<value>'`                                            | The `SORTBY` direction is not `ASC` or `DESC`.                       |
 | `ERR`      | `SORTBY argument must be followed by a field name and direction (ASC or DESC)` | A `SORTBY` field has no direction, or a comma has no field after it. |
-| `ERR`      | `SORTBY and RESULTSORT cannot use the same field: '<field>'`                   | A `SORTBY` field is also the `RESULTSORT` field.                     |
 | `ERR`      | `Unknown argument: '<keyword>'`                                                | -                                                                    |
 | `ERR`      | `Duplicate argument: '<keyword>'`                                              | -                                                                    |
 | `ERR`      | `NAMESPACE argument must be followed by a namespace`                           | -                                                                    |
@@ -220,12 +218,6 @@ Returns at most 25 documents in total. The first two calls return 10 documents e
 
 ```kronotop
 BUCKET.QUERY users '{"status": "active"}' PROJECTION '{"name": 1, "email": 1}'
-```
-
-**Query with in-memory result sort (no index required):**
-
-```kronotop
-BUCKET.QUERY users '{"status": "active"}' RESULTSORT score ASC BATCH 10
 ```
 
 **Query with collation override:**

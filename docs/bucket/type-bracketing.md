@@ -3,8 +3,8 @@ title: "Type Bracketing"
 description: "Type bracketing defines a deterministic total ordering across all BSON types."
 ---
 
-Type bracketing defines a deterministic total ordering across all BSON types. When a `RESULTSORT` operation encounters
-mixed types in the sort field, this ordering ensures the result set has a well-defined, consistent sort order.
+Type bracketing defines a deterministic total ordering across all BSON types. When a query uses `$in` and `SORTBY` on
+the same field, the `$in` values can have different types, and this ordering decides which value is scanned first.
 
 ## Type Order
 
@@ -49,9 +49,7 @@ When two values share the same type bracket, they are compared by their actual v
 
 ## Where Type Bracketing Applies
 
-Type bracketing is used in in-memory `RESULTSORT` operations. When a query includes `RESULTSORT`, the matched documents
-are sorted using type bracketing before applying `BATCH`. It is also used at plan time to order `$in` scan predicates
-for `SORTBY` optimization.
+Type bracketing orders the `$in` scans when a query uses `$in` and `SORTBY` on the same field.
 
 Type bracketing is **not** used in:
 
@@ -59,19 +57,6 @@ Type bracketing is **not** used in:
   scan time.
 - Predicate evaluation: the query engine uses lossless numeric widening for numeric types and strict matching for
   non-numeric types.
-
-## Relationship with strict_types
-
-`strict_types` controls whether type mismatches during indexing produce errors or are silently skipped
-(see [strict-types.md](strict-types.md)). Type bracketing is orthogonal to this setting:
-
-- **strict_types = true** (default): A type mismatch at index time causes an error. However, fields that are not indexed
-  can still contain mixed types across documents. A full scan with `RESULTSORT` on such a field will encounter mixed
-  types, and type bracketing handles the ordering.
-- **strict_types = false**: Mismatched fields are silently skipped during indexing. Documents are still stored with
-  their original field types, so `RESULTSORT` on those fields will encounter mixed types.
-
-In both cases, type bracketing produces a consistent, deterministic sort order.
 
 ## Predicate Evaluation and Type Matching
 
@@ -81,5 +66,3 @@ types, lossless widening is applied: a predicate like `{age: {$gt: 30}}` (where 
 where
 `age` is Int32, Int64, Double, or Decimal128, and both values are promoted to a common lossless type before comparison.
 Documents where `age` is a String or any other non-numeric type are excluded.
-
-Type bracketing applies after filtering when sorting the matched results.

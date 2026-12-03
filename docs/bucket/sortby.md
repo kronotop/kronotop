@@ -82,9 +82,6 @@ To sort strings under a specific locale, create the index with that collation an
 > BUCKET.QUERY users '{}' SORTBY name ASC
 ```
 
-If you need a different collation for sorting than what the index provides, use `RESULTSORT` instead. It performs an
-in-memory sort on each batch and respects the full collation resolution order.
-
 ## Compound Index Support
 
 `SORTBY` works with compound indexes. Range queries on the sort field itself are fine. The index naturally provides
@@ -290,7 +287,7 @@ Both queries scan the `age` index in ascending order and skip excluded values. G
 127.0.0.1:5484> BUCKET.QUERY users '{
   "role": {"$nin": ["admin", "editor"]}
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use RESULTSORT 'age' for in-memory sorting
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
 ```
 
 ### $in
@@ -315,7 +312,7 @@ or cross into the next value.
 127.0.0.1:5484> BUCKET.QUERY users '{
   "name": {"$in": ["Alice", "Bob"]}
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use RESULTSORT 'age' for in-memory sorting
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
 ```
 
 ### Equality prefix on a compound index
@@ -339,10 +336,8 @@ iterates by `_id`, not by the sort field. `SORTBY` is rejected:
 127.0.0.1:5484> BUCKET.QUERY users '{
   "$nor": [{"age": 10}, {"age": 30}]
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use RESULTSORT 'age' for in-memory sorting
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
 ```
-
-Use `RESULTSORT` for in-memory per-batch sorting when `SORTBY` is not available.
 
 ## Pagination
 
@@ -371,39 +366,6 @@ stopped. The combined result of all batches is identical to sorting the full res
    4) {"_id": "69ce82626597b10d87d13507", "created_at": {"$date": "2025-11-27T00:00:00Z"}}
    5) {"_id": "69ce82626597b10d87d13506", "created_at": {"$date": "2025-11-26T00:00:00Z"}}
 ```
-
-## RESULTSORT
-
-`RESULTSORT` is a separate argument that provides in-memory per-batch sorting on any field, indexed or not. Unlike
-`SORTBY`, it does not require an index and does not guarantee global ordering across batches.
-
-```kronotop
-BUCKET.QUERY users '{}' RESULTSORT score ASC BATCH 10
-```
-
-- Works on any field, no index required.
-- Each batch is sorted independently in memory after documents are fetched.
-- **Global ordering across `BUCKET.ADVANCE` calls is NOT guaranteed.** Batch N+1 may contain values that would sort
-  before values in batch N.
-- `RESULTSORT` is available for `BUCKET.QUERY` only, not for `BUCKET.UPDATE` or `BUCKET.DELETE`.
-
-`SORTBY` and `RESULTSORT` serve different purposes: `SORTBY` provides globally sorted results through index ordering,
-while `RESULTSORT` provides per-batch ordering when an index is unavailable or unnecessary.
-
-### Collation
-
-When string values are compared during `RESULTSORT`, the effective collation is resolved in this order:
-
-1. **Query-level collation**: set via the `COLLATION` argument on the query.
-2. **Index-level collation (single-field)**: the collation defined on a single-field index whose selector matches the
-   `RESULTSORT` field.
-3. **Index-level collation (compound)**: if all READY compound indexes containing the `RESULTSORT` field as a `string`
-   field agree on the same collation, that collation is used. If any two disagree, this step is skipped.
-4. **Bucket-level collation**: the default collation configured on the bucket.
-5. **Binary comparison**: used when none of the above apply.
-
-This matches the collation precedence used for filter predicate evaluation, so the same field behaves consistently
-whether it appears in a filter or in `RESULTSORT`.
 
 ## Sorting by `_id`
 
@@ -453,8 +415,6 @@ See [plan-cache.md](plan-cache.md) for details on cache keys, TTL, and eviction.
 
 - **Create indexes on fields you sort by.** `SORTBY` requires an index. Without one, the query is rejected.
 - **Use `BUCKET.EXPLAIN`** to verify which index the optimizer selected.
-- **Use `RESULTSORT`** when you need within-batch ordering on a field that doesn't have an index and global ordering is
-  not required.
 - **Keep compound index prefix fields as EQ filters** when you need to sort on a trailing field in the compound index.
 - **Create a compound index for each multi-field sort order you use.** Its fields and directions must match the sort
   fields, or all be the opposite.

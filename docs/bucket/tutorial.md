@@ -465,8 +465,7 @@ BUCKET.QUERY users '{"age": {"$gt": 25}}' SORTBY age ASC BATCH 10
 `SORTBY` needs an index on the sort field, and the query plan must return results that are already in order by
 that field. Here the query filters and sorts on the same indexed field, so the index scan gives the order. The
 sort order holds across all `BUCKET.ADVANCE` calls. If the plan cannot give that order, the planner rejects the
-query. To sort by a field other than the filter field, create a compound index on both fields, or use
-`RESULTSORT` to sort each batch in memory.
+query. To sort by a field other than the filter field, create a compound index on both fields.
 
 This example needs the `age` index from the [Indexes](#indexes) section below. Kronotop builds indexes in the
 background and rejects `SORTBY` until the index reaches `READY` status. Check the status with
