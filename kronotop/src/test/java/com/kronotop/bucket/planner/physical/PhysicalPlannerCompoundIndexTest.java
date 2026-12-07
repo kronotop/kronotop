@@ -787,4 +787,32 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
 
         assertFalse(result instanceof PhysicalCompoundIndexScan);
     }
+
+    @Test
+    void shouldEmitCompoundIndexScanPerValueForInWithEqOnNextField() {
+        // Behavior: with a single-field index on a and a compound index on (a, b), the query
+        // a $in [1, 2] AND b = 5 plans an OR of two compound scans on idx_ab, one per $in value,
+        // each with a = value and b = 5 as index filters.
+        createSingleFieldIndex(TestIndexDefinitions.singleField("idx_a", "a", BsonType.INT32, false));
+        createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{ 'a': { '$in': [1, 2] }, 'b': 5 }");
+
+        assertInstanceOf(PhysicalOr.class, result);
+        PhysicalOr or = (PhysicalOr) result;
+        assertEquals(2, or.children().size());
+        for (PhysicalNode child : or.children()) {
+            assertInstanceOf(PhysicalCompoundIndexScan.class, child);
+            PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) child;
+            assertEquals("idx_ab", scan.index().name());
+            assertEquals(2, scan.filters().size());
+            assertEquals("a", scan.filters().get(0).selector());
+            assertEquals(Operator.EQ, scan.filters().get(0).op());
+            assertEquals("b", scan.filters().get(1).selector());
+            assertEquals(Operator.EQ, scan.filters().get(1).op());
+        }
+    }
 }

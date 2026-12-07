@@ -392,13 +392,13 @@ to a single-field index on `price` (if one exists) or a full scan.
 ```kronotop
 127.0.0.1:5484> BUCKET.EXPLAIN products '{"price": {"$gt": 20.0}}'
 1# "is_cached" => (true)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "FullScan"
-   3# "id" => (integer) 1
-   4# "scanType" => "FULL_SCAN"
-   5# "index" => "primary-index"
-   6# "predicate" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "FullScan"
+   2# "id" => (integer) 1
+   3# "scanType" => "FULL_SCAN"
+   4# "index" => "primary-index"
+   5# "predicate" =>
       1# "type" => "PREDICATE"
       2# "selector" => "price"
       3# "operator" => "GT"

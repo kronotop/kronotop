@@ -283,15 +283,15 @@ Returns Bob (25) and Alice (30). Charlie (40) is excluded by `$lt: 40`, Diana (2
 ```kronotop
 127.0.0.1:5484> BUCKET.EXPLAIN users '{"age": {"$gte": 25, "$lt": 40}}'
 1# "is_cached" => (true)
-2# "plan" =>
-    1# "planner_version" => (integer) 1
-    2# "nodeType" => "RangeScan"
-    3# "id" => (integer) 6
-    4# "scanType" => "RANGE_SCAN"
-    5# "index" => "idx_age"
-    6# "selector" => "age"
-    7# "lowerBound" => "?0"
-    8# "upperBound" => "?1"
-    9# "includeLower" => (true)
-   10# "includeUpper" => (false)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "RangeScan"
+   2# "id" => (integer) 6
+   3# "scanType" => "RANGE_SCAN"
+   4# "index" => "idx_age"
+   5# "selector" => "age"
+   6# "lowerBound" => "?0"
+   7# "upperBound" => "?1"
+   8# "includeLower" => (true)
+   9# "includeUpper" => (false)
 ```

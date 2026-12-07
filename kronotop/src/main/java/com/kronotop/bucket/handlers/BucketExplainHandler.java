@@ -31,6 +31,7 @@ import com.kronotop.server.Response;
 import com.kronotop.server.annotation.Command;
 import com.kronotop.server.annotation.MinimumArgumentCount;
 import com.kronotop.server.resp3.BooleanRedisMessage;
+import com.kronotop.server.resp3.IntegerRedisMessage;
 import com.kronotop.server.resp3.RedisMessage;
 
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ import static com.kronotop.AsyncCommandExecutor.supplyAsync;
 @Command(BucketExplainMessage.COMMAND)
 @MinimumArgumentCount(BucketExplainMessage.MINIMUM_ARGUMENT_COUNT)
 public class BucketExplainHandler extends AbstractBucketHandler implements Handler {
+    private static final int PLANNER_VERSION = 1;
 
     public BucketExplainHandler(BucketService service) {
         super(service);
@@ -79,6 +81,7 @@ public class BucketExplainHandler extends AbstractBucketHandler implements Handl
             if (input.queryCollation() != null) {
                 result.put(bulkString("query_collation"), PipelineExplainer.explainCollation(input.queryCollation()));
             }
+            result.put(bulkString("planner_version"), new IntegerRedisMessage(PLANNER_VERSION));
             result.put(bulkString("plan"), PipelineExplainer.explainAsMapMessage(input.plan()));
             response.writeMap(result);
         });

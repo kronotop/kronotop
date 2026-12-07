@@ -159,9 +159,9 @@ First execution. Plan is compiled and cached:
 ```kronotop
 > BUCKET.EXPLAIN users '{"status": "active"}'
 is_cached -> (boolean) false
-plan -> planner_version -> (integer) 1
-         nodeType -> "IndexScan"
-         ...
+planner_version -> (integer) 1
+plan -> nodeType -> "IndexScan"
+        ...
 ```
 
 Subsequent execution with the same shape. Plan is served from cache:
@@ -169,9 +169,9 @@ Subsequent execution with the same shape. Plan is served from cache:
 ```kronotop
 > BUCKET.EXPLAIN users '{"status": "inactive"}'
 is_cached -> (boolean) true
-plan -> planner_version -> (integer) 1
-         nodeType -> "IndexScan"
-         ...
+planner_version -> (integer) 1
+plan -> nodeType -> "IndexScan"
+        ...
 ```
 
 The plan structure is identical in both cases; only the bound parameter values differ.

@@ -32,19 +32,19 @@ planned but never executed.
 
 ## Return Value
 
-The command returns a map containing the plan cache status and the execution plan.
+The command returns a map with the plan cache status, the planner version, and the execution plan.
 
 **RESP3 (map format):**
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "CompoundIndexScan"
-   3# "id" => (integer) 4
-   4# "scanType" => "COMPOUND_INDEX_SCAN"
-   5# "index" => "idx_cat_price"
-   6# "filters" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "CompoundIndexScan"
+   2# "id" => (integer) 4
+   3# "scanType" => "COMPOUND_INDEX_SCAN"
+   4# "index" => "idx_cat_price"
+   5# "filters" =>
       1) 1# "selector" => "category"
          2# "operator" => "EQ"
          3# "operand" => "?0"
@@ -58,19 +58,19 @@ The command returns a map containing the plan cache status and the execution pla
 ```kronotop
 1) "is_cached"
 2) (false)
-3) "plan"
-4)  1) "planner_version"
-    2) (integer) 1
-    3) "nodeType"
-    4) "CompoundIndexScan"
-    5) "id"
-    6) (integer) 4
-    7) "scanType"
-    8) "COMPOUND_INDEX_SCAN"
-    9) "index"
-   10) "idx_cat_price"
-   11) "filters"
-   12) 1) 1# "selector" => "category"
+3) "planner_version"
+4) (integer) 1
+5) "plan"
+6)  1) "nodeType"
+    2) "CompoundIndexScan"
+    3) "id"
+    4) (integer) 4
+    5) "scanType"
+    6) "COMPOUND_INDEX_SCAN"
+    7) "index"
+    8) "idx_cat_price"
+    9) "filters"
+   10) 1) 1# "selector" => "category"
           2# "operator" => "EQ"
           3# "operand" => "?0"
        2) 1# "selector" => "price"
@@ -80,6 +80,8 @@ The command returns a map containing the plan cache status and the execution pla
 
 The `query_collation` field reflects the effective collation used during planning. It is omitted when no `COLLATION`
 argument is provided.
+
+The `planner_version` field is the plan format version, currently `1`.
 
 ## Plan Cache
 
@@ -98,11 +100,10 @@ with the same structure but different values share the same shape and therefore 
 
 Every plan node contains the following common fields:
 
-| Field             | Type    | Description                                      |
-|-------------------|---------|--------------------------------------------------|
-| `planner_version` | integer | Plan format version (currently `1`).             |
-| `nodeType`        | string  | The type of this plan node.                      |
-| `id`              | integer | Unique identifier for this node within the plan. |
+| Field      | Type    | Description                                      |
+|------------|---------|--------------------------------------------------|
+| `nodeType` | string  | The type of this plan node.                      |
+| `id`       | integer | Unique identifier for this node within the plan. |
 
 When a node has a downstream processing step, it includes a `next` field containing the next node in the pipeline chain.
 
@@ -244,13 +245,13 @@ Response (RESP3):
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "FullScan"
-   3# "id" => (integer) 1
-   4# "scanType" => "FULL_SCAN"
-   5# "index" => "primary-index"
-   6# "predicate" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "FullScan"
+   2# "id" => (integer) 1
+   3# "scanType" => "FULL_SCAN"
+   4# "index" => "primary-index"
+   5# "predicate" =>
       1# "type" => "ALWAYS_TRUE"
 ```
 
@@ -264,15 +265,15 @@ Response (RESP3):
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "IndexScan"
-   3# "id" => (integer) 2
-   4# "scanType" => "INDEX_SCAN"
-   5# "index" => "primary-index"
-   6# "selector" => "_id"
-   7# "operator" => "EQ"
-   8# "operand" => "?0"
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 2
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "primary-index"
+   5# "selector" => "_id"
+   6# "operator" => "EQ"
+   7# "operand" => "?0"
 ```
 
 **Explain a range scan:**
@@ -285,17 +286,17 @@ Response (RESP3):
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-    1# "planner_version" => (integer) 1
-    2# "nodeType" => "RangeScan"
-    3# "id" => (integer) 7
-    4# "scanType" => "RANGE_SCAN"
-    5# "index" => "primary-index"
-    6# "selector" => "_id"
-    7# "lowerBound" => "?0"
-    8# "upperBound" => "?1"
-    9# "includeLower" => (true)
-   10# "includeUpper" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "RangeScan"
+   2# "id" => (integer) 7
+   3# "scanType" => "RANGE_SCAN"
+   4# "index" => "primary-index"
+   5# "selector" => "_id"
+   6# "lowerBound" => "?0"
+   7# "upperBound" => "?1"
+   8# "includeLower" => (true)
+   9# "includeUpper" => (true)
 ```
 
 **Explain a query with an indexed field and a non-indexed field:**
@@ -311,21 +312,20 @@ Response (RESP3):
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "IndexScan"
-   3# "id" => (integer) 23
-   4# "scanType" => "INDEX_SCAN"
-   5# "index" => "selector:age.bsonType:INT32"
-   6# "selector" => "age"
-   7# "operator" => "EQ"
-   8# "operand" => "?1"
-   9# "next" =>
-      1# "planner_version" => (integer) 1
-      2# "nodeType" => "TransformWithResidualPredicate"
-      3# "id" => (integer) 26
-      4# "operation" => "FILTER"
-      5# "predicate" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 23
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "selector:age.bsonType:INT32"
+   5# "selector" => "age"
+   6# "operator" => "EQ"
+   7# "operand" => "?1"
+   8# "next" =>
+      1# "nodeType" => "TransformWithResidualPredicate"
+      2# "id" => (integer) 26
+      3# "operation" => "FILTER"
+      4# "predicate" =>
          1# "type" => "AND"
          2# "children" =>
             1) 1# "type" => "PREDICATE"
@@ -352,13 +352,13 @@ Response (RESP3):
 
 ```kronotop
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "CompoundIndexScan"
-   3# "id" => (integer) 4
-   4# "scanType" => "COMPOUND_INDEX_SCAN"
-   5# "index" => "idx_cat_price"
-   6# "filters" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "CompoundIndexScan"
+   2# "id" => (integer) 4
+   3# "scanType" => "COMPOUND_INDEX_SCAN"
+   4# "index" => "idx_cat_price"
+   5# "filters" =>
       1) 1# "selector" => "category"
          2# "operator" => "EQ"
          3# "operand" => "?0"
@@ -378,13 +378,13 @@ After running a query, explaining the same query shape returns the cached plan:
 
 > BUCKET.EXPLAIN users '{status: {$eq: "active"}}'
 1# "is_cached" => (true)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "FullScan"
-   3# "id" => (integer) 1
-   4# "scanType" => "FULL_SCAN"
-   5# "index" => "primary-index"
-   6# "predicate" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "FullScan"
+   2# "id" => (integer) 1
+   3# "scanType" => "FULL_SCAN"
+   4# "index" => "primary-index"
+   5# "predicate" =>
       1# "type" => "PREDICATE"
       2# "selector" => "status"
       3# "operator" => "EQ"

@@ -165,16 +165,16 @@ Use `BUCKET.EXPLAIN` to see which index the engine selected and whether the plan
   "region": {"$eq": "eu-west"}
 }'
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "TransformWithResidualPredicate"
-   3# "id" => (integer) 5
-   4# "child" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "TransformWithResidualPredicate"
+   2# "id" => (integer) 5
+   3# "child" =>
       1# "nodeType" => "IndexScan"
       2# "index" => "selector:region.bsonType:STRING"
       3# "selector" => "region"
       ...
-   5# "predicate" =>
+   4# "predicate" =>
       1# "selector" => "status"
       2# "operator" => "EQ"
       ...

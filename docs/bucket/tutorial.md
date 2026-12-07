@@ -819,15 +819,15 @@ Use `BUCKET.EXPLAIN` to see the plan for a query without running it:
 ```kronotop
 > BUCKET.EXPLAIN users '{"age": {"$gt": 25}}'
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "IndexScan"
-   3# "id" => (integer) 2
-   4# "scanType" => "INDEX_SCAN"
-   5# "index" => "selector:age.bsonType:INT32"
-   6# "selector" => "age"
-   7# "operator" => "GT"
-   8# "operand" => "?0"
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 2
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "selector:age.bsonType:INT32"
+   5# "selector" => "age"
+   6# "operator" => "GT"
+   7# "operand" => "?0"
 ```
 
 ### Common node types
@@ -849,21 +849,20 @@ When `age` is indexed but `name` is not:
 ```kronotop
 > BUCKET.EXPLAIN users '{"$and": [{"age": {"$eq": 25}}, {"name": {"$eq": "Alice"}}]}'
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "IndexScan"
-   3# "id" => (integer) 23
-   4# "scanType" => "INDEX_SCAN"
-   5# "index" => "selector:age.bsonType:INT32"
-   6# "selector" => "age"
-   7# "operator" => "EQ"
-   8# "operand" => "?1"
-   9# "next" =>
-      1# "planner_version" => (integer) 1
-      2# "nodeType" => "TransformWithResidualPredicate"
-      3# "id" => (integer) 26
-      4# "operation" => "FILTER"
-      5# "predicate" =>
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 23
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "selector:age.bsonType:INT32"
+   5# "selector" => "age"
+   6# "operator" => "EQ"
+   7# "operand" => "?1"
+   8# "next" =>
+      1# "nodeType" => "TransformWithResidualPredicate"
+      2# "id" => (integer) 26
+      3# "operation" => "FILTER"
+      4# "predicate" =>
          1# "type" => "AND"
          2# "children" =>
             1) 1# "type" => "PREDICATE"

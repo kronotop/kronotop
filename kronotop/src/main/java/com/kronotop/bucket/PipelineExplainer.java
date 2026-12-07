@@ -65,7 +65,6 @@ import java.util.Map;
  * an older protocol version.
  */
 public class PipelineExplainer {
-    private static final int PLANNER_VERSION = 1;
 
     /**
      * Explains a pipeline node as a map structure.
@@ -75,7 +74,6 @@ public class PipelineExplainer {
      */
     public static Map<RedisMessage, RedisMessage> explain(PipelineNode node) {
         Map<RedisMessage, RedisMessage> result = new LinkedHashMap<>();
-        result.put(key("planner_version"), intValue(PLANNER_VERSION));
 
         if (node == null) {
             return result;

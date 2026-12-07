@@ -129,6 +129,8 @@ class BucketExplainHandlerTest extends BaseBucketHandlerTest {
 
     @Test
     void shouldIncludePlannerVersionInResponse() {
+        // Behavior: EXPLAIN returns planner_version = 1 once at the top level of the response,
+        // and the plan node does not contain planner_version.
         insertDocumentsAndGetObjectIds(List.of(TEST_DOCUMENT));
 
         BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
@@ -140,15 +142,12 @@ class BucketExplainHandlerTest extends BaseBucketHandlerTest {
 
         assertInstanceOf(MapRedisMessage.class, msg);
         MapRedisMessage mapMessage = (MapRedisMessage) msg;
-        MapRedisMessage plan = getPlan(mapMessage);
 
-        // Verify planner_version is the first entry in the plan
-        Map.Entry<RedisMessage, RedisMessage> firstEntry = plan.children().entrySet().iterator().next();
-        assertInstanceOf(FullBulkStringRedisMessage.class, firstEntry.getKey());
-        assertEquals("planner_version", ((FullBulkStringRedisMessage) firstEntry.getKey()).content().toString(StandardCharsets.UTF_8));
+        RedisMessage plannerVersion = findInMapMessage(mapMessage, "planner_version");
+        assertInstanceOf(IntegerRedisMessage.class, plannerVersion);
+        assertEquals(1, ((IntegerRedisMessage) plannerVersion).value());
 
-        assertInstanceOf(IntegerRedisMessage.class, firstEntry.getValue());
-        assertEquals(1, ((IntegerRedisMessage) firstEntry.getValue()).value());
+        assertNull(findInMapMessage(getPlan(mapMessage), "planner_version"));
     }
 
     @Test

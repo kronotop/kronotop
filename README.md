@@ -375,15 +375,15 @@ created above is picked up by the planner:
 ```
 127.0.0.1:5484> BUCKET.EXPLAIN orders '{"price": {"$gte": 24.3}}'
 1# "is_cached" => (false)
-2# "plan" =>
-   1# "planner_version" => (integer) 1
-   2# "nodeType" => "IndexScan"
-   3# "id" => (integer) 2
-   4# "scanType" => "INDEX_SCAN"
-   5# "index" => "selector:price.bsonType:DOUBLE"
-   6# "selector" => "price"
-   7# "operator" => "GTE"
-   8# "operand" => "Param[ref=ParamRef[index=0]]"
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 2
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "selector:price.bsonType:DOUBLE"
+   5# "selector" => "price"
+   6# "operator" => "GTE"
+   7# "operand" => "Param[ref=ParamRef[index=0]]"
 ```
 
 ### Vector Search

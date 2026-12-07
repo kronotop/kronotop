@@ -52,13 +52,6 @@ class PipelineExplainerTest {
     }
 
     @Test
-    void shouldReturnPlannerVersionForNullNode() {
-        Map<RedisMessage, RedisMessage> result = PipelineExplainer.explain(null);
-        assertEquals(1, result.size());
-        assertTrue(containsKey(result, "planner_version"));
-    }
-
-    @Test
     void shouldExplainIndexScanNode() {
         SingleFieldIndexDefinition indexDef = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         IndexScanPredicate predicate = new IndexScanPredicate(1, "age", Operator.EQ, new Operand.Literal(new Int32Val(25)));
