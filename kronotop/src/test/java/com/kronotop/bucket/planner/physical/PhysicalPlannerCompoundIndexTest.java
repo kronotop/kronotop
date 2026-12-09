@@ -480,8 +480,9 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
 
     @Test
     void shouldNotEmitCompoundIndexScanForInOperatorWithSortBy() {
-        // Behavior: $in operator is not EQ, so compound index SORTBY optimization
-        // does not apply. Even if it did, the sort across multiple prefix values would be wrong.
+        // Behavior: with a compound index on (category, priority) and no index on category, the
+        // query category $in [bugs, features] with SORTBY priority plans a full scan. One scan
+        // per category value would not return the entries in priority order.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
                 TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
                 TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
@@ -489,7 +490,28 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
 
         PhysicalNode result = planQuery("{ 'category': { '$in': ['bugs', 'features'] } }", "priority");
 
-        assertFalse(result instanceof PhysicalCompoundIndexScan);
+        assertInstanceOf(PhysicalFullScan.class, result);
+    }
+
+    @Test
+    void shouldEmitSingleCompoundIndexScanForSingleValueInWithSortBy() {
+        // Behavior: with a compound index on (a, b), the query a $in [1] AND b > 5 with SORTBY b
+        // plans one compound scan on idx_ab with a = 1 and b > 5 as index filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{ 'a': { '$in': [1] }, 'b': { '$gt': 5 } }", "b");
+
+        assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) result;
+        assertEquals("idx_ab", scan.index().name());
+        assertEquals(2, scan.filters().size());
+        assertEquals("a", scan.filters().get(0).selector());
+        assertEquals(Operator.EQ, scan.filters().get(0).op());
+        assertEquals("b", scan.filters().get(1).selector());
+        assertEquals(Operator.GT, scan.filters().get(1).op());
     }
 
     @Test
@@ -814,5 +836,62 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
             assertEquals("b", scan.filters().get(1).selector());
             assertEquals(Operator.EQ, scan.filters().get(1).op());
         }
+    }
+
+    @Test
+    void shouldEmitSingleCompoundIndexScanForSingleValueIn() {
+        // Behavior: with a compound index on (a, b), the query a $in [1] AND b = 5 plans a single
+        // compound scan on idx_ab with a = 1 and b = 5 as index filters.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{ 'a': { '$in': [1] }, 'b': 5 }");
+
+        assertInstanceOf(PhysicalCompoundIndexScan.class, result);
+        PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) result;
+        assertEquals("idx_ab", scan.index().name());
+        assertEquals(2, scan.filters().size());
+        assertEquals("a", scan.filters().get(0).selector());
+        assertEquals(Operator.EQ, scan.filters().get(0).op());
+        assertEquals("b", scan.filters().get(1).selector());
+        assertEquals(Operator.EQ, scan.filters().get(1).op());
+    }
+
+    @Test
+    void shouldExpandOnlyFirstInWhenTwoFieldsUseIn() {
+        // Behavior: with a compound index on (a, b), the query a $in [1, 2] AND b $in [5, 6] plans
+        // an AND of two children. The first is an OR of two compound scans on idx_ab, each with
+        // one EQ filter on a. The second is a full scan with the $in filter on b.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_ab", List.of(
+                TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalNode result = planQuery("{ 'a': { '$in': [1, 2] }, 'b': { '$in': [5, 6] } }");
+
+        assertInstanceOf(PhysicalAnd.class, result);
+        PhysicalAnd and = (PhysicalAnd) result;
+        assertEquals(2, and.children().size());
+
+        assertInstanceOf(PhysicalOr.class, and.children().get(0));
+        PhysicalOr or = (PhysicalOr) and.children().get(0);
+        assertEquals(2, or.children().size());
+        for (PhysicalNode child : or.children()) {
+            assertInstanceOf(PhysicalCompoundIndexScan.class, child);
+            PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) child;
+            assertEquals("idx_ab", scan.index().name());
+            assertEquals(1, scan.filters().size());
+            assertEquals("a", scan.filters().getFirst().selector());
+            assertEquals(Operator.EQ, scan.filters().getFirst().op());
+        }
+
+        assertInstanceOf(PhysicalFullScan.class, and.children().get(1));
+        PhysicalFullScan fullScan = (PhysicalFullScan) and.children().get(1);
+        assertInstanceOf(PhysicalFilter.class, fullScan.node());
+        PhysicalFilter filter = (PhysicalFilter) fullScan.node();
+        assertEquals("b", filter.selector());
+        assertEquals(Operator.IN, filter.op());
     }
 }

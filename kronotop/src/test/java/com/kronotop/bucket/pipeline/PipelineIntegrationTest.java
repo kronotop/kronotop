@@ -1042,4 +1042,41 @@ class PipelineIntegrationTest extends BasePipelineTest {
             assertEquals(Set.of(3000, 5000, 7000), extractIntegerFieldFromResults(results, "salary"));
         }
     }
+
+    @Test
+    void shouldReturnMatchingDocumentsForInWithEqOnCompoundIndex() {
+        // Behavior: A single-field index on age and a compound index on (age, city). The query
+        // age $in [10, 20] AND city = 'x' without SORTBY returns only the documents that match
+        // both filters, each one once.
+
+        final String TEST_BUCKET_NAME = "test-compound-in-with-eq";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        CompoundIndexDefinition ageCityIndex = CompoundIndexDefinition.create("age-city-idx", List.of(
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false)
+        ), IndexStatus.WAITING);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(TEST_BUCKET_NAME,
+                new SingleFieldIndexDefinition[]{ageIndex}, new CompoundIndexDefinition[]{ageCityIndex});
+
+        List<byte[]> documents = List.of(
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Alice', 'age': 10, 'city': 'x'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Bob', 'age': 20, 'city': 'x'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Charlie', 'age': 20, 'city': 'y'}"),
+                BSONUtil.jsonToDocumentThenBytes("{'name': 'Diana', 'age': 30, 'city': 'x'}")
+        );
+
+        insertDocumentsAndGetObjectIds(TEST_BUCKET_NAME, documents);
+
+        PlanWithParams planWithParams = createPlanWithParams(metadata, "{ 'age': { '$in': [10, 20] }, 'city': 'x' }");
+
+        QueryOptions options = QueryOptions.builder().build();
+        QueryContext ctx = new QueryContext(getSession(), metadata, options, planWithParams.plan(), planWithParams.parameters());
+
+        try (Transaction tr = createTransaction()) {
+            List<ByteBuffer> results = readExecutor.execute(tr, ctx);
+            assertEquals(2, results.size());
+            assertEquals(Set.of("Alice", "Bob"), extractNamesFromResults(results));
+        }
+    }
 }

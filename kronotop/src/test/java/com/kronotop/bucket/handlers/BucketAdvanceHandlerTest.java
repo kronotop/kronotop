@@ -902,15 +902,33 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
 
     @Test
     void shouldRejectCompoundIndexRangePrefixSortByTrailingField() {
-        // Behavior: Compound index {age, score} with range filter on prefix field (age) and
-        // sortBy on trailing field (score) is rejected because a range predicate on a prefix
-        // field breaks the global sort ordering of trailing fields in the compound index.
+        // Behavior: The bucket has a compound index on (age, score). QUERY with a range filter on
+        // age and SORTBY score returns an error. The error says that the range filter on age breaks
+        // the order of the compound index, and its hint is to use an equality filter on age.
+        createAgeScoreCompoundIndex();
+        assertRangeOnAgeRejectedForSortByScore();
+    }
 
+    @Test
+    void shouldRejectRangeOnPrefixFieldWhenSortFieldHasIndex() {
+        // Behavior: The bucket has a compound index on (age, score) and a single-field index on
+        // score. QUERY with a range filter on age and SORTBY score returns the same error as it
+        // does without the single-field index, because the filter does not use the index on score.
+        createAgeScoreCompoundIndex();
+        createIndexThenWaitForReadiness(TestIndexDefinitions.singleField("score-idx", "score", BsonType.INT32, false));
+        assertRangeOnAgeRejectedForSortByScore();
+    }
+
+    private void createAgeScoreCompoundIndex() {
         createIndexThenWaitForReadiness(CompoundIndexDefinition.create("idx_age_score", List.of(
                 TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
         ), IndexStatus.WAITING));
+    }
 
+    // Inserts two documents, runs a QUERY with a range filter on age and SORTBY score, and checks
+    // the error.
+    private void assertRangeOnAgeRejectedForSortByScore() {
         List<byte[]> documents = Arrays.asList(
                 BSONUtil.jsonToDocumentThenBytes("{\"name\": \"Alice\", \"age\": 25, \"score\": 80}"),
                 BSONUtil.jsonToDocumentThenBytes("{\"name\": \"Bob\", \"age\": 30, \"score\": 60}")
@@ -925,9 +943,9 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
         Object msg = runCommand(channel, buf);
         assertInstanceOf(ErrorRedisMessage.class, msg);
 
-        String error = ((ErrorRedisMessage) msg).content();
-        assertTrue(error.contains("SORTBY 'score' cannot be executed"));
-        assertTrue(error.contains("range filter on 'age'"));
+        assertEquals("ERR Query cannot be executed: SORTBY 'score' cannot be executed because a range filter "
+                        + "on 'age' breaks compound index ordering. Hint: use an equality filter on 'age'",
+                ((ErrorRedisMessage) msg).content());
     }
 
     @Test

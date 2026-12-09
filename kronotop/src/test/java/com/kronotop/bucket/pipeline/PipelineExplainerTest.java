@@ -213,7 +213,7 @@ class PipelineExplainerTest {
         IndexScanPredicate predicate2 = new IndexScanPredicate(2, "age", Operator.EQ, new Operand.Literal(new Int32Val(30)));
         IndexScanNode child1 = new IndexScanNode(1, indexDef, predicate1);
         IndexScanNode child2 = new IndexScanNode(2, indexDef, predicate2);
-        OrderedConcatNode orderedConcatNode = new OrderedConcatNode(3, List.of(child1, child2));
+        OrderedConcatNode orderedConcatNode = new OrderedConcatNode(3, List.of(child1, child2), "age");
 
         Map<RedisMessage, RedisMessage> result = PipelineExplainer.explain(orderedConcatNode);
 
@@ -237,7 +237,7 @@ class PipelineExplainerTest {
         SingleFieldIndexDefinition indexDef = TestIndexDefinitions.singleField("age_idx", "age", BsonType.INT32, false);
         IndexScanPredicate predicate1 = new IndexScanPredicate(1, "age", Operator.EQ, new Operand.Literal(new Int32Val(10)));
         IndexScanNode child1 = new IndexScanNode(1, indexDef, predicate1);
-        OrderedConcatNode orderedConcatNode = new OrderedConcatNode(2, List.of(child1));
+        OrderedConcatNode orderedConcatNode = new OrderedConcatNode(2, List.of(child1), "age");
 
         ResidualPredicate residualPredicate = new ResidualPredicate(3, "status", Operator.EQ, new Operand.Literal(new StringVal("active")));
         TransformWithResidualPredicateNode transformNode = new TransformWithResidualPredicateNode(3, residualPredicate);

@@ -16,21 +16,19 @@
 
 package com.kronotop.bucket.planner.physical;
 
+import com.kronotop.bucket.BucketService;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.BqlParser;
+import com.kronotop.bucket.bql.ParameterExtractor;
 import com.kronotop.bucket.bql.ast.BqlExpr;
+import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
 import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.NullPosition;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SortDirection;
 import com.kronotop.bucket.index.TestIndexDefinitions;
-import com.kronotop.bucket.optimizer.Optimizer;
-import com.kronotop.bucket.pipeline.PipelineNode;
-import com.kronotop.bucket.pipeline.PipelineRewriter;
-import com.kronotop.bucket.pipeline.SortOrderValidator;
-import com.kronotop.bucket.planner.logical.LogicalNode;
 import org.bson.BsonType;
 import org.junit.jupiter.api.Test;
 
@@ -40,44 +38,31 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
 
-    private final Optimizer optimizer = new Optimizer();
-
     private static Collation collation(String locale) {
         return Collation.create(locale, 3, null, null, null, null, null, null, null);
     }
 
     void planAndValidate(String bqlQuery, String sortByField, Collation collation) {
-        BqlExpr expr = BqlParser.parse(bqlQuery);
-        LogicalNode logicalPlan = logicalPlanner.plan(expr);
-        PlannerContext context = new PlannerContext(metadata);
-        if (sortByField != null) {
-            context.setSortBy(List.of(new SortField(sortByField, SortDirection.ASC)));
-        }
-        if (collation != null) {
-            context.setCollation(collation);
-        }
-        PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
-        PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
-        PipelineNode pipelinePlan = PipelineRewriter.rewrite(context, optimizedPlan);
-        SortOrderValidator.validate(context, optimizedPlan, pipelinePlan);
-    }
-
-    void planAndValidate(String bqlQuery, String sortByField) {
         List<SortField> sortBy = sortByField == null
                 ? List.of()
                 : List.of(new SortField(sortByField, SortDirection.ASC));
-        planAndValidateWithSortBy(bqlQuery, sortBy);
+        planAndValidateWithSortBy(bqlQuery, sortBy, collation);
+    }
+
+    void planAndValidate(String bqlQuery, String sortByField) {
+        planAndValidate(bqlQuery, sortByField, null);
     }
 
     void planAndValidateWithSortBy(String bqlQuery, List<SortField> sortBy) {
+        planAndValidateWithSortBy(bqlQuery, sortBy, null);
+    }
+
+    // Plans the query the way a client query is planned: with bound parameters and SORTBY validation.
+    void planAndValidateWithSortBy(String bqlQuery, List<SortField> sortBy, Collation collation) {
         BqlExpr expr = BqlParser.parse(bqlQuery);
-        LogicalNode logicalPlan = logicalPlanner.plan(expr);
-        PlannerContext context = new PlannerContext(metadata);
-        context.setSortBy(sortBy);
-        PhysicalNode physicalPlan = physicalPlanner.plan(context, logicalPlan);
-        PhysicalNode optimizedPlan = optimizer.optimize(context, physicalPlan);
-        PipelineNode pipelinePlan = PipelineRewriter.rewrite(context, optimizedPlan);
-        SortOrderValidator.validate(context, optimizedPlan, pipelinePlan);
+        List<BqlValue> parameters = ParameterExtractor.extract(expr);
+        BucketService bucketService = context.getService(BucketService.NAME);
+        bucketService.getPlanner().plan(context, metadata, expr, parameters, false, 0, sortBy, collation);
     }
 
     void createCompoundIndex(CompoundIndexDefinition definition) {
@@ -168,35 +153,37 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
 
     @Test
     void shouldRejectWhenPlanDoesNotUseSortFieldIndex() {
-        // Behavior: Having an index on the sort field is not enough, the execution plan
-        // must actually provide ordering on that field. A FullScan on an unindexed field
-        // iterates by _id, not by the sort field.
+        // Behavior: A single-field index on priority and no index on category. The query
+        // category = 'bugs' with SORTBY priority is rejected, because the plan is a full scan in
+        // _id order. The hint names the compound index on (category, priority ASC).
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_priority", "priority", BsonType.INT32, false));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "priority"));
-        assertTrue(ex.getMessage().contains("SORTBY 'priority'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'priority'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'priority ASC'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, priority ASC)"));
     }
 
     @Test
     void shouldRejectWhenFullScanDoesNotProvideSortOrder() {
-        // Behavior: A filter on an unindexed field produces a FullScan on _id. The sort
-        // field index exists but is not used by the plan, so SORTBY is rejected.
+        // Behavior: A single-field index on score and no index on age. The query age > 20 with
+        // SORTBY score is rejected, because the plan is a full scan in _id order. The query has no
+        // EQ filter, so the hint names no index. It asks for a filter that scans the index on score.
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_score", "score", BsonType.INT32, false));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'age': { '$gt': 20 } }", "score"));
         assertTrue(ex.getMessage().contains("SORTBY 'score'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'score'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'score'"));
     }
 
     @Test
     void shouldRejectWhenOrNodeDoesNotProvideSortOrder() {
         // Behavior: PhysicalOr scans role and status indexes, neither provides ordering
-        // on salary. The salary index exists but is not part of the plan.
+        // on salary. The salary index exists but is not part of the plan. The hint asks for a
+        // filter that scans the index on salary.
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_role", "role", BsonType.STRING, false));
         createSingleFieldIndex(TestIndexDefinitions.singleField(
@@ -207,14 +194,15 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ '$or': [{'role': 'admin'}, {'status': 'active'}] }", "salary"));
         assertTrue(ex.getMessage().contains("SORTBY 'salary'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'salary'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'salary'"));
     }
 
     @Test
     void shouldRejectWhenCompoundIndexNotUsedAndSingleFieldIndexNotInPlan() {
         // Behavior: Compound index {age, score} is not used because the leading prefix (age)
         // is not filtered. The plan is a FullScan on score. A single-field index on age
-        // exists but is not part of the execution plan, so SORTBY age is rejected.
+        // exists but is not part of the execution plan, so SORTBY age is rejected. The hint asks
+        // for a filter that scans the index on age.
         createCompoundIndex(CompoundIndexDefinition.create("idx_age_score", List.of(
                 TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
@@ -225,38 +213,40 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'score': { '$gt': 50 } }", "age"));
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age'"));
     }
 
-    // Reject with "create an index"
+    // Reject without an index on the sort field
 
     @Test
     void shouldRejectFullScanWhenNoSortFieldIndex() {
-        // Behavior: FullScan with SORTBY on a non-_id field is rejected when no index
-        // on the sort field exists. The hint suggests creating an index.
+        // Behavior: No index exists. The query category = 'bugs' with SORTBY priority is
+        // rejected, and the hint names the compound index on (category, priority ASC).
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "priority")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'priority'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, priority ASC)"));
     }
 
     @Test
     void shouldRejectIndexScanWhenSortFieldHasNoIndex() {
-        // Behavior: IndexScan on 'category' with SORTBY 'priority' is rejected when
-        // no index on 'priority' exists.
+        // Behavior: A single-field index on category and no index on priority. The query
+        // category = 'bugs' with SORTBY priority is rejected, and the hint names the compound
+        // index on (category, priority ASC).
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_cat", "category", BsonType.STRING, false));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "priority")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'priority'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, priority ASC)"));
     }
 
     @Test
     void shouldRejectCompoundIndexWhenSortFieldNotInIndexAndNoSeparateIndex() {
-        // Behavior: Compound index {a, b} with SORTBY 'score' is rejected when 'score'
-        // is not in the index and no separate index exists.
+        // Behavior: Compound index (a, b) and the query a = 1, b = 2. SORTBY score is rejected,
+        // because score is not in the index. The hint names the compound index on
+        // (a, b, score ASC).
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
                 TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
@@ -265,13 +255,14 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'a': 1, 'b': 2 }", "score")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'score'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (a, b, score ASC)"));
     }
 
     @Test
     void shouldRejectOrNodeWhenNoSortFieldIndex() {
-        // Behavior: PhysicalOr does not provide natural ordering. Without a sort-field
-        // index, the hint suggests creating one.
+        // Behavior: Single-field indexes on role and status, no index on salary. An $or on
+        // role and status with SORTBY salary is rejected. An index on salary alone would not
+        // help, so the hint asks for a filter that scans the index on salary.
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_role", "role", BsonType.STRING, false));
         createSingleFieldIndex(TestIndexDefinitions.singleField(
@@ -280,7 +271,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ '$or': [{'role': 'admin'}, {'status': 'active'}] }", "salary")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'salary'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'salary'"));
     }
 
     @Test
@@ -297,7 +288,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     @Test
     void shouldRejectThreeFieldCompoundWhenMiddleRangeAndNoSeparateIndex() {
         // Behavior: Compound index {a, b, c} with EQ on a, range on b, SORTBY c.
-        // Range on b breaks ordering of c. No separate index on c -> "create an index".
+        // Range on b breaks ordering of c. The hint is to use an equality filter on b.
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
                 TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
@@ -307,16 +298,17 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'a': 1, 'b': { '$lt': 10 } }", "c")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'c'"));
+        assertTrue(ex.getMessage().contains("use an equality filter on 'b'"));
     }
 
     @Test
     void shouldRejectWhenNoSortFieldIndex() {
-        // Behavior: No index on the sort field always rejects with "create an index" hint.
+        // Behavior: No index exists. The query category = 'bugs' with SORTBY priority is
+        // rejected with the message that a compound index is required.
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "priority")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'priority'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'priority ASC' requires a compound index that provides this ordering"));
     }
 
     @Test
@@ -346,8 +338,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     @Test
     void shouldRejectTwoFieldCompoundWhenFirstFieldHasRangeAndSortBySecond() {
         // Behavior: Compound index {a, b} with range on a and SORTBY b, range on the
-        // first field breaks the ordering of the second field. No separate index on b
-        // exists, so the hint suggests creating one.
+        // first field breaks the ordering of the second field. The hint is to use an
+        // equality filter on a.
         createCompoundIndex(CompoundIndexDefinition.create("idx_a_b", List.of(
                 TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("b", BsonType.INT32, false)
@@ -356,15 +348,15 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'a': { '$gt': 5 } }", "b")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'b'"));
+        assertTrue(ex.getMessage().contains("use an equality filter on 'a'"));
     }
 
     @Test
     void shouldRejectWhenSortFieldInCompoundButLeadingPrefixNotFiltered() {
         // Behavior: Compound index {age, score} with filter only on score (second field)
         // and SORTBY age, planner cannot use the compound index without a filter on the
-        // leading prefix, so plan falls back to FullScan. No single-field index on age
-        // exists, so the hint suggests creating one.
+        // leading prefix, so plan falls back to FullScan. An index on age alone would not
+        // help, so the hint asks for a filter that scans the index on age.
         createCompoundIndex(CompoundIndexDefinition.create("idx_age_score", List.of(
                 TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("score", BsonType.INT32, false)
@@ -373,7 +365,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'score': { '$gt': 50 } }", "age")
         );
-        assertTrue(ex.getMessage().contains("create an index on 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age'"));
     }
 
     // SORTBY with two fields
@@ -410,18 +402,78 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     }
 
     @Test
-    void shouldRejectTwoSortFieldsWithOrQuery() {
-        // Behavior: Compound index (status, age) and an $or query on status.
-        // SORTBY status ASC, age ASC is rejected, because an OR plan does not keep the index order.
+    void shouldPassTwoSortFieldsWhenOrHasEqOnLeadingIndexField() {
+        // Behavior: Compound index (status, age) and an $or query with two branches, each one an
+        // EQ filter on status. SORTBY status ASC, age ASC passes, because the branches are read
+        // in the order of their status values.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        assertDoesNotThrow(() -> planAndValidateWithSortBy("{ '$or': [{'status': 'a'}, {'status': 'b'}] }", List.of(
+                new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC))));
+    }
+
+    @Test
+    void shouldRejectSortByWhenOrBranchesHoldSecondFilter() {
+        // Behavior: Compound index (status, age) and an $or query with two branches. Both branches
+        // have status = 'active', and each has a different EQ value on age. SORTBY age is
+        // rejected, and the hint asks for a filter that scans the index on age.
         createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
                 TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
                 TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
-                () -> planAndValidateWithSortBy("{ '$or': [{'status': 'a'}, {'status': 'b'}] }", List.of(
-                        new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC))));
-        assertTrue(ex.getMessage().contains("requires a compound index that provides this ordering"));
+                () -> planAndValidate(
+                        "{ '$or': [{'status': 'active', 'age': 10}, {'status': 'active', 'age': 30}] }", "age")
+        );
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age'"));
+    }
+
+    @Test
+    void shouldPassSortByInFieldWhenEqIsOnLeadingIndexField() {
+        // Behavior: Compound index (status, age) and the query status = 'active',
+        // age $in [10, 30]. SORTBY age passes.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        assertDoesNotThrow(() -> planAndValidate("{ 'status': 'active', 'age': { '$in': [10, 30] } }", "age"));
+    }
+
+    @Test
+    void shouldRejectSortByWhenInIsOnPrefixFieldOfCompoundIndex() {
+        // Behavior: Compound index (status, age) and the query status $in [a, b]. SORTBY age is
+        // rejected, because no index returns the matching entries in age order. An index on age
+        // alone would not help, so the hint asks for a filter that scans the index on age.
+        createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
+                TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
+        ), IndexStatus.WAITING));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidate("{ 'status': { '$in': ['a', 'b'] } }", "age")
+        );
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age'"));
+    }
+
+    @Test
+    void shouldRejectTwoSortFieldsWhenInFieldHasOnlySingleFieldIndex() {
+        // Behavior: A single-field index on age, no compound index, and the query
+        // age $in [10, 20]. SORTBY age ASC, name ASC is rejected, and the hint names a compound
+        // index on (age ASC, name ASC).
+        createSingleFieldIndex(TestIndexDefinitions.singleField(
+                "idx_age", "age", BsonType.INT32, false));
+
+        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
+                () -> planAndValidateWithSortBy("{ 'age': { '$in': [10, 20] } }", List.of(
+                        new SortField("age", SortDirection.ASC), new SortField("name", SortDirection.ASC))));
+        assertTrue(ex.getMessage().contains(
+                "SORTBY 'age ASC, name ASC' requires a compound index that provides this ordering"));
+        assertTrue(ex.getMessage().contains("create a compound index on (age ASC, name ASC)"));
     }
 
     @Test
@@ -445,20 +497,21 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     @Test
     void shouldRejectSortByWhenAndHasEmptyNinAndUnindexedFilter() {
         // Behavior: A single-field index on age and no index on city. A query with tags $nin [],
-        // city = 'x' and SORTBY age is rejected with the compound index hint, the same as the query
-        // without the empty $nin.
+        // city = 'x' and SORTBY age is rejected with the hint for the compound index on
+        // (city, age ASC), the same as the query without the empty $nin.
         createSingleFieldIndex(TestIndexDefinitions.singleField(
                 "idx_age", "age", BsonType.INT32, false));
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'tags': { '$nin': [] }, 'city': 'x' }", "age"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (city, age ASC)"));
     }
 
     @Test
     void shouldRejectSortOnThirdFieldWhenSecondFieldHasNoFilter() {
         // Behavior: Compound index (a, b, c) with EQ on a and no filter on b. SORTBY c is
-        // rejected, because the scan returns entries ordered by b first.
+        // rejected, because the scan returns entries ordered by b first. The hint names the
+        // compound index on (a, c ASC).
         createCompoundIndex(CompoundIndexDefinition.create("idx_abc", List.of(
                 TestIndexDefinitions.compoundField("a", BsonType.INT32, false),
                 TestIndexDefinitions.compoundField("b", BsonType.INT32, false),
@@ -467,7 +520,7 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
 
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'a': 1 }", "c"));
-        assertTrue(ex.getMessage().contains("create an index on 'c'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (a, c ASC)"));
     }
 
     // Compound index: prefix scans with residual filtering
@@ -582,8 +635,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "name", collation("en"))
         );
-        assertTrue(ex.getMessage().contains("SORTBY 'name'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'name'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'name ASC'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, name ASC)"));
     }
 
     @Test
@@ -597,8 +650,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "name", null)
         );
-        assertTrue(ex.getMessage().contains("SORTBY 'name'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'name'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'name ASC'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, name ASC)"));
     }
 
     @Test
@@ -611,8 +664,8 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
                 () -> planAndValidate("{ 'category': 'bugs' }", "score", collation("tr"))
         );
-        assertTrue(ex.getMessage().contains("SORTBY 'score'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'score'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'score ASC'"));
+        assertTrue(ex.getMessage().contains("create a compound index on (category, score ASC)"));
     }
 
     @Test

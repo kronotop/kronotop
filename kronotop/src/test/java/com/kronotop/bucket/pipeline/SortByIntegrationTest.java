@@ -685,7 +685,8 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$ne': 'Alice'}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age', or equality filters on the other "
+                + "fields with a compound index that ends with 'age'"));
     }
 
     // SORTBY with $nin
@@ -969,7 +970,8 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$nin': ['Alice', 'Bob']}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age', or equality filters on the other "
+                + "fields with a compound index that ends with 'age'"));
     }
 
     // SORTBY Validation
@@ -987,7 +989,8 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'$nor': [{'age': 10}, {'age': 30}]}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age', or equality filters on the other "
+                + "fields with a compound index that ends with 'age'"));
     }
 
     @Test
@@ -1004,7 +1007,8 @@ class SortByIntegrationTest extends BasePipelineTest {
                 createPlanWithParams(metadata, "{'name': {'$in': ['Alice', 'Bob']}}", "age")
         );
         assertTrue(ex.getMessage().contains("SORTBY 'age'"));
-        assertTrue(ex.getMessage().contains("create a compound index with equality-filtered fields followed by 'age'"));
+        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age', or equality filters on the other "
+                + "fields with a compound index that ends with 'age'"));
     }
 
     @Test
@@ -1323,6 +1327,207 @@ class SortByIntegrationTest extends BasePipelineTest {
 
     private static final List<SortField> STATUS_ASC_AGE_ASC = List.of(
             new SortField("status", SortDirection.ASC), new SortField("age", SortDirection.ASC));
+
+    @Test
+    void shouldSortByInFieldWhenInAndEqUseCompoundIndex() {
+        // Behavior: A single-field index on age and a compound index on (age, city). A query with
+        // age $in [30, 10, 20], city = 'x' and SORTBY age ASC returns the matching documents
+        // ordered by age.
+        final String BUCKET = "test-sortby-in-and-eq-on-compound-index";
+
+        BucketMetadata metadata = createAgeAndAgeCityIndexes(BUCKET);
+        insertAgeCityDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'age': {'$in': [30, 10, 20]}, 'city': 'x'}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"age\": 10, \"city\": \"x\"}",
+                "{\"age\": 20, \"city\": \"x\"}",
+                "{\"age\": 30, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByInFieldDescendingWhenInAndEqUseCompoundIndex() {
+        // Behavior: A single-field index on age and a compound index on (age, city). A query with
+        // age $in [30, 10, 20], city = 'x' and SORTBY age DESC returns the matching documents
+        // in descending age order.
+        final String BUCKET = "test-sortby-in-and-eq-on-compound-index-desc";
+
+        BucketMetadata metadata = createAgeAndAgeCityIndexes(BUCKET);
+        insertAgeCityDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'age': {'$in': [30, 10, 20]}, 'city': 'x'}",
+                List.of(new SortField("age", SortDirection.DESC)), 10);
+
+        assertEquals(List.of(
+                "{\"age\": 30, \"city\": \"x\"}",
+                "{\"age\": 20, \"city\": \"x\"}",
+                "{\"age\": 10, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWhenOrHasEqOnLeadingIndexField() {
+        // Behavior: Compound index (status, age). An $or query with the branches status = 'b' and
+        // status = 'a' and SORTBY status ASC, age ASC returns the documents of status 'a' ordered
+        // by age, then the documents of status 'b' ordered by age.
+        final String BUCKET = "test-sortby-two-fields-or-on-leading-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'$or': [{'status': 'b'}, {'status': 'a'}]}",
+                STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}",
+                "{\"status\": \"b\", \"age\": 5}",
+                "{\"status\": \"b\", \"age\": 15}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWhenInIsOnLeadingIndexField() {
+        // Behavior: Compound index (status, age). The query status $in [b, a] with
+        // SORTBY status ASC, age ASC returns the documents of status 'a' ordered by age, then the
+        // documents of status 'b' ordered by age.
+        final String BUCKET = "test-sortby-two-fields-in-on-leading-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$in': ['b', 'a']}}",
+                STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}",
+                "{\"status\": \"b\", \"age\": 5}",
+                "{\"status\": \"b\", \"age\": 15}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByEqFieldThenInFieldOnCompoundIndex() {
+        // Behavior: Compound index (status, age). The query status = 'a', age $in [30, 10, 20]
+        // with SORTBY status ASC, age ASC returns the matching documents ordered by age.
+        final String BUCKET = "test-sortby-eq-field-then-in-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': 'a', 'age': {'$in': [30, 10, 20]}}",
+                STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByEqFieldWhenInIsOnNextIndexField() {
+        // Behavior: Compound index (status, age). The query status = 'a', age $in [30, 10] with
+        // SORTBY status ASC is accepted and returns the two matching documents.
+        final String BUCKET = "test-sortby-eq-field-in-on-next-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': 'a', 'age': {'$in': [30, 10]}}",
+                List.of(new SortField("status", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"a\", \"age\": 30}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByRangeFieldWhenInIsOnLeadingIndexField() {
+        // Behavior: A single-field index on age and a compound index (status, age). The query
+        // status $in [a, b], age > 5 with SORTBY age ASC returns the matching documents ordered
+        // by age.
+        final String BUCKET = "test-sortby-range-field-in-on-leading-field";
+
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{ageIndex}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$in': ['a', 'b']}, 'age': {'$gt': 5}}",
+                List.of(new SortField("age", SortDirection.ASC)), 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"b\", \"age\": 15}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByTwoFieldsWhenInFieldHasSingleFieldIndex() {
+        // Behavior: A single-field index on status and a compound index (status, age). The query
+        // status $in [b, a] with SORTBY status ASC, age ASC returns the documents of status 'a'
+        // ordered by age, then the documents of status 'b' ordered by age.
+        final String BUCKET = "test-sortby-two-fields-in-field-single-index";
+
+        SingleFieldIndexDefinition statusIndex = TestIndexDefinitions.singleField("status-idx", "status", BsonType.STRING, false);
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{statusIndex}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$in': ['b', 'a']}}",
+                STATUS_ASC_AGE_ASC, 10);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}",
+                "{\"status\": \"b\", \"age\": 5}",
+                "{\"status\": \"b\", \"age\": 15}"
+        ), actualResult);
+    }
+
+    private void insertStatusAgeDocuments(String bucket) {
+        insertJson(bucket,
+                "{'status': 'b', 'age': 15}",
+                "{'status': 'a', 'age': 30}",
+                "{'status': 'a', 'age': 10}",
+                "{'status': 'c', 'age': 1}",
+                "{'status': 'b', 'age': 5}",
+                "{'status': 'a', 'age': 20}");
+    }
+
+    private BucketMetadata createAgeAndAgeCityIndexes(String bucket) {
+        SingleFieldIndexDefinition ageIndex = TestIndexDefinitions.singleField("age-idx", "age", BsonType.INT32, false);
+        CompoundIndexDefinition ageCityIndex = CompoundIndexDefinition.create("idx_age_city", List.of(
+                TestIndexDefinitions.compoundField("age", BsonType.INT32, false),
+                TestIndexDefinitions.compoundField("city", BsonType.STRING, false)
+        ), IndexStatus.WAITING);
+        return createIndexesAndLoadBucketMetadata(bucket,
+                new SingleFieldIndexDefinition[]{ageIndex}, new CompoundIndexDefinition[]{ageCityIndex});
+    }
+
+    private void insertAgeCityDocuments(String bucket) {
+        insertJson(bucket,
+                "{'age': 30, 'city': 'x'}",
+                "{'age': 10, 'city': 'x'}",
+                "{'age': 20, 'city': 'y'}",
+                "{'age': 20, 'city': 'x'}",
+                "{'age': 40, 'city': 'x'}");
+    }
 
     private static CompoundIndexDefinition statusAgeIndex() {
         return CompoundIndexDefinition.create("idx_status_age", List.of(

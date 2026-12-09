@@ -189,4 +189,49 @@ class CompoundSortOrderTest {
         assertEquals(ScanDirection.FORWARD,
                 CompoundSortOrder.resolve(index, Set.of(), List.of(asc("status"))));
     }
+
+    @Test
+    void shouldResolvePerValueWhenValueFieldLeadsSortBy() {
+        // Behavior: The index is (status ASC, age ASC) and the scans differ in their status value.
+        // SORTBY status ASC, age ASC starts with status, so the result is FORWARD.
+        CompoundIndexDefinition index = index(
+                field("status", SortDirection.ASC, false), field("age", SortDirection.ASC, false));
+
+        assertEquals(ScanDirection.FORWARD,
+                CompoundSortOrder.resolvePerValue(index, Set.of(), "status", List.of(asc("status"), asc("age"))));
+    }
+
+    @Test
+    void shouldResolvePerValueWhenEqFieldsComeBeforeValueField() {
+        // Behavior: The index is (status ASC, age ASC). Every scan has an EQ filter on status and
+        // the scans differ in their age value. SORTBY status ASC, age ASC skips status and reaches
+        // age, so the result is FORWARD.
+        CompoundIndexDefinition index = index(
+                field("status", SortDirection.ASC, false), field("age", SortDirection.ASC, false));
+
+        assertEquals(ScanDirection.FORWARD,
+                CompoundSortOrder.resolvePerValue(index, Set.of("status"), "age", List.of(asc("status"), asc("age"))));
+    }
+
+    @Test
+    void shouldReturnNoneForPerValueWhenSortFieldHasNoEqFilter() {
+        // Behavior: The index is (status ASC, age ASC) and the scans differ in their status value.
+        // SORTBY age ASC names a field with no EQ filter before status, so the result is NONE.
+        CompoundIndexDefinition index = index(
+                field("status", SortDirection.ASC, false), field("age", SortDirection.ASC, false));
+
+        assertEquals(ScanDirection.NONE,
+                CompoundSortOrder.resolvePerValue(index, Set.of(), "status", List.of(asc("age"))));
+    }
+
+    @Test
+    void shouldReturnNoneForPerValueOnMultiKeyIndex() {
+        // Behavior: The index is (status, tags) and tags is multi-key. The scans differ in their
+        // status value. SORTBY status ASC gives NONE, because the index has a multi-key field.
+        CompoundIndexDefinition index = index(
+                field("status", SortDirection.ASC, false), field("tags", SortDirection.ASC, true));
+
+        assertEquals(ScanDirection.NONE,
+                CompoundSortOrder.resolvePerValue(index, Set.of(), "status", List.of(asc("status"))));
+    }
 }

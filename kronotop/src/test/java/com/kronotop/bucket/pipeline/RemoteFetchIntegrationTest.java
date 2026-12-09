@@ -31,12 +31,6 @@ import com.kronotop.bucket.index.IndexStatus;
 import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.SingleFieldIndexUtil;
 import com.kronotop.bucket.index.TestIndexDefinitions;
-import com.kronotop.bucket.optimizer.Optimizer;
-import com.kronotop.bucket.planner.logical.LogicalNode;
-import com.kronotop.bucket.planner.logical.LogicalPlanner;
-import com.kronotop.bucket.planner.physical.PhysicalNode;
-import com.kronotop.bucket.planner.physical.PhysicalPlanner;
-import com.kronotop.bucket.planner.physical.PlannerContext;
 import com.kronotop.cluster.Route;
 import com.kronotop.cluster.RoutingService;
 import com.kronotop.commands.BucketCommandBuilder;
@@ -71,9 +65,6 @@ class RemoteFetchIntegrationTest extends BaseClusterTestWithTCPServer {
 
     private static final String BUCKET_NAME = "test-bucket";
     private static final int SHARD_ID = 0;
-    private final LogicalPlanner logicalPlanner = new LogicalPlanner();
-    private final PhysicalPlanner physicalPlanner = new PhysicalPlanner();
-    private final Optimizer optimizer = new Optimizer();
     private Context primaryContext;
     private EmbeddedChannel primaryChannel;
 
@@ -275,13 +266,10 @@ class RemoteFetchIntegrationTest extends BaseClusterTestWithTCPServer {
     }
 
     private PlanWithParams createPlanWithParams(BucketMetadata metadata, String query) {
-        PlannerContext ctx = new PlannerContext(metadata);
         BqlExpr parsedQuery = BqlParser.parse(query);
         List<BqlValue> parameters = ParameterExtractor.extract(parsedQuery);
-        LogicalNode logicalPlan = logicalPlanner.planAndValidate(parsedQuery);
-        PhysicalNode physicalPlan = physicalPlanner.plan(ctx, logicalPlan);
-        PhysicalNode optimizedPlan = optimizer.optimize(ctx, physicalPlan);
-        PipelineNode plan = PipelineRewriter.rewrite(ctx, optimizedPlan);
+        BucketService bucketService = primaryContext.getService(BucketService.NAME);
+        PipelineNode plan = bucketService.getPlanner().plan(primaryContext, metadata, parsedQuery, parameters, false, 0);
         return new PlanWithParams(plan, parameters);
     }
 
