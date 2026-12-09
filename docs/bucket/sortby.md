@@ -84,25 +84,40 @@ To sort strings under a specific locale, create the index with that collation an
 
 ## Compound Index Support
 
-`SORTBY` works with compound indexes. Range queries on the sort field itself are fine. The index naturally provides
-ordering within the scanned range. The only restriction is on **prefix fields**: all compound index fields **before**
-the sort field must use equality (`EQ`) filters. A range filter on a prefix field breaks the trailing-field ordering.
+`SORTBY` works with compound indexes. All compound index fields **before** the sort field must use equality (`EQ`)
+filters. A range filter on the sort field itself is fine, because the index keeps the sort order inside the scanned
+range. A range filter on a field before the sort field breaks the order.
 
 Example: compound index on `(status, age)`.
+
+```kronotop
+BUCKET.INDEX CREATE users '{
+  "$compound": [{
+    "fields": [
+      {"selector": "status", "bson_type": "string"},
+      {"selector": "age", "bson_type": "int32"}
+    ]
+  }]
+}'
+```
+
+Wait for a while for the index setup, then run these queries:
 
 ```kronotop
 -- EQ on 'status', SORTBY on 'age' -> works
 BUCKET.QUERY users '{"status": "active"}' SORTBY age ASC BATCH 10
 
--- Range on 'age', SORTBY on 'age' -> works (sort field = range field)
-BUCKET.QUERY users '{"age": {"$gt": 5, "$lt": 100}}' SORTBY age ASC BATCH 10
+-- EQ on 'status', range on 'age', SORTBY on 'age' -> works
+BUCKET.QUERY users '{"status": "active", "age": {"$gt": 5, "$lt": 100}}' SORTBY age ASC BATCH 10
 
 -- Range on 'status', SORTBY on 'age' -> rejected
 BUCKET.QUERY users '{"status": {"$gt": "a"}}' SORTBY age ASC BATCH 10
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be executed because a range filter on 'status' breaks compound index ordering. Hint: use an equality filter on 'status'
 ```
 
 The last query is rejected because the range filter on `status` (a prefix field) breaks the ordering of `age` within the
-compound index. For the rules on two or more sort fields, see
+compound index. A `$in` filter with two or more values on a prefix field breaks it in the same way, because the index
+orders `age` only within one `status` value (see [$in](#in)). For the rules on two or more sort fields, see
 [Sorting by More Than One Field](#sorting-by-more-than-one-field).
 
 ## Sorting by More Than One Field
@@ -230,7 +245,7 @@ When `SORTBY` cannot be satisfied, the planner rejects the query with an actiona
 The sort field has no index, so the engine cannot provide ordered results.
 
 ```kronotop
-127.0.0.1:5484> BUCKET.QUERY users '{"status": "active"}' SORTBY score ASC
+127.0.0.1:5484> BUCKET.QUERY users '{}' SORTBY score ASC
 (error) ERR Query cannot be executed: SORTBY 'score' requires an index that provides natural ordering. Hint: create an index on 'score'
 ```
 
@@ -246,10 +261,11 @@ Compound index on `(status, age)`. The range on `status` breaks `age` ordering. 
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{"status": {"$gt": "a"}}' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be executed because a range filter on 'status' breaks compound index ordering. Hint: use an equality filter on 'status' or create an index on 'age'
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be executed because a range filter on 'status' breaks compound index ordering. Hint: use an equality filter on 'status'
 ```
 
-Two ways to fix: change the prefix filter to equality or create a dedicated single-field index on the sort field.
+To fix it, change the range filter on the prefix field to an equality filter. A single-field index on the sort field
+does not help, because the filter does not use that index.
 
 ### No compound index for two or more sort fields
 
@@ -261,10 +277,10 @@ filter come first in the hint.
 (error) ERR Query cannot be executed: SORTBY 'status ASC, age DESC' requires a compound index that provides this ordering. Hint: create a compound index on (status ASC, age DESC)
 ```
 
-## Negation and Set Operators
+## Negation, Set and Logical Operators
 
-`$ne`, `$nin`, `$in`, and `$nor` interact with `SORTBY` differently depending on whether the operator targets the same
-field as the sort field.
+`$ne`, `$nin`, `$in`, `$or`, and `$nor` interact with `SORTBY` differently depending on whether the operator targets
+the same field as the sort field.
 
 ### $ne and $nin
 
@@ -287,7 +303,7 @@ Both queries scan the `age` index in ascending order and skip excluded values. G
 127.0.0.1:5484> BUCKET.QUERY users '{
   "role": {"$nin": ["admin", "editor"]}
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
 ### $in
@@ -305,6 +321,20 @@ The engine executes EQ scans in order: first `age = 10`, then `age = 30`, then `
 the next begins. Pagination across value boundaries is handled correctly. A `BUCKET.ADVANCE` call may resume mid-value
 or cross into the next value.
 
+`$in` works the same way on a compound index. The engine runs one scan for each value and reads the scans in value
+order. For the queries that get the SORTBY order this way, see
+[Natural sort order](compound-index.md#natural-sort-order).
+
+```kronotop
+-- compound index on (status, age)
+BUCKET.QUERY users '{"status": {"$in": ["pending", "active"]}}' SORTBY status ASC, age ASC BATCH 10
+BUCKET.QUERY users '{"status": "active", "age": {"$in": [30, 10, 50]}}' SORTBY status ASC, age ASC BATCH 10
+```
+
+The first query returns the `active` users in `age` order, then the `pending` users in `age` order. In the second
+query every scanned entry has `status = "active"`, so `age` is the field that decides the order. The engine scans
+`age = 10`, then `age = 30`, then `age = 50`.
+
 `$in` on a **different** field than the sort field is rejected, unless a compound index provides the order
 (see [Equality prefix on a compound index](#equality-prefix-on-a-compound-index)):
 
@@ -312,7 +342,7 @@ or cross into the next value.
 127.0.0.1:5484> BUCKET.QUERY users '{
   "name": {"$in": ["Alice", "Bob"]}
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
 ### Equality prefix on a compound index
@@ -327,6 +357,32 @@ BUCKET.QUERY users '{"status": "active", "role": {"$nin": ["admin", "editor"]}}'
 
 The index returns the `active` users in `age` order, and the `role` filter skips `admin` and `editor`.
 
+### $or
+
+A `$or` whose branches are single equality filters on the same field works like `$in` on that field. The field needs
+a single-field index, or it must be the leading field of a compound index.
+
+```kronotop
+-- 'age' is indexed
+BUCKET.QUERY users '{"$or": [{"age": 30}, {"age": 10}]}' SORTBY age ASC BATCH 10
+```
+
+The engine scans `age = 10` first, then `age = 30`.
+
+Any other `$or` is merged without order and cannot satisfy `SORTBY` on its own. This includes branches that hold a
+second filter, even when that filter has the same value in every branch:
+
+```kronotop
+-- compound index on (status, age) -> rejected
+BUCKET.QUERY users '{"$or": [{"status": "active", "age": 10}, {"status": "active", "age": 30}]}' SORTBY age ASC
+```
+
+Write such a query with `$in`:
+
+```kronotop
+BUCKET.QUERY users '{"status": "active", "age": {"$in": [10, 30]}}' SORTBY age ASC
+```
+
 ### $nor
 
 `$nor` desugars to `$not($or(...))`. Negation always produces a full scan with a residual predicate. The full scan
@@ -336,7 +392,7 @@ iterates by `_id`, not by the sort field. `SORTBY` is rejected:
 127.0.0.1:5484> BUCKET.QUERY users '{
   "$nor": [{"age": 10}, {"age": 30}]
 }' SORTBY age ASC
-(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: create a compound index with equality-filtered fields followed by 'age'
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
 ## Pagination

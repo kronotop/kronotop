@@ -160,29 +160,33 @@ The rules are:
 
 1. **Left-to-right matching.** The engine walks the index fields in order. If a field has no matching filter, the walk
    stops. Later fields are not considered even if they have filters.
-2. **Equality before range.** All fields before the last matched field must use equality (`$eq`). Only the last matched
-   field may use a range operator (`$gt`, `$gte`, `$lt`, `$lte`).
+2. **Equality before range.** All fields before the last matched field must use equality (`$eq` or `$in`). Only the
+   last matched field may use a range operator (`$gt`, `$gte`, `$lt`, `$lte`).
 3. **Range stops the walk.** Once a range operator is encountered on a field, no further fields are matched. The range
    marks the end of the prefix.
-4. **Leading field is sufficient.** A single equality or range filter on the leading (first) field is enough to activate
-   the compound index. When a single-field index exists for that field, the query engine generally prefers it, unless
-   SORTBY makes the compound index a better choice (see [Natural sort order](#natural-sort-order)).
+4. **One `$in` per match.** The engine matches at most one `$in` filter. A second `$in` field stops the walk and
+   becomes a residual filter. See [$in](#in).
+5. **Leading field is sufficient.** A single equality, `$in` or range filter on the leading (first) field is enough to
+   activate the compound index. When a single-field index exists for that field, the query engine generally prefers it,
+   unless SORTBY makes the compound index a better choice (see [Natural sort order](#natural-sort-order)).
 
 ### Example: compound index on `(a, b, c)`
 
-| Query filters           | Fields matched | Compound index used? | Why                                                             |
-|-------------------------|----------------|----------------------|-----------------------------------------------------------------|
-| `a = 1, b = 2, c = 3`   | `a, b, c`      | Yes                  | Full prefix, all equality                                       |
-| `a = 1, b = 2`          | `a, b`         | Yes                  | Two-field equality prefix                                       |
-| `a = 1, b > 5`          | `a, b`         | Yes                  | Equality on `a`, range on `b` (last matched)                    |
-| `a = 1, b > 5, b < 10`  | `a, b`         | Yes                  | Equality on `a`, range bounds on `b`                            |
-| `a = 1, b = 2, c > 100` | `a, b, c`      | Yes                  | Equality prefix on `a, b`, range on `c` (last matched)          |
-| `a = 1, b > 5, c = 3`   | `a, b`         | Yes                  | Range on `b` stops the walk; `c` becomes a residual filter      |
-| `a = 1`                 | `a` only       | Yes                  | Single equality on leading field; compound index as fallback    |
-| `a = 1, c = 3`          | `a` only       | Yes                  | Compound scan on `a`; `c` becomes a residual filter             |
-| `a > 5`                 | `a` only       | Yes                  | Leading prefix range scan on `a`                                |
-| `a > 5, b = 2`          | `a` only       | Yes                  | Leading prefix range scan on `a`; `b` becomes a residual filter |
-| `b = 2, c = 3`          | none           | No                   | `a` has no filter; walk stops immediately                       |
+| Query filters                | Fields matched | Compound index used? | Why                                                             |
+|------------------------------|----------------|----------------------|-----------------------------------------------------------------|
+| `a = 1, b = 2, c = 3`        | `a, b, c`      | Yes                  | Full prefix, all equality                                       |
+| `a = 1, b = 2`               | `a, b`         | Yes                  | Two-field equality prefix                                       |
+| `a = 1, b > 5`               | `a, b`         | Yes                  | Equality on `a`, range on `b` (last matched)                    |
+| `a = 1, b > 5, b < 10`       | `a, b`         | Yes                  | Equality on `a`, range bounds on `b`                            |
+| `a = 1, b = 2, c > 100`      | `a, b, c`      | Yes                  | Equality prefix on `a, b`, range on `c` (last matched)          |
+| `a = 1, b > 5, c = 3`        | `a, b`         | Yes                  | Range on `b` stops the walk; `c` becomes a residual filter      |
+| `a $in [1, 2], b = 5`        | `a, b`         | Yes                  | `$in` on `a` runs one scan for each value                       |
+| `a $in [1, 2], b $in [5, 6]` | `a` only       | Yes                  | Second `$in` stops the walk; `b` becomes a residual filter      |
+| `a = 1`                      | `a` only       | Yes                  | Single equality on leading field; compound index as fallback    |
+| `a = 1, c = 3`               | `a` only       | Yes                  | Compound scan on `a`; `c` becomes a residual filter             |
+| `a > 5`                      | `a` only       | Yes                  | Leading prefix range scan on `a`                                |
+| `a > 5, b = 2`               | `a` only       | Yes                  | Leading prefix range scan on `a`; `b` becomes a residual filter |
+| `b = 2, c = 3`               | none           | No                   | `a` has no filter; walk stops immediately                       |
 
 When the compound index is not used, the query engine falls back to single-field indexes (if available) or a full scan.
 
@@ -190,19 +194,66 @@ When the compound index is not used, the query engine falls back to single-field
 
 The following operators participate in compound index matching:
 
-| Operator | Role in compound index                    |
-|----------|-------------------------------------------|
-| `$eq`    | Equality, can appear on any matched field |
-| `$gt`    | Range, only on the last matched field     |
-| `$gte`   | Range, only on the last matched field     |
-| `$lt`    | Range, only on the last matched field     |
-| `$lte`   | Range, only on the last matched field     |
+| Operator | Role in compound index                                    |
+|----------|-----------------------------------------------------------|
+| `$eq`    | Equality, can appear on any matched field                 |
+| `$in`    | Equality on a list of values, on at most one field        |
+| `$gt`    | Range, only on the last matched field                     |
+| `$gte`   | Range, only on the last matched field                     |
+| `$lt`    | Range, only on the last matched field                     |
+| `$lte`   | Range, only on the last matched field                     |
 
 Multiple range operators can apply to the same last field. For example, `a = 1, b > 5, b < 10` uses the compound index
 with both range bounds on `b`.
 
-Operators like `$ne`, `$in`, and `$nin` do not participate in compound index matching. If a filter uses one of these
+Operators like `$ne` and `$nin` do not participate in compound index matching. If a filter uses one of these
 operators on a compound index field, that field is not matched and the prefix walk stops.
+
+### $in
+
+A `$in` filter counts as equality. The engine runs one index scan for each value in the list and merges the results.
+A document that matches more than one value is returned once.
+
+Example: compound index `idx_a_b` on `(a, b)`.
+
+```kronotop
+127.0.0.1:5484> BUCKET.EXPLAIN compound_in_test '{"a": {"$in": [1, 2]}, "b": 5}'
+1# "is_cached" => (false)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "Union"
+   2# "id" => (integer) 12
+   3# "operation" => "UNION"
+   4# "children" =>
+      1) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 10
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_a_b"
+         5# "filters" =>
+            1) 1# "selector" => "a"
+               2# "operator" => "EQ"
+               3# "operand" => "?1"
+            2) 1# "selector" => "b"
+               2# "operator" => "EQ"
+               3# "operand" => "?0"
+      2) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 11
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_a_b"
+         5# "filters" =>
+            1) 1# "selector" => "a"
+               2# "operator" => "EQ"
+               3# "operand" => "?2"
+            2) 1# "selector" => "b"
+               2# "operator" => "EQ"
+               3# "operand" => "?0"
+```
+
+The plan has one scan for `a = 1` and one for `a = 2`. Both scans use `b = 5`. The same query written as
+`{"$or": [{"a": 1, "b": 5}, {"a": 2, "b": 5}]}` gets a plan with the same two scans.
+
+A `$in` filter alone on the leading field uses the single-field index of that field when one exists. With two or more
+SORTBY fields, it uses the compound index when that index provides the order.
 
 ## Trade-offs vs. single-field indexes
 
@@ -247,8 +298,8 @@ for those fields. If `c` has its own single-field index, the query engine may us
 
 ## Leading prefix scans
 
-A single equality or range filter on the leading (first) field of a compound index is sufficient to activate a compound
-index scan, even when no other fields are matched. When a single-field index exists for that field, the query engine
+A single equality, `$in` or range filter on the leading (first) field of a compound index is sufficient to activate a
+compound index scan, even when no other fields are matched. When a single-field index exists for that field, the query engine
 generally prefers it, unless a compound index can also satisfy SORTBY.
 
 ### Example: compound index on `(a, b)`
@@ -257,6 +308,7 @@ generally prefers it, unless a compound index can also satisfy SORTBY.
 |-----------------|----------------------|--------------------------------------------------------|
 | `a = 1`         | Yes                  | Equality on leading field scans the prefix             |
 | `a = 1, c = 3`  | Yes                  | Equality scan on `a`; `c = 3` applied as residual      |
+| `a $in [1, 2]`  | Yes                  | One equality scan on the prefix for each value         |
 | `a >= 20`       | Yes                  | Range on leading field scans the index directly        |
 | `a > 5, a < 30` | Yes                  | Bounded range on leading field                         |
 | `a > 5, b = 2`  | Yes                  | Range scan on `a`; `b = 2` applied as residual filter  |
@@ -279,25 +331,33 @@ this as follows:
    case the engine reads the index backward. Mixed directions do not work.
 4. With two or more SORTBY fields, the index must not contain a multi-key field. One SORTBY field can use an index
    with a multi-key field, but a query with no filter never uses such an index.
+5. A `$in` filter runs one scan for each value, and the engine reads the scans in the order of the values. This gives
+   the SORTBY order when the `$in` field is the first SORTBY field left after step 1, or when step 1 leaves no SORTBY
+   field. Steps 2 and 3 then treat the `$in` field as an equality field. In every other query with SORTBY, the `$in`
+   filter is not matched to the index and stays a residual filter. The same happens when the index has a multi-key
+   field. A `$in` list with one value is a plain equality filter.
 
 ### Example: compound index on `(a, b, c)`, all fields ascending
 
-| Query filters   | SORTBY                       | Index provides sort? | Why                                        |
-|-----------------|------------------------------|----------------------|--------------------------------------------|
-| `a = 1, b = 2`  | `c ASC`                      | Yes                  | EQ on a, b. First non-EQ field is c        |
-| `a = 1, b >= 5` | `b ASC`                      | Yes                  | EQ on a. First non-EQ field is b           |
-| `a = 1, b >= 5` | `c ASC`                      | No                   | First non-EQ field is b, not c             |
-| `a = 1`         | `b DESC`                     | Yes                  | EQ on a. The index is read backward        |
-| `a = 1`         | `c ASC`                      | No                   | First non-EQ field is b, not c             |
-| none            | `a ASC, b ASC`               | Yes                  | Sort fields follow the index from the left |
-| none            | `a DESC, b DESC`             | Yes                  | All directions opposite, read backward     |
-| none            | `a ASC, b DESC`              | No                   | Mixed directions                           |
-| none            | `a ASC, c ASC`               | No                   | b is skipped                               |
-| none            | `b ASC, c ASC`               | No                   | Sort fields do not start at a              |
-| none            | `a ASC, b ASC, c ASC, d ASC` | No                   | d is not in the index                      |
-| `a = 1`         | `b ASC, c ASC`               | Yes                  | EQ on a. Sort fields start at b            |
-| `a = 1`         | `a ASC, b ASC`               | Yes                  | EQ on a. Sort fields start at b            |
-| `a = 1`         | `a DESC`                     | Yes                  | Only EQ fields, direction does not matter  |
+| Query filters         | SORTBY                       | Index provides sort? | Why                                             |
+|-----------------------|------------------------------|----------------------|-------------------------------------------------|
+| `a = 1, b = 2`        | `c ASC`                      | Yes                  | EQ on a, b. First non-EQ field is c             |
+| `a = 1, b >= 5`       | `b ASC`                      | Yes                  | EQ on a. First non-EQ field is b                |
+| `a = 1, b >= 5`       | `c ASC`                      | No                   | First non-EQ field is b, not c                  |
+| `a = 1`               | `b DESC`                     | Yes                  | EQ on a. The index is read backward             |
+| `a = 1`               | `c ASC`                      | No                   | First non-EQ field is b, not c                  |
+| none                  | `a ASC, b ASC`               | Yes                  | Sort fields follow the index from the left      |
+| none                  | `a DESC, b DESC`             | Yes                  | All directions opposite, read backward          |
+| none                  | `a ASC, b DESC`              | No                   | Mixed directions                                |
+| none                  | `a ASC, c ASC`               | No                   | b is skipped                                    |
+| none                  | `b ASC, c ASC`               | No                   | Sort fields do not start at a                   |
+| none                  | `a ASC, b ASC, c ASC, d ASC` | No                   | d is not in the index                           |
+| `a = 1`               | `b ASC, c ASC`               | Yes                  | EQ on a. Sort fields start at b                 |
+| `a = 1`               | `a ASC, b ASC`               | Yes                  | EQ on a. Sort fields start at b                 |
+| `a = 1`               | `a DESC`                     | Yes                  | Only EQ fields, direction does not matter       |
+| `a $in [1, 2], b = 5` | `a ASC`                      | Yes                  | Scans run in the order of the a values          |
+| `a = 1, b $in [5, 6]` | `a ASC, b ASC`               | Yes                  | EQ on a. Scans run in the order of the b values |
+| `a $in [1, 2]`        | `b ASC`                      | No                   | a has two values, so b is not in order          |
 
 When a compound index can satisfy SORTBY, the query engine may prefer it over a single-field index to avoid in-memory
 sorting. A SORTBY with two or more fields always needs a compound index. See [SORTBY](sortby.md).

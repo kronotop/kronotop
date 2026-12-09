@@ -156,8 +156,9 @@ Combines results from multiple child scan nodes using set union (logical OR).
 ### OrderedConcat
 
 Runs child scan nodes one after another in a fixed order, fully consuming one child before moving to the next. Used when
-an `$in` condition is combined with `SORTBY` on the same indexed field: each child is an equality scan ordered by value,
-so concatenating them yields globally sorted results without scanning the whole index.
+`SORTBY` orders by a field that an `$in` condition, or an `$or` of equality conditions, filters on. Each child is an
+`IndexScan` or a `CompoundIndexScan` on the same index, and the children differ only in the value of that field.
+Reading them in value order yields globally sorted results without scanning the whole index.
 
 | Field       | Type   | Description               |
 |-------------|--------|---------------------------|
