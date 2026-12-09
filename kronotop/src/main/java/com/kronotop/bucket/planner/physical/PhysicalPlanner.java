@@ -26,10 +26,12 @@ import org.bson.BsonType;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * Turns a logical plan into a physical plan.
@@ -113,8 +115,60 @@ public class PhysicalPlanner {
         return null;
     }
 
+    /**
+     * Returns true if a scan of the compound index with the given filters returns its entries in the
+     * SORTBY order.
+     * <p>
+     * An $in filter with one value counts as an EQ filter. An $in filter with two or more values runs
+     * one scan for each value, and the scans run in the order of the values.
+     */
     private boolean providesSortOrder(PlannerContext context, CompoundIndexDefinition definition, List<PhysicalFilter> filters) {
-        return PhysicalCompoundIndexScan.sortOrder(definition, filters, context.getSortBy()) != ScanDirection.NONE;
+        Set<String> eqSelectors = new HashSet<>();
+        String inSelector = null;
+        for (PhysicalFilter filter : filters) {
+            if (filter.op() == Operator.EQ || (filter.op() == Operator.IN && isSingleValue(filter.operand()))) {
+                eqSelectors.add(filter.selector());
+            } else if (filter.op() == Operator.IN) {
+                inSelector = filter.selector();
+            }
+        }
+        ScanDirection direction = inSelector == null
+                ? CompoundSortOrder.resolve(definition, eqSelectors, context.getSortBy())
+                : CompoundSortOrder.resolvePerValue(definition, eqSelectors, inSelector, context.getSortBy());
+        return direction != ScanDirection.NONE;
+    }
+
+    private boolean isSingleValue(Object inOperand) {
+        return ((List<?>) inOperand).size() == 1;
+    }
+
+    // Returns the position of the $in filter, or -1. A compound index match holds at most one.
+    private int indexOfInFilter(List<PhysicalFilter> filters) {
+        for (int i = 0; i < filters.size(); i++) {
+            if (filters.get(i).op() == Operator.IN) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Returns the plan that scans a compound index with the filters matched to it. Without an $in
+     * filter the plan is one scan. With an $in filter the plan is one scan for each value in the $in
+     * list, joined by an OR: a $in [1, 2] becomes a = 1 OR a = 2.
+     */
+    private PhysicalNode transposeCompoundMatch(PlannerContext context, CompoundIndexMatchResult match) {
+        int inFilterIdx = indexOfInFilter(match.matchedFilters);
+        if (inFilterIdx < 0) {
+            return new PhysicalCompoundIndexScan(context.nextId(), match.index, match.matchedFilters);
+        }
+
+        PhysicalFilter in = match.matchedFilters.get(inFilterIdx);
+        return scanPerValue(context, in.selector(), in.operand(), eq -> {
+            List<PhysicalFilter> filters = new ArrayList<>(match.matchedFilters);
+            filters.set(inFilterIdx, eq);
+            return new PhysicalCompoundIndexScan(context.nextId(), match.index, filters);
+        });
     }
 
     /**
@@ -152,9 +206,7 @@ public class PhysicalPlanner {
     private PhysicalNode transposeAnd(PlannerContext context, LogicalAnd and, String elemMatchSelector) {
         CompoundIndexMatchResult match = tryCompoundIndexMatch(context, and.children(), elemMatchSelector);
         if (match != null) {
-            PhysicalCompoundIndexScan compoundScan = new PhysicalCompoundIndexScan(
-                    context.nextId(), match.index, match.matchedFilters
-            );
+            PhysicalNode compoundScan = transposeCompoundMatch(context, match);
             if (match.remainingChildren.isEmpty()) {
                 return compoundScan;
             }
@@ -183,47 +235,83 @@ public class PhysicalPlanner {
                 continue;
             }
 
-            List<CompoundIndexField> fields = definition.fields();
-
-            List<PhysicalFilter> matchedFilters = new ArrayList<>();
-            // Compared by identity: two filters with equal values are separate conditions
-            Set<LogicalNode> matchedChildren = Collections.newSetFromMap(new IdentityHashMap<>());
-
-            for (CompoundIndexField field : fields) {
-                List<LogicalFilter> fieldMatches = findMatchingFilters(children, matchedChildren, field, elemMatchSelector);
-                if (fieldMatches.isEmpty()) {
-                    break;
-                }
-
-                boolean hasRange = false;
-                for (LogicalFilter filter : selectScanFilters(fieldMatches)) {
-                    matchedChildren.add(filter);
-                    matchedFilters.add(new PhysicalFilter(
-                            context.nextId(), filter.selector(), filter.op(), filter.operand()
-                    ));
-                    if (filter.op() != Operator.EQ) {
-                        hasRange = true;
-                    }
-                }
-
-                if (hasRange) {
-                    break;
-                }
+            CompoundIndexMatchResult match = matchPrefix(context, children, definition, elemMatchSelector, true);
+            if (hasInThatBreaksSortOrder(context, match)) {
+                match = matchPrefix(context, children, definition, elemMatchSelector, false);
             }
 
-            int minRequired = computeMinRequiredFilters(fields, matchedFilters);
-            if (matchedFilters.size() >= minRequired && isBetterMatch(context, best, matchedFilters, definition)) {
-                List<LogicalNode> remaining = new ArrayList<>();
-                for (LogicalNode child : children) {
-                    if (!matchedChildren.contains(child)) {
-                        remaining.add(child);
-                    }
-                }
-                best = new CompoundIndexMatchResult(definition, matchedFilters, remaining);
+            int minRequired = computeMinRequiredFilters(definition.fields(), match.matchedFilters);
+            if (match.matchedFilters.size() >= minRequired && isBetterMatch(context, best, match.matchedFilters, definition)) {
+                best = match;
             }
         }
 
         return best;
+    }
+
+    // Returns true if the query has SORTBY and the match has an $in filter whose scans do not
+    // return the entries in the SORTBY order.
+    //   a $in [1, 2], b > 5 with an index on (a, b):
+    //   - SORTBY a: false, the scans run in the order of the a values.
+    //   - SORTBY b: true. Without the $in, an index on b can provide the order.
+    private boolean hasInThatBreaksSortOrder(PlannerContext context, CompoundIndexMatchResult match) {
+        return !context.getSortBy().isEmpty()
+                && indexOfInFilter(match.matchedFilters) >= 0
+                && !providesSortOrder(context, match.index, match.matchedFilters);
+    }
+
+    /**
+     * Goes through the fields of a compound index from the left and collects the filters that a scan
+     * of the index can use. It stops at the first field that has no filter, and before a second $in
+     * filter. A field with a range filter is the last field it collects.
+     *
+     * @param withIn false to skip every $in filter
+     */
+    private CompoundIndexMatchResult matchPrefix(PlannerContext context, List<LogicalNode> children,
+                                                 CompoundIndexDefinition definition, String elemMatchSelector,
+                                                 boolean withIn) {
+        List<PhysicalFilter> matchedFilters = new ArrayList<>();
+        // Compared by identity: two filters with equal values are separate conditions
+        Set<LogicalNode> matchedChildren = Collections.newSetFromMap(new IdentityHashMap<>());
+        boolean hasIn = false;
+
+        for (CompoundIndexField field : definition.fields()) {
+            List<LogicalFilter> fieldMatches = findMatchingFilters(children, matchedChildren, field, elemMatchSelector, withIn);
+            if (fieldMatches.isEmpty()) {
+                break;
+            }
+
+            List<LogicalFilter> scanFilters = selectScanFilters(fieldMatches);
+            boolean isIn = scanFilters.getFirst().op() == Operator.IN;
+            // A match holds one $in. A second $in stays a residual filter.
+            if (isIn && hasIn) {
+                break;
+            }
+            hasIn = hasIn || isIn;
+
+            boolean hasRange = false;
+            for (LogicalFilter filter : scanFilters) {
+                matchedChildren.add(filter);
+                matchedFilters.add(new PhysicalFilter(
+                        context.nextId(), filter.selector(), filter.op(), filter.operand()
+                ));
+                if (filter.op() != Operator.EQ && filter.op() != Operator.IN) {
+                    hasRange = true;
+                }
+            }
+
+            if (hasRange) {
+                break;
+            }
+        }
+
+        List<LogicalNode> remaining = new ArrayList<>();
+        for (LogicalNode child : children) {
+            if (!matchedChildren.contains(child)) {
+                remaining.add(child);
+            }
+        }
+        return new CompoundIndexMatchResult(definition, matchedFilters, remaining);
     }
 
     /**
@@ -259,8 +347,9 @@ public class PhysicalPlanner {
     }
 
     /**
-     * Picks the filters on one compound index field that the index scan takes: one EQ, or one
-     * lower bound and one upper bound. The other filters on the field stay as residual filters.
+     * Picks the filters on one compound index field that the index scan uses: one EQ, or one
+     * $in, or one lower bound and one upper bound. The other filters on the field stay as
+     * residual filters.
      * <p>
      * Example: {@code a = 5 AND a = 7} with an index on (a, b).
      * <ul>
@@ -271,11 +360,16 @@ public class PhysicalPlanner {
      */
     private List<LogicalFilter> selectScanFilters(List<LogicalFilter> fieldMatches) {
         List<LogicalFilter> selected = new ArrayList<>(2);
+        LogicalFilter in = null;
         boolean hasLower = false;
         boolean hasUpper = false;
         for (LogicalFilter filter : fieldMatches) {
             if (filter.op() == Operator.EQ) {
                 return List.of(filter);
+            }
+            if (filter.op() == Operator.IN) {
+                in = in == null ? filter : in;
+                continue;
             }
             boolean isLower = filter.op() == Operator.GT || filter.op() == Operator.GTE;
             if (isLower && !hasLower) {
@@ -286,14 +380,15 @@ public class PhysicalPlanner {
                 hasUpper = true;
             }
         }
-        return selected;
+        return in != null ? List.of(in) : selected;
     }
 
     /**
      * Finds LogicalFilter children matching a compound index field by selector, operator, and type.
      */
     private List<LogicalFilter> findMatchingFilters(List<LogicalNode> children, Set<LogicalNode> alreadyMatched,
-                                                    CompoundIndexField field, String elemMatchSelector) {
+                                                    CompoundIndexField field, String elemMatchSelector,
+                                                    boolean withIn) {
         List<LogicalFilter> result = new ArrayList<>();
         for (LogicalNode child : children) {
             if (alreadyMatched.contains(child)) {
@@ -303,6 +398,9 @@ public class PhysicalPlanner {
                 continue;
             }
             if (!isCompoundIndexableOperator(filter.op())) {
+                continue;
+            }
+            if (filter.op() == Operator.IN && !withIn) {
                 continue;
             }
 
@@ -326,49 +424,47 @@ public class PhysicalPlanner {
             return filterSelector;
         }
         if (filterSelector.isEmpty()) {
+            // Scalar array $elemMatch: use the $elemMatch selector directly
             return elemMatchSelector;
         }
         if (!filterSelector.contains(".")) {
+            // Document array $elemMatch with a simple field name: combine with $elemMatch selector
+            // e.g., elemMatchSelector="items", filterSelector="status" -> "items.status"
             return elemMatchSelector + "." + filterSelector;
         }
+        // If filterSelector already contains a dot (nested path like "items.price"),
+        // it's already fully qualified and shouldn't be combined
         return filterSelector;
     }
 
     private boolean isCompoundIndexableOperator(Operator op) {
         return switch (op) {
-            case EQ, GT, GTE, LT, LTE -> true;
+            case EQ, IN, GT, GTE, LT, LTE -> true;
             default -> false;
         };
     }
 
     /**
-     * Converts a LogicalFilter to a physical node: a single field index scan when an index exists
-     * and the operator and type fit, a compound index scan when the field leads a compound index,
-     * and a full scan otherwise.
+     * Converts a LogicalFilter to a physical node. The node is an index scan if the planner finds
+     * an index for the filter, and a full scan otherwise.
      * <p>
-     * With a matching index, $in becomes a union of EQ index scans and $nin an intersection of NE
-     * index scans ($nin only on non-multi-key indexes).
+     * The planner uses the single-field index on the filter's field if the operator can use an
+     * index and the operand has the type of the index. If it cannot use that index, it uses a
+     * compound index that has the field as its first field. With SORTBY, it tries a compound index
+     * before the single-field index.
      * <p>
-     * Inside a scalar array $elemMatch the filter selector is empty, so the $elemMatch selector
-     * is used for index lookup.
+     * An $in filter on a field with a single-field index becomes one EQ index scan for each value
+     * in the $in list, joined by an OR. A $nin filter becomes one NE index scan for each value,
+     * joined by an AND, unless the index is multi-key.
+     * <p>
+     * Inside a scalar array $elemMatch the filter selector is empty, so the planner looks up the
+     * index with the $elemMatch selector.
      *
-     * @param elemMatchSelector the selector from parent $elemMatch (null if not inside $elemMatch)
+     * @param elemMatchSelector the selector of the parent $elemMatch, or null if the filter is not inside one
      */
     private PhysicalNode transposeFilter(PlannerContext context, LogicalFilter filter, String elemMatchSelector) {
         // Build the index lookup selector based on $elemMatch context
-        String indexLookupSelector = filter.selector();
-        if (elemMatchSelector != null) {
-            if (indexLookupSelector.isEmpty()) {
-                // Scalar array $elemMatch: use the $elemMatch selector directly
-                indexLookupSelector = elemMatchSelector;
-            } else if (!indexLookupSelector.contains(".")) {
-                // Document array $elemMatch with a simple field name: combine with $elemMatch selector
-                // e.g., elemMatchSelector="items", filter.selector()="status" -> "items.status"
-                indexLookupSelector = elemMatchSelector + "." + indexLookupSelector;
-            }
-            // If filter.selector() already contains a dot (nested path like "items.price"),
-            // it's already fully qualified and shouldn't be combined
-        }
+        String indexLookupSelector = resolveSelector(filter.selector(), elemMatchSelector);
         SingleFieldIndex index = context.getMetadata().singleFieldIndexes().getIndex(indexLookupSelector, IndexSelectionPolicy.READ);
 
         if (index != null && !index.definition().supportsCollation(context.getCollation())) {
@@ -378,7 +474,13 @@ public class PhysicalPlanner {
         // Handle $in operator with index: transform to OR with multiple EQ index scans
         if (filter.op() == Operator.IN && index != null &&
                 isOperandTypeMatch(filter.operand(), index.definition().bsonType())) {
-            return transposeInToOr(filter, index, context);
+            PhysicalNode compoundScan = compoundScanForSortBy(context, filter, elemMatchSelector);
+            if (compoundScan != null) {
+                return compoundScan;
+            }
+            SingleFieldIndexDefinition definition = index.definition();
+            return scanPerValue(context, filter.selector(), filter.operand(),
+                    eq -> new PhysicalIndexScan(context.nextId(), eq, definition));
         }
 
         // Handle $nin operator with index: transform to AND with multiple NE index scans
@@ -415,27 +517,9 @@ public class PhysicalPlanner {
             return new PhysicalIndexScan(context.nextId(), node, index.definition());
         }
 
-        // Compound index for SORTBY: when filter is EQ and sortByField is set,
-        // a compound index on (filterField, sortByField) provides both filtering
-        // and natural sort order, better than a single-field index plus in-memory sort.
-        if (context.getSortByField() != null && filter.op() == Operator.EQ) {
-            CompoundIndexMatchResult compoundMatch = tryCompoundIndexMatch(
-                    context, List.of(filter), elemMatchSelector);
-            if (compoundMatch != null) {
-                return new PhysicalCompoundIndexScan(
-                        context.nextId(), compoundMatch.index, compoundMatch.matchedFilters);
-            }
-        }
-
-        // Two or more SORTBY fields need a compound index. A range filter uses it only when it
-        // provides the sort order. Otherwise the single-field index below is used.
-        if (context.getSortBy().size() > 1 && filter.op() != Operator.EQ && isCompoundIndexableOperator(filter.op())) {
-            CompoundIndexMatchResult compoundMatch = tryCompoundIndexMatch(
-                    context, List.of(filter), elemMatchSelector);
-            if (compoundMatch != null && providesSortOrder(context, compoundMatch.index, compoundMatch.matchedFilters)) {
-                return new PhysicalCompoundIndexScan(
-                        context.nextId(), compoundMatch.index, compoundMatch.matchedFilters);
-            }
+        PhysicalNode compoundScan = compoundScanForSortBy(context, filter, elemMatchSelector);
+        if (compoundScan != null) {
+            return compoundScan;
         }
 
         if (index != null &&
@@ -451,8 +535,7 @@ public class PhysicalPlanner {
             CompoundIndexMatchResult compoundMatch = tryCompoundIndexMatch(
                     context, List.of(filter), elemMatchSelector);
             if (compoundMatch != null) {
-                return new PhysicalCompoundIndexScan(
-                        context.nextId(), compoundMatch.index, compoundMatch.matchedFilters);
+                return transposeCompoundMatch(context, compoundMatch);
             }
         }
 
@@ -460,37 +543,47 @@ public class PhysicalPlanner {
         return new PhysicalFullScan(context.nextId(), node);
     }
 
+    // Returns the compound index plan that a query with SORTBY takes before the single-field
+    // index of the filter, or null.
+    //   Index on (a, b):
+    //   - a = 1, SORTBY b: the plan. An EQ filter takes every compound index match.
+    //   - a > 1, SORTBY a, b: the plan. A range or $in filter needs two or more SORTBY fields
+    //     and a match that provides that order.
+    //   - a > 1, SORTBY a: null.
+    private PhysicalNode compoundScanForSortBy(PlannerContext context, LogicalFilter filter, String elemMatchSelector) {
+        boolean isEq = filter.op() == Operator.EQ;
+        int minSortFields = isEq ? 1 : 2;
+        if (context.getSortBy().size() < minSortFields || !isCompoundIndexableOperator(filter.op())) {
+            return null;
+        }
+        CompoundIndexMatchResult match = tryCompoundIndexMatch(context, List.of(filter), elemMatchSelector);
+        if (match == null) {
+            return null;
+        }
+        // A $in match from tryCompoundIndexMatch always provides the SORTBY order
+        boolean isRange = !isEq && filter.op() != Operator.IN;
+        if (isRange && !providesSortOrder(context, match.index, match.matchedFilters)) {
+            return null;
+        }
+        return transposeCompoundMatch(context, match);
+    }
+
     /**
-     * Rewrites $in on an indexed field as a PhysicalOr of EQ index scans, one per value.
-     * A single value becomes one EQ index scan.
+     * Rewrites an $in filter as one scan for each value in its list. A list with one value becomes
+     * that one scan. A list with more values becomes a PhysicalOr of the scans.
+     *
+     * @param selector  the selector of the $in filter
+     * @param inOperand the values of the $in filter
+     * @param scanOf    a function that gets the EQ filter of one value and returns the scan for it
      */
     @SuppressWarnings("unchecked")
-    private PhysicalNode transposeInToOr(LogicalFilter filter, SingleFieldIndex index, PlannerContext context) {
-        List<BqlValue> values = (List<BqlValue>) filter.operand();
-
-        // Single value optimization: just use EQ directly
-        if (values.size() == 1) {
-            PhysicalFilter eqFilter = new PhysicalFilter(
-                    context.nextId(),
-                    filter.selector(),
-                    Operator.EQ,
-                    values.getFirst()
-            );
-            return new PhysicalIndexScan(context.nextId(), eqFilter, index.definition());
+    private PhysicalNode scanPerValue(PlannerContext context, String selector, Object inOperand,
+                                      Function<PhysicalFilter, PhysicalNode> scanOf) {
+        List<PhysicalNode> scans = new ArrayList<>();
+        for (BqlValue value : (List<BqlValue>) inOperand) {
+            scans.add(scanOf.apply(new PhysicalFilter(context.nextId(), selector, Operator.EQ, value)));
         }
-
-        // Multiple values: create PhysicalOr with EQ index scans for each value
-        List<PhysicalNode> indexScans = new ArrayList<>(values.size());
-        for (BqlValue value : values) {
-            PhysicalFilter eqFilter = new PhysicalFilter(
-                    context.nextId(),
-                    filter.selector(),
-                    Operator.EQ,
-                    value
-            );
-            indexScans.add(new PhysicalIndexScan(context.nextId(), eqFilter, index.definition()));
-        }
-        return new PhysicalOr(context.nextId(), indexScans);
+        return isSingleValue(inOperand) ? scans.getFirst() : new PhysicalOr(context.nextId(), scans);
     }
 
     /**

@@ -20,26 +20,44 @@ import com.apple.foundationdb.tuple.ByteArrayUtil;
 import com.kronotop.bucket.BSONUtil;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.CollatorCache;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.TypeBracketComparator;
 import com.kronotop.bucket.bql.ast.BqlValue;
 import com.kronotop.bucket.bql.ast.StringVal;
 import com.kronotop.bucket.index.IndexDefinition;
 import com.kronotop.bucket.index.IndexMaintainer;
+import com.kronotop.bucket.index.SortDirection;
 
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
 /**
- * Executes child scan nodes sequentially, exhausting one child before moving to the next. Used
- * by {@code $in + SORTBY} on the same indexed field: children are EQ scans on that field. They
- * run in the order of the values of the running query, producing globally sorted results
- * without scanning the entire index.
+ * Runs its child scans one after the other. A child finishes before the next one starts.
+ * <p>
+ * A query with an $in filter and SORTBY uses this node. Each child scans the same index for one
+ * value of the $in list. The index is a single-field index or a compound index. The children run
+ * from the smallest value to the largest, so the documents come out in the SORTBY order and the
+ * engine does not scan the whole index. If SORTBY names the $in field with DESC, the children run
+ * from the largest value to the smallest.
+ * <pre>
+ * Index on age, age $in [30, 10], SORTBY age ASC:
+ * scan age = 10, then scan age = 30
+ * </pre>
  */
 public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNode {
+    private final String valueField;
 
-    public OrderedConcatNode(int id, List<PipelineNode> children) {
+    /**
+     * Creates a node that runs the given scans one after the other.
+     *
+     * @param id         the node ID
+     * @param children   the scans to run, one for each value of the $in list
+     * @param valueField the field that has the $in filter
+     */
+    public OrderedConcatNode(int id, List<PipelineNode> children, String valueField) {
         super(id, children);
+        this.valueField = valueField;
     }
 
     /**
@@ -57,7 +75,8 @@ public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNod
         return orderedChildren;
     }
 
-    // Sorts the children by the value each one scans, descending if the query reads in reverse.
+    // Sorts the children by the value each one scans, descending if SORTBY reads the value field
+    // in DESC order.
     // A child that scans the same value as the child before it is left out, so a repeated value
     // such as $in: [5, 5] does not return its documents twice.
     private List<PipelineNode> sortByScanValue(QueryContext ctx) {
@@ -71,20 +90,37 @@ public class OrderedConcatNode extends AbstractLogicalNode implements LogicalNod
                 distinct.add(child);
             }
         }
-        return ctx.options().isReverse() ? distinct.reversed() : distinct;
+        return isValueFieldDescending(ctx) ? distinct.reversed() : distinct;
+    }
+
+    // Returns true if SORTBY names the value field with the DESC direction.
+    private boolean isValueFieldDescending(QueryContext ctx) {
+        for (SortField sortField : ctx.options().getSortBy()) {
+            if (sortField.field().equals(valueField)) {
+                return sortField.direction() == SortDirection.DESC;
+            }
+        }
+        return false;
     }
 
     // Returns a comparator that orders the children as the index orders the values they scan.
     // Every child scans the same index, so the collation of the first child applies to all.
     private Comparator<PipelineNode> scanValueComparator(QueryContext ctx) {
         List<BqlValue> parameters = ctx.getParameters();
-        IndexDefinition index = ((IndexScanNode) children().getFirst()).getIndexDefinition();
+        IndexDefinition index = ((ScanNode) children().getFirst()).getIndexDefinition();
         Collation collation = IndexMaintainer.resolveCollation(index, ctx.metadata());
         return (a, b) -> compareScanValues(ctx, collation, scanValue(a, parameters), scanValue(b, parameters));
     }
 
-    private static BqlValue scanValue(PipelineNode child, List<BqlValue> parameters) {
-        return ((IndexScanNode) child).predicate().operand().resolve(parameters);
+    // Returns the value of the value field that the child scans.
+    private BqlValue scanValue(PipelineNode child, List<BqlValue> parameters) {
+        Operand operand = switch (child) {
+            case IndexScanNode scan -> scan.predicate().operand();
+            case CompoundIndexScanNode scan -> scan.eqFilter(valueField).operand();
+            default -> throw new IllegalStateException(
+                    "Unexpected child of OrderedConcatNode: " + child.getClass().getSimpleName());
+        };
+        return operand.resolve(parameters);
     }
 
     // Compares two values as the index does. An index with a collation stores the collation key

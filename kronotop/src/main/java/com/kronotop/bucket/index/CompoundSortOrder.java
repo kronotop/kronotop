@@ -19,31 +19,38 @@ package com.kronotop.bucket.index;
 import com.kronotop.bucket.SortField;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
 /**
- * Decides whether a compound index scan returns entries in the SORTBY order.
+ * Decides whether a scan of a compound index returns its entries in the SORTBY order.
  * <p>
- * An index on (a, b, c) keeps its entries sorted by a, then b, then c. SORTBY must name the
- * index fields from the left and skip none:
+ * An index on (a, b) sorts its entries by a. Entries with the same a are sorted by b:
+ * <pre>
+ * (1, 5) (1, 9) (2, 3) (2, 7)
+ * </pre>
+ * A scan reads the entries in this order, so SORTBY has to follow the index fields from the left:
  * <pre>
  * SORTBY a       works
  * SORTBY a, b    works
- * SORTBY b       fails, a comes first
- * SORTBY a, c    fails, b is skipped
+ * SORTBY b       fails, b comes out as 5, 9, 3, 7
  * </pre>
- * A field with an EQ filter does not count, because every entry in the scan has the same value
- * there. With a = 1, SORTBY b and SORTBY b, c work.
+ * SORTBY cannot skip an index field either. On an index on (a, b, c), SORTBY a, c fails.
  * <p>
- * The scan runs forward when every SORTBY direction equals the index direction, and in reverse
- * when every direction is the opposite. Mixed directions fail.
+ * An EQ filter takes its field out of this rule. With a = 1 the scan reads only (1, 5) (1, 9).
+ * Every entry has the same a, so the entries are sorted by b:
+ * <pre>
+ * a = 1, SORTBY b       works
+ * a = 1, SORTBY a, b    works
+ * </pre>
+ * Each index field is ASC or DESC. The scan runs forward if every SORTBY field has the direction
+ * of its index field, and in reverse if every one has the opposite direction. A mix of the two
+ * fails.
  * <p>
- * An index with a multi-key field cannot sort by two or more fields. A multi-key field stores
- * one entry for each array element, so one document can have several entries. With an index on
- * (tags, age), the document {@code {tags: ["a", "z"], age: 5}} has the entries (a, 5) and
- * (z, 5), and the scan finds it in two places.
+ * An index with a multi-key field cannot sort by two or more fields. A multi-key field stores one
+ * entry for each array element, so one document can have several entries.
  */
 public final class CompoundSortOrder {
 
@@ -51,12 +58,13 @@ public final class CompoundSortOrder {
     }
 
     /**
-     * Returns the scan direction that makes a compound index return its entries in the SORTBY order.
+     * Returns the direction in which one scan has to read the index to return its entries in the
+     * SORTBY order.
      *
-     * @param index       the compound index definition
-     * @param eqSelectors the index fields that the scan fixes to one value with an EQ filter
-     * @param sortBy      the SORTBY fields in the given order
-     * @return the scan direction, or {@link ScanDirection#NONE} if the index cannot provide the order
+     * @param index       the compound index
+     * @param eqSelectors the index fields that have an EQ filter in the query
+     * @param sortBy      the SORTBY fields, in the order the query names them
+     * @return the scan direction, or {@link ScanDirection#NONE} if the scan cannot return the SORTBY order
      */
     public static ScanDirection resolve(CompoundIndexDefinition index, Set<String> eqSelectors, List<SortField> sortBy) {
         // A multi-key field stores one entry per array element, so the same document appears more
@@ -73,6 +81,64 @@ public final class CompoundSortOrder {
             return ScanDirection.NONE;
         }
         return commonDirection(indexFields, sortFields);
+    }
+
+    /**
+     * Returns the scan direction for a query with an $in filter on one index field.
+     * <p>
+     * The engine runs one scan for each value in the $in list and reads the scans in the order of the
+     * values. With an $in [1, 2] on the index from the class comment:
+     * <pre>
+     * scan a = 1    (1, 5) (1, 9)
+     * scan a = 2    (2, 3) (2, 7)
+     * </pre>
+     * The result is sorted by a. It is sorted by b only inside one scan:
+     * <pre>
+     * SORTBY a       works
+     * SORTBY a, b    works
+     * SORTBY b       fails, b comes out as 5, 9, 3, 7
+     * </pre>
+     * An index with a multi-key field always fails, because a document with a = [1, 2] is in both
+     * scans.
+     *
+     * @param index       the compound index
+     * @param eqSelectors the index fields that have an EQ filter in the query
+     * @param valueField  the index field that has the $in filter
+     * @param sortBy      the SORTBY fields, in the order the query names them
+     * @return the direction of every scan, or {@link ScanDirection#NONE} if the scans cannot return the SORTBY order
+     */
+    public static ScanDirection resolvePerValue(CompoundIndexDefinition index, Set<String> eqSelectors,
+                                                String valueField, List<SortField> sortBy) {
+        // A document with a = [1, 2] is in the scan of a = 1 and in the scan of a = 2.
+        if (hasMultiKeyField(index) || !isFirstUnfixedSortField(valueField, eqSelectors, sortBy)) {
+            return ScanDirection.NONE;
+        }
+        Set<String> fixedSelectors = new HashSet<>(eqSelectors);
+        fixedSelectors.add(valueField);
+        return resolve(index, fixedSelectors, sortBy);
+    }
+
+    /**
+     * Returns true if the $in field is the first SORTBY field, not counting the fields with an EQ
+     * filter. Also returns true if SORTBY names only fields with an EQ filter.
+     * <pre>
+     * Filters a = 1 and b $in [5, 9]. The scans run in the order of b:
+     * SORTBY b       true
+     * SORTBY a, b    true, a has one value
+     * SORTBY a       true, a has one value
+     * SORTBY c, b    false, c is not sorted across the scans
+     * </pre>
+     */
+    private static boolean isFirstUnfixedSortField(String valueField, Set<String> eqSelectors, List<SortField> sortBy) {
+        for (SortField sortField : sortBy) {
+            if (sortField.field().equals(valueField)) {
+                return true;
+            }
+            if (!eqSelectors.contains(sortField.field())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean hasMultiKeyField(CompoundIndexDefinition index) {

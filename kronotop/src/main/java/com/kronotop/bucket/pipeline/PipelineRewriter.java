@@ -19,6 +19,7 @@ package com.kronotop.bucket.pipeline;
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.index.CompoundIndexDefinition;
+import com.kronotop.bucket.index.CompoundSortOrder;
 import com.kronotop.bucket.index.IndexSelectionPolicy;
 import com.kronotop.bucket.index.PrimaryIndex;
 import com.kronotop.bucket.index.ScanDirection;
@@ -45,6 +46,7 @@ import org.bson.BsonType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Rewrites a physical plan ({@link PhysicalNode} tree) into an executable pipeline plan
@@ -97,10 +99,17 @@ public class PipelineRewriter {
     }
 
     /**
-     * Rewrites an OR. If every branch is an EQ index scan on the SORTBY field, the branches are
-     * read one after the other in key order. If no branch can use an index, one full scan tests
-     * every condition. Otherwise, the branches form a {@link UnionNode}: the children of a nested
-     * union move up to the top level, and the branches that need a full scan share one full scan.
+     * Rewrites an OR into one of three nodes.
+     * <p>
+     * With SORTBY, the branches can be scans of one index that look up different values of one field.
+     * An $in filter gives such branches: a $in [1, 2] becomes the scans a = 1 and a = 2. If these scans
+     * return the SORTBY order, the OR becomes an {@link OrderedConcatNode}, which runs them in the
+     * order of the values.
+     * <p>
+     * If no branch can use an index, the OR becomes one full scan that tests every condition.
+     * <p>
+     * Otherwise the OR becomes a {@link UnionNode}. The children of a nested union move up to the top
+     * level, and the branches that need a full scan share one full scan.
      * <p>
      * Example: {@code $or: [{role: {$in: [admin, editor]}}, {status: active}]} with an index on role becomes
      * {@code UnionNode([IndexScan(role=admin), IndexScan(role=editor), FullScan(status=active)])}.
@@ -108,9 +117,9 @@ public class PipelineRewriter {
     private static PipelineNode rewriteOr(PlannerContext ctx, PipelineContext pipelineCtx, PhysicalOr or) {
         List<PhysicalNode> children = or.children();
         List<PipelineNode> candidates = rewriteAll(ctx, pipelineCtx, children);
-        if (ctx.getSortByField() != null && isAllEqScansOnField(candidates, ctx.getSortByField())) {
-            // The node orders its children by the values of each query when it runs
-            return new OrderedConcatNode(ctx.nextId(), candidates);
+        OrderedConcatNode orderedConcat = orderedConcat(ctx, candidates);
+        if (orderedConcat != null) {
+            return orderedConcat;
         }
 
         List<PipelineNode> branches = new ArrayList<>();
@@ -152,6 +161,45 @@ public class PipelineRewriter {
         return branches;
     }
 
+    // Returns a node that reads the branches of an OR in the SORTBY order, or null if the branches
+    // cannot be read in that order. The node orders its children by the values of each query when
+    // it runs.
+    private static OrderedConcatNode orderedConcat(PlannerContext ctx, List<PipelineNode> branches) {
+        List<SortField> sortBy = ctx.getSortBy();
+        if (sortBy.isEmpty()) {
+            return null;
+        }
+        SortField firstSortField = sortBy.getFirst();
+        // Every branch scans an index on the same field, so the first branch answers for all
+        if (isAllEqScansOnField(branches, firstSortField.field()) && providesSortOrder(branches.getFirst(), sortBy)) {
+            return new OrderedConcatNode(ctx.nextId(), branches, firstSortField.field());
+        }
+        String valueField = compoundValueField(branches);
+        if (valueField == null) {
+            return null;
+        }
+        CompoundIndexScanNode firstBranch = (CompoundIndexScanNode) branches.getFirst();
+        // The EQ filters on the other fields are the same in every branch
+        Set<String> eqSelectors = firstBranch.eqSelectors();
+        eqSelectors.remove(valueField);
+        if (CompoundSortOrder.resolvePerValue(firstBranch.indexDefinition(), eqSelectors, valueField, sortBy) == ScanDirection.NONE) {
+            return null;
+        }
+        return new OrderedConcatNode(ctx.nextId(), branches, valueField);
+    }
+
+    // Returns the field whose EQ value is the only difference between the nodes, or null if the
+    // nodes are not scans of one compound index that differ in one EQ value.
+    private static String compoundValueField(List<PipelineNode> children) {
+        if (children.isEmpty() || !(children.getFirst() instanceof CompoundIndexScanNode first)) return null;
+        for (CompoundIndexScanNode.CompoundIndexScanFilter filter : first.filters()) {
+            if (filter.op() == Operator.EQ && isSameCompoundScanPerValue(children, first, filter.selector())) {
+                return filter.selector();
+            }
+        }
+        return null;
+    }
+
     // Returns true if every node is an EQ index scan on the field with no filter attached.
     private static boolean isAllEqScansOnField(List<PipelineNode> children, String field) {
         for (PipelineNode child : children) {
@@ -161,6 +209,34 @@ public class PipelineRewriter {
             if (scanNode.predicate().op() != Operator.EQ) return false;
         }
         return !children.isEmpty();
+    }
+
+    // Returns true if every node scans the same compound index and the nodes differ only in the
+    // value of their EQ filter on the field.
+    //   Index on (a, b), field a:
+    //   - (a = 1, b = 5) and (a = 2, b = 5): true.
+    //   - (a = 1, b = 5) and (a = 1, b = 6): false, the nodes also differ in b.
+    private static boolean isSameCompoundScanPerValue(List<PipelineNode> children, CompoundIndexScanNode first, String field) {
+        List<CompoundIndexScanNode.CompoundIndexScanFilter> sharedFilters = filtersWithoutEqOn(first, field);
+        if (sharedFilters == null) return false;
+        for (PipelineNode child : children) {
+            if (!(child instanceof CompoundIndexScanNode scanNode)) return false;
+            if (scanNode.next() != null) return false;
+            if (!scanNode.indexDefinition().name().equals(first.indexDefinition().name())) return false;
+            if (!sharedFilters.equals(filtersWithoutEqOn(scanNode, field))) return false;
+        }
+        return true;
+    }
+
+    // Returns the filters of the scan without its EQ filter on the field, or null if it has none.
+    private static List<CompoundIndexScanNode.CompoundIndexScanFilter> filtersWithoutEqOn(CompoundIndexScanNode scanNode, String field) {
+        CompoundIndexScanNode.CompoundIndexScanFilter eqFilter = scanNode.eqFilter(field);
+        if (eqFilter == null) {
+            return null;
+        }
+        List<CompoundIndexScanNode.CompoundIndexScanFilter> filters = new ArrayList<>(scanNode.filters());
+        filters.remove(eqFilter);
+        return filters;
     }
 
     /**
@@ -215,8 +291,8 @@ public class PipelineRewriter {
             // A full scan reads the primary index, so it provides the order for SORTBY _id.
             case ScanNode scan when scan.getIndexDefinition() instanceof SingleFieldIndexDefinition index ->
                     SingleFieldSortOrder.resolve(index, sortBy) != ScanDirection.NONE;
-            // Every child of an ordered concat is an EQ scan on the same index.
-            case OrderedConcatNode concat -> providesSortOrder(concat.children().getFirst(), sortBy);
+            // An ordered concat is built only when it provides the SORTBY order.
+            case OrderedConcatNode ignored -> true;
             default -> false;
         };
     }
@@ -264,15 +340,6 @@ public class PipelineRewriter {
             return newNode;
         }
         throw new IllegalStateException("Cannot merge residual predicates on " + scanNode.getClass().getSimpleName());
-    }
-
-    /**
-     * Rewrites a physical plan into a pipeline plan without parameter binding. All operands are literals.
-     *
-     * @return the pipeline plan, or {@code null} if the query matches nothing
-     */
-    public static PipelineNode rewrite(PlannerContext ctx, PhysicalNode plan) {
-        return rewrite(ctx, new PipelineContext(), plan);
     }
 
     /**

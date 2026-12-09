@@ -118,19 +118,35 @@ public class CompoundIndexScanNode extends AbstractScanNode implements ScanNode 
     }
 
     /**
-     * Returns the scan direction that makes this scan return its entries in the SORTBY order.
+     * Returns the direction in which this scan has to read the index to return its entries in the
+     * SORTBY order.
      *
-     * @param sortBy the SORTBY fields in the given order
+     * @param sortBy the SORTBY fields, in the order the query names them
      * @return the scan direction, or {@link ScanDirection#NONE} if the scan cannot provide the order
      */
     ScanDirection sortOrder(List<SortField> sortBy) {
+        return CompoundSortOrder.resolve(index, eqSelectors(), sortBy);
+    }
+
+    // Returns the index fields that have an EQ filter in this scan.
+    Set<String> eqSelectors() {
         Set<String> eqSelectors = new HashSet<>();
         for (CompoundIndexScanFilter filter : filters) {
             if (filter.op() == Operator.EQ) {
                 eqSelectors.add(filter.selector());
             }
         }
-        return CompoundSortOrder.resolve(index, eqSelectors, sortBy);
+        return eqSelectors;
+    }
+
+    // Returns the EQ filter of this scan on the field, or null if it has none.
+    CompoundIndexScanFilter eqFilter(String field) {
+        for (CompoundIndexScanFilter filter : filters) {
+            if (filter.op() == Operator.EQ && filter.selector().equals(field)) {
+                return filter;
+            }
+        }
+        return null;
     }
 
     /**
