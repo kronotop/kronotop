@@ -1023,7 +1023,7 @@ class SortByIntegrationTest extends BasePipelineTest {
         PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class, () ->
                 createPlanWithParams(metadata, "{'category': 'bugs'}", "sequence")
         );
-        assertTrue(ex.getMessage().contains("SORTBY 'sequence'"));
+        assertTrue(ex.getMessage().contains("SORTBY 'sequence"));
         assertTrue(ex.getMessage().contains("Hint:"));
     }
 
