@@ -69,8 +69,8 @@ If the query specifies a collation that differs from the index's collation, the 
 (error) ERR Query cannot be executed: SORTBY 'name' cannot use the existing index because its collation does not match the query collation. Hint: use a collation that matches the index on 'name'
 ```
 
-To sort strings under a specific locale, create the index with that collation and issue queries without a conflicting
-`COLLATION` override:
+To sort strings under a specific locale, create the index with that collation. A query can then leave out `COLLATION`
+or give the same collation as the index:
 
 ```kronotop
 > BUCKET.INDEX CREATE users '{
@@ -79,8 +79,10 @@ To sort strings under a specific locale, create the index with that collation an
     "collation": {"locale": "tr", "strength": 1}
   }
 }'
-> BUCKET.QUERY users '{}' SORTBY name ASC
+> BUCKET.QUERY users '{}' SORTBY name ASC COLLATION '{"locale": "tr", "strength": 1}'
 ```
+
+See [Collation](collation.md) documentation for more information.
 
 ## Compound Index Support
 
@@ -127,24 +129,25 @@ earlier fields are equal.
 
 Only a compound index can provide this order, and the index must meet three rules:
 
-- The sort fields follow the index fields from the left, in the same order, and skip none. An index field with an
-  equality filter in the query does not count, because every scanned entry has the same value in it. A sort field that
-  is not in the index fails this rule.
+- The sort fields must match the index fields from the left, in the same order, with no gap. A sort field that is not
+  in the index breaks this rule. An index field with an equality filter in the query can be left out, because it has
+  the same value in every scanned entry. See the examples in [Natural sort order](compound-index.md#natural-sort-order).
 - Every sort direction matches the direction of its index field, or every sort direction is the opposite. In the
   second case the engine reads the index backward. Mixed directions are rejected.
-- The index has no multi-key field. A multi-key field stores one entry for each array element, so the same document
-  can appear more than once in the index.
+- The index must not have a field with `multi_key` set to `true`. Such a field stores one entry for each array
+  element, so the same document can appear more than once in the index.
 
 Example: a compound index on `status` ascending and `age` descending.
 
 ```kronotop
 BUCKET.INDEX CREATE users '{
-  "$compound": [{
-    "fields": [
-      {"selector": "status", "bson_type": "string"},
-      {"selector": "age", "bson_type": "int32", "direction": "desc"}
-    ]
-  }]
+   "$compound": [{
+     "name": "idx_status_age",
+     "fields": [
+       {"selector": "status", "bson_type": "string"},
+       {"selector": "age", "bson_type": "int32", "direction": "desc"}
+     ]
+   }]
 }'
 ```
 
@@ -152,6 +155,11 @@ Insert six users. Each `status` value appears three times, with a different `age
 
 ```kronotop
 127.0.0.1:5484> BUCKET.INSERT users DOCS '{"country": "TR", "status": "pending", "age": 19}' '{"country": "DE", "status": "active", "age": 25}' '{"country": "TR", "status": "pending", "age": 33}' '{"country": "TR", "status": "active", "age": 40}' '{"country": "DE", "status": "active", "age": 31}' '{"country": "TR", "status": "pending", "age": 27}'
+```
+
+The result should look like this:
+
+```kronotop
 1) "69ce80c76597b10d87d13500"
 2) "69ce80c76597b10d87d13501"
 3) "69ce80c76597b10d87d13502"
@@ -232,13 +240,20 @@ uses the filter-field index, which does not provide ordering on the sort field.
 BUCKET.QUERY users '{"status": "active"}' SORTBY age ASC BATCH 10
 ```
 
+This query should return the following, if you have single field index on both `status` and `age` fields:
+
+```kronotop
+(error) ERR Query cannot be executed: SORTBY 'age ASC' requires a compound index that provides this ordering. Hint: create a compound index on (status, age ASC)
+```
+
 If `status` and `age` each have their own single-field index, this query fails. Create a compound index on
 `(status, age)` instead. The compound index provides both filtering on the prefix field and natural ordering on the sort
 field.
 
 ## Validation Errors
 
-When `SORTBY` cannot be satisfied, the planner rejects the query with an actionable error message:
+When no index can provide the `SORTBY` order, the planner rejects the query. The error message says why and gives a
+hint to fix it:
 
 ### No index on the sort field
 
@@ -251,13 +266,8 @@ The sort field has no index, so the engine cannot provide ordered results.
 
 ### Compound index range prefix conflict
 
-A compound index contains the sort field, but a range filter on a preceding field breaks the trailing-field ordering.
-
-```kronotop
-BUCKET.QUERY users '{"status": {"$gt": "a"}}' SORTBY age ASC
-```
-
-Compound index on `(status, age)`. The range on `status` breaks `age` ordering. The planner returns:
+The bucket has a compound index on `(status, age)`, and the query has a range filter on `status`. The index orders
+`age` only within one `status` value, so a range over many `status` values does not return `age` in order:
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{"status": {"$gt": "a"}}' SORTBY age ASC
@@ -284,7 +294,7 @@ the same field as the sort field.
 
 ### $ne and $nin
 
-`$ne` produces a single index scan that skips the excluded value. `$nin` becomes an AND of not-equal scans, which
+`$ne` produces a single index scan that skips the excluded value. `$nin` becomes an `AND` of not-equal scans, which
 collapses to a single index scan with residual NE predicates. In both cases, the index scan iterates in order and
 filters out excluded values. Ordering is preserved.
 
@@ -296,13 +306,63 @@ BUCKET.QUERY users '{"age": {"$nin": [20, 40]}}' SORTBY age ASC BATCH 10
 
 Both queries scan the `age` index in ascending order and skip excluded values. Global sort ordering is guaranteed.
 
+Explained query for `$ne`:
+
+```kronotop
+BUCKET.EXPLAIN users '{"age": {"$ne": 25}}' SORTBY age ASC BATCH 10
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 2
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "idx_age"
+   5# "selector" => "age"
+   6# "operator" => "NE"
+   7# "operand" => "?0"
+```
+
+Explained query for `$nin`:
+
+```kronotop
+BUCKET.EXPLAIN users '{"age": {"$nin": [20, 30, 40]}}' SORTBY age ASC BATCH 10
+1# "is_cached" => (false)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "IndexScan"
+   2# "id" => (integer) 2
+   3# "scanType" => "INDEX_SCAN"
+   4# "index" => "idx_age"
+   5# "selector" => "age"
+   6# "operator" => "NE"
+   7# "operand" => "?0"
+   8# "next" =>
+      1# "nodeType" => "TransformWithResidualPredicate"
+      2# "id" => (integer) 9
+      3# "operation" => "FILTER"
+      4# "predicate" =>
+         1# "type" => "AND"
+         2# "children" =>
+            1) 1# "type" => "PREDICATE"
+               2# "selector" => "age"
+               3# "operator" => "NE"
+               4# "operand" => "?1"
+            2) 1# "type" => "PREDICATE"
+               2# "selector" => "age"
+               3# "operator" => "NE"
+               4# "operand" => "?2"
+```
+
 `$ne` and `$nin` on a **different** field than the sort field are rejected, unless a compound index provides the order
 (see [Equality prefix on a compound index](#equality-prefix-on-a-compound-index)):
 
 ```kronotop
-127.0.0.1:5484> BUCKET.QUERY users '{
-  "role": {"$nin": ["admin", "editor"]}
-}' SORTBY age ASC
+BUCKET.QUERY users '{"role": {"$nin": ["admin", "editor"]}}' SORTBY age ASC
+```
+
+Expected result:
+
+```
 (error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
@@ -321,9 +381,42 @@ The engine executes EQ scans in order: first `age = 10`, then `age = 30`, then `
 the next begins. Pagination across value boundaries is handled correctly. A `BUCKET.ADVANCE` call may resume mid-value
 or cross into the next value.
 
+See the query plan:
+
+```kronotop
+BUCKET.EXPLAIN users '{"age": {"$in": [30, 10, 50]}}' SORTBY age ASC BATCH 10
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "OrderedConcat"
+   2# "id" => (integer) 10
+   3# "operation" => "ORDERED_CONCAT"
+   4# "children" =>
+      1) 1# "nodeType" => "IndexScan"
+         2# "id" => (integer) 2
+         3# "scanType" => "INDEX_SCAN"
+         4# "index" => "idx_age"
+         5# "selector" => "age"
+         6# "operator" => "EQ"
+         7# "operand" => "?0"
+      2) 1# "nodeType" => "IndexScan"
+         2# "id" => (integer) 4
+         3# "scanType" => "INDEX_SCAN"
+         4# "index" => "idx_age"
+         5# "selector" => "age"
+         6# "operator" => "EQ"
+         7# "operand" => "?1"
+      3) 1# "nodeType" => "IndexScan"
+         2# "id" => (integer) 6
+         3# "scanType" => "INDEX_SCAN"
+         4# "index" => "idx_age"
+         5# "selector" => "age"
+         6# "operator" => "EQ"
+         7# "operand" => "?2"
+```
+
 `$in` works the same way on a compound index. The engine runs one scan for each value and reads the scans in value
-order. For the queries that get the SORTBY order this way, see
-[Natural sort order](compound-index.md#natural-sort-order).
+order. For the queries that get the SORTBY order this way, see [Natural sort order](compound-index.md#natural-sort-order).
 
 ```kronotop
 -- compound index on (status, age)
@@ -335,39 +428,144 @@ The first query returns the `active` users in `age` order, then the `pending` us
 query every scanned entry has `status = "active"`, so `age` is the field that decides the order. The engine scans
 `age = 10`, then `age = 30`, then `age = 50`.
 
+See the query plan:
+
+```kronotop
+BUCKET.EXPLAIN users '{"status": "active", "age": {"$in": [30, 10, 50]}}' SORTBY status ASC, age ASC BATCH 10
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "OrderedConcat"
+   2# "id" => (integer) 15
+   3# "operation" => "ORDERED_CONCAT"
+   4# "children" =>
+      1) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 12
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_status_age_desc"
+         5# "filters" =>
+            1) 1# "selector" => "status"
+               2# "operator" => "EQ"
+               3# "operand" => "?3"
+            2) 1# "selector" => "age"
+               2# "operator" => "EQ"
+               3# "operand" => "?0"
+      2) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 13
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_status_age_desc"
+         5# "filters" =>
+            1) 1# "selector" => "status"
+               2# "operator" => "EQ"
+               3# "operand" => "?3"
+            2) 1# "selector" => "age"
+               2# "operator" => "EQ"
+               3# "operand" => "?1"
+      3) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 14
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_status_age_desc"
+         5# "filters" =>
+            1) 1# "selector" => "status"
+               2# "operator" => "EQ"
+               3# "operand" => "?3"
+            2) 1# "selector" => "age"
+               2# "operator" => "EQ"
+               3# "operand" => "?2"
+```
+
 `$in` on a **different** field than the sort field is rejected, unless a compound index provides the order
 (see [Equality prefix on a compound index](#equality-prefix-on-a-compound-index)):
 
 ```kronotop
-127.0.0.1:5484> BUCKET.QUERY users '{
-  "name": {"$in": ["Alice", "Bob"]}
-}' SORTBY age ASC
+127.0.0.1:5484> BUCKET.QUERY users '{"name": {"$in": ["Alice", "Bob"]}}' SORTBY age ASC
+```
+
+Expected result:
+
+```
 (error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
 ### Equality prefix on a compound index
 
 When the query has equality filters on the compound index fields before the sort field, the compound index provides the
-order. `$ne`, `$nin` and `$in` on other fields then only remove documents, and the query is accepted.
+order. A `$ne`, `$nin` or `$in` filter on another field does not take part in the index scan. The engine checks each
+document the index returns and drops the ones that do not match, so the remaining documents stay in order and the
+query is accepted.
 
 ```kronotop
 -- compound index on (status, age)
 BUCKET.QUERY users '{"status": "active", "role": {"$nin": ["admin", "editor"]}}' SORTBY age ASC BATCH 10
 ```
 
-The index returns the `active` users in `age` order, and the `role` filter skips `admin` and `editor`.
+The index returns the `active` users in `age` order, and the `role` filter skips `admin` and `editor`. The plan shows
+the `status` filter in the index scan and the `role` filter in the residual step after it:
+
+```kronotop
+BUCKET.EXPLAIN users '{"status": "active", "role": {"$nin": ["admin", "editor"]}}' SORTBY age ASC
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "CompoundIndexScan"
+   2# "id" => (integer) 7
+   3# "scanType" => "COMPOUND_INDEX_SCAN"
+   4# "index" => "idx_status_age"
+   5# "filters" =>
+      1) 1# "selector" => "status"
+         2# "operator" => "EQ"
+         3# "operand" => "?0"
+   6# "next" =>
+      1# "nodeType" => "TransformWithResidualPredicate"
+      2# "id" => (integer) 8
+      3# "operation" => "FILTER"
+      4# "predicate" =>
+         1# "type" => "AND"
+         2# "children" =>
+            1) 1# "type" => "PREDICATE"
+               2# "selector" => "role"
+               3# "operator" => "NIN"
+               4# "operand" =>
+                  1) "?1"
+                  2) "?2"
+```
 
 ### $or
 
-A `$or` whose branches are single equality filters on the same field works like `$in` on that field. The field needs
-a single-field index, or it must be the leading field of a compound index.
+When every branch of a `$or` is an equality filter on the same field, the engine runs it like `$in` on that field. This
+needs a single-field index on that field, or a compound index that starts with it.
 
 ```kronotop
 -- 'age' is indexed
 BUCKET.QUERY users '{"$or": [{"age": 30}, {"age": 10}]}' SORTBY age ASC BATCH 10
 ```
 
-The engine scans `age = 10` first, then `age = 30`.
+The engine scans `age = 10` first, then `age = 30`. See the query plan:
+
+```kronotop
+BUCKET.EXPLAIN users '{"$or": [{"age": 30}, {"age": 10}]}' SORTBY age ASC BATCH 10
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "OrderedConcat"
+   2# "id" => (integer) 8
+   3# "operation" => "ORDERED_CONCAT"
+   4# "children" =>
+      1) 1# "nodeType" => "IndexScan"
+         2# "id" => (integer) 3
+         3# "scanType" => "INDEX_SCAN"
+         4# "index" => "idx_age"
+         5# "selector" => "age"
+         6# "operator" => "EQ"
+         7# "operand" => "?0"
+      2) 1# "nodeType" => "IndexScan"
+         2# "id" => (integer) 5
+         3# "scanType" => "INDEX_SCAN"
+         4# "index" => "idx_age"
+         5# "selector" => "age"
+         6# "operator" => "EQ"
+         7# "operand" => "?1"
+```
 
 Any other `$or` is merged without order and cannot satisfy `SORTBY` on its own. This includes branches that hold a
 second filter, even when that filter has the same value in every branch:
@@ -377,10 +575,51 @@ second filter, even when that filter has the same value in every branch:
 BUCKET.QUERY users '{"$or": [{"status": "active", "age": 10}, {"status": "active", "age": 30}]}' SORTBY age ASC
 ```
 
+Expected result:
+
+```kronotop
+(error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
+```
+
 Write such a query with `$in`:
 
 ```kronotop
 BUCKET.QUERY users '{"status": "active", "age": {"$in": [10, 30]}}' SORTBY age ASC
+```
+
+See the query plan:
+
+```kronotop
+BUCKET.EXPLAIN users '{"status": "active", "age": {"$in": [10, 30]}}' SORTBY age ASC
+1# "is_cached" => (true)
+2# "planner_version" => (integer) 1
+3# "plan" =>
+   1# "nodeType" => "OrderedConcat"
+   2# "id" => (integer) 12
+   3# "operation" => "ORDERED_CONCAT"
+   4# "children" =>
+      1) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 10
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_status_age_desc3"
+         5# "filters" =>
+            1) 1# "selector" => "status"
+               2# "operator" => "EQ"
+               3# "operand" => "?2"
+            2) 1# "selector" => "age"
+               2# "operator" => "EQ"
+               3# "operand" => "?0"
+      2) 1# "nodeType" => "CompoundIndexScan"
+         2# "id" => (integer) 11
+         3# "scanType" => "COMPOUND_INDEX_SCAN"
+         4# "index" => "idx_status_age_desc3"
+         5# "filters" =>
+            1) 1# "selector" => "status"
+               2# "operator" => "EQ"
+               3# "operand" => "?2"
+            2) 1# "selector" => "age"
+               2# "operator" => "EQ"
+               3# "operand" => "?1"
 ```
 
 ### $nor
@@ -389,16 +628,19 @@ BUCKET.QUERY users '{"status": "active", "age": {"$in": [10, 30]}}' SORTBY age A
 iterates by `_id`, not by the sort field. `SORTBY` is rejected:
 
 ```kronotop
-127.0.0.1:5484> BUCKET.QUERY users '{
-  "$nor": [{"age": 10}, {"age": 30}]
-}' SORTBY age ASC
+127.0.0.1:5484> BUCKET.QUERY users '{"$nor": [{"age": 10}, {"age": 30}]}' SORTBY age ASC
+```
+
+Expected result:
+
+```kronotop
 (error) ERR Query cannot be executed: SORTBY 'age' cannot be used because the query's execution plan does not provide natural ordering on this field. Hint: use a filter that scans the index on 'age', or equality filters on the other fields with a compound index that ends with 'age'
 ```
 
 ## Pagination
 
-The cursor checkpoint stores the position in the index. Each advance resumes from the exact key where the previous batch
-stopped. The combined result of all batches is identical to sorting the full result set.
+The cursor remembers the index key where the last batch stopped, and each `BUCKET.ADVANCE` continues from that key.
+Read together, the batches come in the same order as one fully sorted result.
 
 ```kronotop
 -- 'created_at' is indexed
@@ -426,7 +668,7 @@ stopped. The combined result of all batches is identical to sorting the full res
 ## Sorting by `_id`
 
 The primary index on `_id` is always `READY`, so `SORTBY _id ASC|DESC` works without creating any additional indexes.
-Since ObjectId values encode a timestamp in their leading bytes, sorting by `_id` produces approximate insertion-order
+Since `ObjectId` values encode a timestamp in their leading bytes, sorting by `_id` produces approximate insertion-order
 results.
 
 ```kronotop
@@ -446,8 +688,7 @@ Where the nulls appear depends on the null position of the index that provides t
 
 With the default null positions, nulls sort **first** in `ASC` order and **last** in `DESC` order. An index created
 with a different `nulls` value reverses this. For example, an ascending index with `"nulls": "last"` puts nulls
-**last** in `ASC` order and **first** in `DESC` order. See
-[Sort order and null position](single-field-index.md#sort-order-and-null-position).
+**last** in `ASC` order and **first** in `DESC` order. See [Sort order and null position](single-field-index.md#sort-order-and-null-position).
 
 See [type-bracketing.md](type-bracketing.md) for the full type order and comparison rules.
 
@@ -469,8 +710,8 @@ See [plan-cache.md](plan-cache.md) for details on cache keys, TTL, and eviction.
 
 ## Best Practices
 
-- **Create indexes on fields you sort by.** `SORTBY` requires an index. Without one, the query is rejected.
-- **Use `BUCKET.EXPLAIN`** to verify which index the optimizer selected.
-- **Keep compound index prefix fields as EQ filters** when you need to sort on a trailing field in the compound index.
-- **Create a compound index for each multi-field sort order you use.** Its fields and directions must match the sort
-  fields, or all be the opposite.
+- Create an index on every field you sort by. Without one, the query is rejected.
+- Run `BUCKET.EXPLAIN` to see which index the query uses.
+- To sort on a later field of a compound index, use equality filters on the fields before it.
+- For each sort on two or more fields, create a compound index whose fields match the sort fields in the same order.
+  Its directions must all match the sort directions, or all be the opposite.
