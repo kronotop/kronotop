@@ -5,7 +5,7 @@ sidebar:
 description: "Manages indexes on bucket fields."
 ---
 
-Manages indexes on bucket fields. Indexes speed up queries by allowing efficient lookups on specific fields.
+Manages indexes on bucket fields. An index makes queries on its fields faster.
 
 ## Subcommands
 
@@ -13,7 +13,7 @@ Manages indexes on bucket fields. Indexes speed up queries by allowing efficient
 |------------|-------------------------------------------------|
 | `CREATE`   | Create a new index on one or more fields.       |
 | `LIST`     | List all indexes on a bucket.                   |
-| `DESCRIBE` | Get detailed information about an index.        |
+| `DESCRIBE` | Get information about one index.                |
 | `DROP`     | Drop an existing index.                         |
 | `TASKS`    | List background maintenance tasks for an index. |
 | `ANALYZE`  | Trigger index statistics analysis.              |
@@ -40,19 +40,19 @@ BUCKET.INDEX CREATE <bucket> <schema> [NAMESPACE <path>]
 
 ### Index Schema Format
 
-The schema is a JSON object that can contain single-field indexes, compound indexes, or both:
+The schema is a JSON object. It can define single-field, compound and vector indexes in any combination:
 
 ```
 {
-  "<field>": { "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] [, "multi_key": true] [, "unique": true] [, "name": "<name>"] },
-  "$compound": [ { "fields": [ { "selector": "<field>", "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] }, ... ] [, "unique": true] [, "name": "<name>"] } ]
+  "<field>": { "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] [, "multi_key": true] [, "unique": true] [, "name": "<name>"] [, "collation": <collation>] },
+  "$compound": [ { "fields": [ { "selector": "<field>", "bson_type": "<type>" [, "direction": "asc|desc"] [, "nulls": "first|last"] [, "multi_key": true] }, ... ] [, "unique": true] [, "name": "<name>"] [, "collation": <collation>] } ]
 }
 ```
 
 #### Field selectors
 
-Field selectors use dot notation to address nested fields inside documents. Arrays are traversed automatically. When a
-selector crosses an array, each element is evaluated independently.
+Field selectors use dot notation to address nested fields inside documents. A selector walks into arrays on its own.
+When it crosses an array, it checks each element separately.
 
 | Selector       | Targets                                                    |
 |----------------|------------------------------------------------------------|
@@ -81,14 +81,18 @@ selector crosses an array, each element is evaluated independently.
 
 #### Single-field indexes
 
-Each top-level key (other than `$compound`) is a field selector. The value defines the index properties:
+Each top-level key other than `$compound` and `$vector` is a field selector. Its value holds the index properties:
 
-```json
+```
 {
-  "field_name": {
-    "bson_type": "type",
-    "multi_key": true|false,
-    "name": "optional_custom_name"
+  "<selector>": {
+    "bson_type": "<type>",
+    "direction": "asc" | "desc",
+    "nulls": "first" | "last",
+    "multi_key": true | false,
+    "unique": true | false,
+    "name": "<name>",
+    "collation": <collation>
   }
 }
 ```
@@ -107,16 +111,25 @@ Each top-level key (other than `$compound`) is a field selector. The value defin
 
 The `$compound` key holds an array of compound index definitions. Each definition specifies an ordered list of fields:
 
-```json
+```
 {
   "$compound": [
     {
-      "name": "optional_custom_name",
       "fields": [
-        { "selector": "field_a", "bson_type": "string" },
-        { "selector": "field_b", "bson_type": "int32", "multi_key": false }
-      ]
-    }
+        {
+          "selector": "<selector>",
+          "bson_type": "<type>",
+          "direction": "asc" | "desc",
+          "nulls": "first" | "last",
+          "multi_key": true | false
+        },
+        ...
+      ],
+      "unique": true | false,
+      "name": "<name>",
+      "collation": <collation>
+    },
+    ...
   ]
 }
 ```
@@ -149,18 +162,46 @@ The compound index definition also supports:
 
 See [Compound Indexes](../compound-index.md) for detailed rules including the prefix rule and supported operators.
 
+#### Vector indexes
+
+The `$vector` key holds one vector index definition:
+
+```
+{
+  "$vector": {
+    "field": "<selector>",
+    "dimensions": <integer>,
+    "distance": "cosine" | "euclidean" | "dot_product",
+    "name": "<name>"
+  }
+}
+```
+
+| Property     | Type    | Required | Description                                                                                                              |
+|--------------|---------|----------|--------------------------------------------------------------------------------------------------------------------------|
+| `field`      | string  | Yes      | Dot-notation path to the field that holds the vector.                                                                    |
+| `dimensions` | integer | Yes      | Number of elements in each vector. Must be at least 1.                                                                   |
+| `distance`   | string  | Yes      | Similarity function: `cosine`, `euclidean` or `dot_product`.                                                             |
+| `name`       | string  | No       | Custom name for the vector index. If omitted, a name is auto-generated from the field, dimensions and distance function. |
+
+Constraints:
+
+- `$vector` takes a single object, so one schema defines at most one vector index.
+- The bucket must have a single shard.
+- A field can have at most one vector index.
+
+See [Vector Indexes](../vector-index.md) for distance functions and search.
+
 ### Multi-key Index Behavior
 
-When `multi_key` is set to `true`, the index is designed for array fields. Each element in the array creates a separate
-index entry, allowing queries to match documents where any array element satisfies the condition.
+A multi-key index is for array fields. It stores one entry for each array element, so a query matches a document when
+any element meets the condition.
 
-**Limitations:**
+Limitations:
 
-- **Undefined ordering**: Result ordering is undefined with multi-key indexes. Since each document can have multiple
-  index entries (one per array element), the order in which documents are returned cannot be guaranteed.
-- **Index size**: Multi-key indexes can be significantly larger than regular indexes because each array element creates
-  a separate index entry.
-- **Type matching**: Only array elements matching the specified `bson_type` are indexed.
+- Result order is undefined, because a document can have one index entry for each array element.
+- A multi-key index can be much larger than a regular index, because each array element creates its own entry.
+- Only array elements that match the `bson_type` of the index are indexed.
 
 ### Return Value
 
@@ -330,6 +371,15 @@ OK
 OK
 ```
 
+**Create a vector index:**
+
+```kronotop
+> BUCKET.INDEX CREATE products '{
+  "$vector": {"field": "embedding", "dimensions": 3, "distance": "cosine"}
+}'
+OK
+```
+
 ---
 
 ## BUCKET.INDEX LIST
@@ -375,7 +425,7 @@ Bucket errors:
 
 ## BUCKET.INDEX DESCRIBE
 
-Gets detailed information about a specific index.
+Gets information about one index.
 
 ### Syntax
 
@@ -483,7 +533,7 @@ Index errors:
 **RESP2 clients**
 
 RESP2 has no map and no boolean type. On a RESP2 connection the reply is a flat array where each field name is
-followed by its value, `unique` and the collation flags are sent as `1` or `0`, and the nested `collation`,
+followed by its value. `unique` and the collation flags are sent as `1` or `0`, and the nested `collation`,
 `statistics` and compound `fields` entries become flat arrays too:
 
 ```kronotop
@@ -533,7 +583,8 @@ BUCKET.INDEX DROP <bucket> <index> [NAMESPACE <path>]
 
 ### Return Value
 
-Returns `OK` on success. The index is marked as `DROPPED` and a background task is created to clean up the index data.
+Returns `OK` on success. The server marks the index as `DROPPED` and creates a background task that removes the index
+data.
 
 ### Errors
 
@@ -674,7 +725,8 @@ field list:
 
 ## BUCKET.INDEX ANALYZE
 
-Trigger index statistics analysis. Statistics help the query optimizer make better decisions.
+Starts a background task that computes statistics for an index. The query optimizer uses these statistics when it
+plans a query.
 
 ### Syntax
 
@@ -692,7 +744,7 @@ BUCKET.INDEX ANALYZE <bucket> <index> [NAMESPACE <path>]
 
 ### Return Value
 
-Returns `OK` on success. A background task is created to compute index statistics.
+Returns `OK` on success.
 
 ### Errors
 
@@ -735,7 +787,9 @@ Namespace errors:
 | `NOSUCHNAMESPACE`       | `No such namespace: '<path>'`         | -     |
 | `NAMESPACEBEINGREMOVED` | `Namespace '<path>' is being removed` | -     |
 
-Indexes go through the following states:
+## Index status
+
+An index is always in one of these states:
 
 | Status     | Description                                                      |
 |------------|------------------------------------------------------------------|
