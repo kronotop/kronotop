@@ -8,9 +8,8 @@ description: "A vector index enables approximate nearest neighbor (ANN) search o
 A vector index enables approximate nearest neighbor (ANN) search on document fields that contain fixed-dimension numeric
 vectors.
 
-It is backed by [JVector](https://github.com/datastax/jvector), a graph-based vector search library. Use vector indexes
-when your documents contain
-embeddings and you need similarity search.
+It is backed by [JVector](https://github.com/datastax/jvector), a graph-based vector search library. Use a vector index
+when your documents contain embeddings, and you need similarity search.
 
 ## Creation
 
@@ -51,7 +50,7 @@ See [BUCKET.INDEX CREATE](commands/bucket-index.md#bucketindex-create) for the f
 
 ## Distance functions
 
-The distance function determines how similarity is measured between two vectors.
+The distance function sets how Kronotop compares two vectors.
 
 | Function      | Score range | Best for                                                                   |
 |---------------|-------------|----------------------------------------------------------------------------|
@@ -82,9 +81,9 @@ similarity score.
 
 ## Post-filtering
 
-Vector search can be combined with structured query predicates using the `FILTER` argument on `BUCKET.VECTOR`.
-Filtering is applied after similarity ranking. The search first retrieves vector candidates ordered by similarity, then
-evaluates the filter expression against each candidate's document.
+The `FILTER` argument on `BUCKET.VECTOR` combines vector search with structured query predicates. The filter runs after
+similarity ranking: the search retrieves candidates ordered by similarity, then checks each candidate's document against
+the filter expression.
 
 If the first batch of candidates does not produce enough matches, the search resumes the graph traversal in fixed-size
 batches until:
@@ -109,25 +108,24 @@ most candidates do not match.
 | `COLLATION`           | none    | Collation specification for string comparison in filters.                                        |
 
 `OVERQUERY` must be >= 1.0. If omitted, the server default from `bucket.vector.default_overquery` applies (1.0 by
-default). Raise it above 1.0 to improve recall when Product Quantization is active. PQ-scored graph traversal can miss
-some true neighbors. Overquerying collects extra candidates and reranks them with exact scores. Values between 1.5 and
-3.0 are typical.
+default). PQ-scored graph traversal can miss some true neighbors. When Product Quantization is active, raise it above
+1.0 to improve recall: the search collects extra candidates and reranks them with exact scores. Typical values are 1.5
+to 3.0.
 
 `THRESHOLD` discards weak matches. With cosine distance, a threshold of 0.8 returns only vectors with at least 80%
 directional similarity.
 
-`MAX-SCAN-CANDIDATES` only matters when `FILTER` is given. It limits worst-case latency when most candidates fail the
-filter.
+`MAX-SCAN-CANDIDATES` has no effect without `FILTER`.
 
 See [BUCKET.VECTOR](commands/bucket-vector.md) for the full command reference.
 
 ## Constraints
 
-- The graph index gives no ACID transaction guarantees. It is not part of the transaction. Kronotop updates it after
-  the commit, then sends the reply. Matching documents are read directly from the storage engine outside a transaction.
+- The graph index is not part of the transaction and has no ACID guarantees. Kronotop updates it after the commit and
+  before it sends the reply. Search reads matching documents directly from the storage engine, outside a transaction.
   A search from another connection can run between the commit and the graph update, so it can miss new vectors or
   still return deleted ones.
-- Vector indexes work only on single-shard buckets. They cannot be created on buckets that span multiple shards.
+- You can create a vector index only on a single-shard bucket.
 - `dimensions` must be a positive integer (>= 1).
 - The vector passed to `BUCKET.VECTOR` must have exactly as many elements as the index's declared dimensions.
 - Each field selector can have at most one vector index.
