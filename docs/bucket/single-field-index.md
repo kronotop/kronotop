@@ -7,22 +7,31 @@ description: "A single-field index covers one field in a document."
 
 A single-field index covers one field in a document. It accelerates queries that filter on that field by allowing the
 query engine to scan the index instead of reading every document in the bucket. Single-field indexes are the most common
-index type and the right default choice when your queries filter on individual fields.
+index type. Start with one when your queries filter on individual fields.
 
 ## Creation
 
 Single-field indexes are defined as top-level keys in the index schema. Each key is a field selector, and the value
-specifies the index properties:
+holds the index properties. The full schema of one entry is:
 
-```json
+```
 {
-  "username": {
-    "bson_type": "string"
+  "<field>": {
+    "bson_type": "<type>",
+    "direction": "asc|desc",
+    "nulls": "first|last",
+    "multi_key": true|false,
+    "name": "<name>",
+    "unique": true|false,
+    "collation": <collation>
   }
 }
 ```
 
-With the command:
+Only `bson_type` is required. See [BUCKET.INDEX CREATE](commands/bucket-index.md#single-field-indexes) for each
+property and its default.
+
+A single-field index:
 
 ```kronotop
 BUCKET.INDEX CREATE users '{"username": {"bson_type": "string"}}'
@@ -91,11 +100,14 @@ A unique index is not sparse. A missing field and an explicit `null` are both in
 `null` counts as a value. Only one document may leave the field out; a second document without the
 field collides on the `null` key.
 
-A unique index cannot be multi-key. See [Constraints](#constraints).
+A unique index cannot be multi-key.
 
 ### Sort order and null position
 
-An index keeps its entries in ascending order by default. Set `direction` to `desc` to keep them in descending order:
+`direction` defaults to `asc`. `nulls` defaults to `first` on an ascending index and `last` on a descending index. The
+values of both properties are not case-sensitive.
+
+Set `direction` to `desc` to keep the entries in descending order:
 
 ```kronotop
 BUCKET.INDEX CREATE products '{"price": {"bson_type": "double", "direction": "desc"}}'
@@ -109,9 +121,6 @@ or `last`:
 ```kronotop
 BUCKET.INDEX CREATE products '{"price": {"bson_type": "double", "direction": "desc", "nulls": "first"}}'
 ```
-
-If `nulls` is omitted, an ascending index keeps nulls first and a descending index keeps them last. The values of
-`direction` and `nulls` are not case-sensitive.
 
 Range operators (`$gt`, `$gte`, `$lt`, `$lte`) never return documents with a `null` or missing field, whatever the
 null position is. `SORTBY` works in both directions on any index. See
@@ -138,7 +147,7 @@ The following operators can use a single-field index:
 Range operators can be combined. For example, `{age: {$gte: 18, $lt: 65}}` produces a bounded range scan on a
 single-field index.
 
-The following operators are **not** index-accelerated and always trigger a full scan for that predicate:
+The following operators never use an index. Each one triggers a full scan for its predicate:
 
 | Operator  | Why not indexed                                              |
 |-----------|--------------------------------------------------------------|
@@ -161,47 +170,43 @@ BUCKET.INDEX CREATE users '{"orders.total": {"bson_type": "int32", "multi_key": 
 ```
 
 Given a document `{"orders": [{"total": 120}, {"total": 45}]}`, the selector `orders.total` with `multi_key: true`
-indexes both `120` and `45` as separate entries. A query `{orders.total: {$gt: 100}}` matches this document because at
+indexes both `120` and `45` as separate entries. A query `{"orders.total": {$gt: 100}}` matches this document because at
 least one element satisfies the condition.
 
 ### Limitations
 
-- **Undefined ordering.** Documents with multi-key indexes can have multiple index entries. The order in which documents
-  are returned cannot be guaranteed.
-- **Larger index size.** Each array element creates a separate index entry, so multi-key indexes grow proportionally to
-  array sizes.
-- **Strict type matching.** Only array elements matching the declared BSON type are indexed. Elements of other types are
-  skipped.
-- **`$ne` and `$nin` not supported.** On multi-key indexes, these operators fall back to a full scan. The index finds "
-  any element not equal to the value," but the correct semantics requires "no element equal to the value." To avoid
-  incorrect results, the query engine skips the index entirely.
+- A document can have several entries in a multi-key index, so the order of returned documents is not guaranteed.
+- Each array element gets its own index entry, so a multi-key index grows with the size of the arrays.
+- Only array elements that match the declared BSON type are indexed. Elements of other types are skipped.
+- `$ne` and `$nin` fall back to a full scan. On a multi-key index they would find documents where any element is not
+  equal to the value, but the correct result is documents where no element equals the value. The query engine skips the
+  index to avoid wrong results.
 
 ## Index maintenance on updates
 
 When `BUCKET.UPDATE` modifies a document, every index whose selector overlaps a modified field path is brought in sync
-with the new document content. Overlap covers three cases:
+with the new document content. A selector overlaps a modified path in three cases:
 
-- **The field itself.** Setting or unsetting `age` refreshes an index on `age`.
-- **A parent path.** Replacing `tags` as a whole refreshes an index on `tags.name`, because the update rewrites
-  everything under `tags`.
-- **A nested path.** Setting `tags.0` refreshes an index on `tags`, because an element of the indexed array changed.
+- The same field: setting or unsetting `age` refreshes an index on `age`.
+- A parent path: replacing `tags` as a whole refreshes an index on `tags.name`, because the update rewrites everything
+  under `tags`.
+- A nested path: setting `tags.0` refreshes an index on `tags`, because an element of the indexed array changed.
 
 For example, with an index on `tags.name` and the document `{"tags": [{"name": "java"}, {"name": "kotlin"}]}`, the
 update `{"$set": {"tags": [{"name": "go"}]}}` removes the `java` and `kotlin` entries and indexes `go`.
 
 Indexes on unrelated or sibling fields are left untouched. Setting `meta.name` does not modify an index on `meta.color`.
 
-After an update, an index always reflects the current document content. The result is the same as if the updated
-document had been freshly inserted.
+After an update, an index always matches the current document, the same as if the document had been freshly inserted.
 
 ## The primary index
 
 Every bucket has a built-in primary index on the `_id` field:
 
-- **Name:** `primary-index`
-- **Selector:** `_id`
-- **Type:** `objectid`
-- **Status:** Always `READY`
+- Name: `primary-index`
+- Selector: `_id`
+- Type: `objectid`
+- Status: always `READY`
 
 The primary index is created automatically when the bucket is created. It cannot be dropped.
 
@@ -217,24 +222,23 @@ statistics for selectivity estimation.
 When a query has a filter on a single field, the query engine checks for a matching single-field index. If one exists
 and is in `READY` status, the engine uses it.
 
-When both a single-field index and a compound index cover the same field, the engine generally prefers the single-field
-index. The exception is when the query uses `SORTBY` and the filter operator is `$eq`. In that case, a compound index on
-the filter field and the sort field provides both filtering and sorted output, so the engine prefers it.
+When a single-field index and a compound index cover the same field, the engine usually picks the single-field index. If
+the query uses `SORTBY` and the filter operator is `$eq`, the engine picks a compound index on the filter field and the
+sort field instead, because that index both filters and returns sorted output.
 
 For queries with multiple filters on different fields, the query engine can use multiple single-field indexes
 independently. Each index produces a set of candidate documents, and the engine intersects the results.
 
 ## Constraints
 
-- **Supported BSON types.** `string`, `int32`, `int64`, `double`, `boolean`, `datetime`, `timestamp`, `binary`,
-  `objectid`. The `decimal128` type is not yet fully supported for indexing.
-- **Unique names.** Index names must be unique across all indexes (single-field, compound, and vector) in the bucket.
-- **Unique values.** With `unique: true`, each indexed value may appear in at most one document. The
-  index is not sparse: a missing field and an explicit `null` both count as the value `null`, so only
-  one document may omit the field. A unique index cannot be multi-key.
-- **Strict type matching.** Each index has a declared BSON type. Values that don't match the type are rejected (with
-  `strict_types = true`) or silently skipped (with `strict_types = false`). See [Strict Types](strict-types.md).
-- **One type per index.** A single-field index indexes values of exactly one BSON type. There is no mixed-type index.
+- Supported BSON types: `string`, `int32`, `int64`, `double`, `boolean`, `datetime`, `timestamp`, `binary`, `objectid`.
+  The `decimal128` type is not yet fully supported for indexing.
+- Index names must be unique across all indexes (single-field, compound, and vector) in the bucket.
+- With `unique: true`, each indexed value may appear in at most one document, and a missing field counts as `null`. A
+  unique index cannot be multi-key. See [Unique](#unique).
+- Each index has a declared BSON type. Values that don't match it are rejected with `strict_types = true` or silently
+  skipped with `strict_types = false`. See [Strict Types](strict-types.md).
+- A single-field index holds values of exactly one BSON type. There is no mixed-type index.
 
 ## Practical example
 
@@ -258,7 +262,7 @@ BUCKET.INSERT users DOCS '{"name": "Charlie", "age": 40}'
 BUCKET.INSERT users DOCS '{"name": "Diana", "age": 22}'
 ```
 
-**Query: equality**, uses the index for a point lookup:
+An equality query uses the index for a point lookup:
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{"age": {"$eq": 30}}'
@@ -266,7 +270,7 @@ BUCKET.INSERT users DOCS '{"name": "Diana", "age": 22}'
 2# "entries" => 1) {"_id": "69ce9b496597b10d87d13515", "name": "Alice", "age": 30}
 ```
 
-**Query: range**, uses the index for a range scan:
+A range query uses the index for a range scan:
 
 ```kronotop
 127.0.0.1:5484> BUCKET.QUERY users '{"age": {"$gte": 25, "$lt": 40}}'
@@ -276,9 +280,9 @@ BUCKET.INSERT users DOCS '{"name": "Diana", "age": 22}'
    2) {"_id": "69ce9b496597b10d87d13515", "name": "Alice", "age": 30}
 ```
 
-Returns Bob (25) and Alice (30). Charlie (40) is excluded by `$lt: 40`, Diana (22) by `$gte: 25`.
+The query returns Bob (25) and Alice (30). `$lt: 40` excludes Charlie (40), and `$gte: 25` excludes Diana (22).
 
-**Explain output**, confirms the index scan:
+`BUCKET.EXPLAIN` confirms the index scan:
 
 ```kronotop
 127.0.0.1:5484> BUCKET.EXPLAIN users '{"age": {"$gte": 25, "$lt": 40}}'
