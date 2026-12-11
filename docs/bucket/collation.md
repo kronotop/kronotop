@@ -5,8 +5,7 @@ description: "Collation controls how strings are compared and ordered."
 
 Collation controls how strings are compared and ordered. By default, Kronotop compares strings using binary (byte-order)
 comparison, which works well for ASCII text but produces unexpected results for accented characters, mixed-case text,
-and non-Latin scripts. Collation uses [ICU4J](https://unicode-org.github.io/icu/userguide/icu4j/) (International
-Components for Unicode for Java) to provide locale-aware
+and non-Latin scripts. Collation uses [ICU4J](https://unicode-org.github.io/icu/userguide/icu4j/) (International Components for Unicode for Java) to provide locale-aware
 string comparison, enabling case-insensitive searches, accent-insensitive matching, and natural language ordering.
 ICU4J handles all collation behavior: sort key generation, strength levels, numeric ordering, and locale-specific rules.
 
