@@ -39,13 +39,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Makes dependent operations wait until every shard in the cluster has observed a target bucket
- * metadata version. Each shard records the latest version it has seen under a {@code lastSeenVersions}
- * witness key, which {@link BucketEventsWatcher} updates as metadata events arrive. The barrier polls
- * those keys with snapshot reads, so it does not block concurrent transactions. Propagation can lag
- * behind network or shard processing, so the caller sets the number of attempts and the wait between
- * them. Threads can create their own barriers concurrently, but one instance must not be shared
- * between threads.
+ * Blocks the caller until the primary owner of every shard of a bucket has seen a target metadata
+ * version, so dependent operations run only after a metadata change has reached all of those
+ * primary owners. One instance must not be shared between threads.
  */
 public class BucketMetadataVersionBarrier {
     private final Context context;
@@ -58,6 +54,7 @@ public class BucketMetadataVersionBarrier {
     }
 
     private DirectorySubspace openLastSeenVersionsSubspace(ReadTransaction tr, int shardId) {
+        // Note: We have to extend this registry when we decide to implement read-replica feature for buckets.
         KronotopDirectoryNode directory = KronotopDirectory.
                 kronotop().
                 cluster(context.getClusterName()).
@@ -72,12 +69,13 @@ public class BucketMetadataVersionBarrier {
     }
 
     /**
-     * Waits until all shards report a metadata version at or above the target.
+     * Waits until the primary owner of every shard of the bucket reports a metadata version at or
+     * above the target.
      *
-     * @param targetVersion the metadata version that all shards must observe
+     * @param targetVersion the metadata version that every primary owner must see
      * @param maxAttempts   the maximum number of polling attempts
      * @param waitDuration  the wait between polling attempts
-     * @throws BarrierNotSatisfiedException if a shard has still not observed the target version after
+     * @throws BarrierNotSatisfiedException if a shard has still not seen the target version after
      *                                      {@code maxAttempts} attempts
      * @throws KronotopException            if any other error occurs while polling
      */
@@ -88,7 +86,6 @@ public class BucketMetadataVersionBarrier {
                 .retryExceptions(BarrierNotSatisfiedException.class)
                 .build();
         final Retry retry = Retry.of("versionBarrier", config);
-        List<Integer> shardIds = context.getShardRegistry().getShardIds();
 
         AtomicInteger attempts = new AtomicInteger();
         CheckedRunnable runnable = Retry.decorateCheckedRunnable(retry, () -> {
@@ -96,7 +93,7 @@ public class BucketMetadataVersionBarrier {
             List<Integer> laggingShards = new ArrayList<>();
             try (Transaction tr = context.getTransactionManager().create()) {
                 ReadTransaction readTr = tr.snapshot();
-                for (int shardId : shardIds) {
+                for (int shardId : metadata.shards()) {
                     DirectorySubspace subspace = openLastSeenVersionsSubspace(readTr, shardId);
                     byte[] key = subspace.pack(Tuple.from(metadata.uuid()));
                     byte[] value = readTr.get(key).join();
