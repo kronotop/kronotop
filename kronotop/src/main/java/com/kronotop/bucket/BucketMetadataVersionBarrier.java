@@ -39,9 +39,9 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Blocks the caller until the primary owner of every shard of a bucket has seen a target metadata
- * version, so dependent operations run only after a metadata change has reached all of those
- * primary owners. One instance must not be shared between threads.
+ * Blocks the caller until the primary owners of a bucket's shards have all seen a target metadata
+ * version, so dependent operations run only after the change has reached them. One instance must
+ * not be shared between threads.
  */
 public class BucketMetadataVersionBarrier {
     private final Context context;
@@ -69,8 +69,8 @@ public class BucketMetadataVersionBarrier {
     }
 
     /**
-     * Waits until the primary owner of every shard of the bucket reports a metadata version at or
-     * above the target.
+     * Waits until the primary owners of the bucket's shards all report a metadata version at or above
+     * the target.
      *
      * @param targetVersion the metadata version that every primary owner must see
      * @param maxAttempts   the maximum number of polling attempts
