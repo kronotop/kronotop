@@ -2151,11 +2151,80 @@ class BucketAdvanceHandlerTest extends BaseBucketHandlerTest {
     }
 
     private List<Integer> agesOf(List<BsonDocument> entries) {
-        List<Integer> ages = new ArrayList<>();
+        return int32ValuesOf(entries, "age");
+    }
+
+    private List<Integer> int32ValuesOf(List<BsonDocument> entries, String field) {
+        List<Integer> values = new ArrayList<>();
         for (BsonDocument doc : entries) {
-            ages.add(doc.getInt32("age").getValue());
+            values.add(doc.getInt32(field).getValue());
         }
-        return ages;
+        return values;
+    }
+
+    @Test
+    void shouldAdvanceCursorWithInOnLeadingFieldAndSortByNextFieldAscending() {
+        // Behavior: Compound index (category, price). The bucket has books at prices 10, 30, 50,
+        // toys at 5, 20, 40 and one food at 1. category $in [book, toy] with SORTBY price ASC
+        // and BATCH 2: BUCKET.QUERY returns prices 5 and 10, the first BUCKET.ADVANCE returns
+        // 20 and 30, and the second returns 40 and 50 and closes the cursor (cursor_id -1).
+        insertCategoryPriceDocuments();
+
+        assertPriceBatches("ASC", List.of(5, 10), List.of(20, 30), List.of(40, 50));
+    }
+
+    @Test
+    void shouldAdvanceCursorWithInOnLeadingFieldAndSortByNextFieldDescending() {
+        // Behavior: Compound index (category, price). The bucket has books at prices 10, 30, 50,
+        // toys at 5, 20, 40 and one food at 1. category $in [book, toy] with SORTBY price DESC
+        // and BATCH 2: BUCKET.QUERY returns prices 50 and 40, the first BUCKET.ADVANCE returns
+        // 30 and 20, and the second returns 10 and 5 and closes the cursor (cursor_id -1).
+        insertCategoryPriceDocuments();
+
+        assertPriceBatches("DESC", List.of(50, 40), List.of(30, 20), List.of(10, 5));
+    }
+
+    private void insertCategoryPriceDocuments() {
+        createIndexThenWaitForReadiness(CompoundIndexDefinition.create(
+                "idx_cat_price",
+                List.of(
+                        TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
+                        TestIndexDefinitions.compoundField("price", BsonType.INT32, false)
+                ),
+                IndexStatus.WAITING));
+
+        insertDocumentsAndGetObjectIds(Arrays.asList(
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"book\", \"price\": 10}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"book\", \"price\": 30}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"book\", \"price\": 50}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"toy\", \"price\": 5}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"toy\", \"price\": 20}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"toy\", \"price\": 40}"),
+                BSONUtil.jsonToDocumentThenBytes("{\"category\": \"food\", \"price\": 1}")
+        ));
+    }
+
+    // Runs category $in [book, toy] with SORTBY price and BATCH 2, and checks the prices of the
+    // three batches. The cursor stays open after the first two batches and closes with the third.
+    private void assertPriceBatches(String direction, List<Integer> first, List<Integer> second, List<Integer> third) {
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        switchProtocol(cmd, RESPVersion.RESP3);
+
+        Object queryResponse = queryWithLimit(cmd, "{\"category\": {\"$in\": [\"book\", \"toy\"]}}",
+                BucketQueryArgs.Builder.batch(2).sortBy("price", direction));
+        int cursorId = extractCursorId(queryResponse);
+        assertNotEquals(-1, cursorId);
+        assertEquals(first, int32ValuesOf(extractEntries(queryResponse), "price"));
+
+        Object firstAdvance = advance(cmd, cursorId);
+        assertInstanceOf(MapRedisMessage.class, firstAdvance);
+        assertEquals(cursorId, extractCursorId(firstAdvance));
+        assertEquals(second, int32ValuesOf(extractEntries(firstAdvance), "price"));
+
+        Object secondAdvance = advance(cmd, cursorId);
+        assertInstanceOf(MapRedisMessage.class, secondAdvance);
+        assertEquals(-1, extractCursorId(secondAdvance));
+        assertEquals(third, int32ValuesOf(extractEntries(secondAdvance), "price"));
     }
 
     @Test
