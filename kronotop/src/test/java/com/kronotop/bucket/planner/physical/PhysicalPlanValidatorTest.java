@@ -445,19 +445,15 @@ class PhysicalPlanValidatorTest extends BasePhysicalPlannerTest {
     }
 
     @Test
-    void shouldRejectSortByWhenInIsOnPrefixFieldOfCompoundIndex() {
-        // Behavior: Compound index (status, age) and the query status $in [a, b]. SORTBY age is
-        // rejected, because no index returns the matching entries in age order. An index on age
-        // alone would not help, so the hint asks for a filter that scans the index on age.
+    void shouldPassSortByNextFieldWhenInIsOnLeadingIndexField() {
+        // Behavior: Compound index (status, age) and the query status $in [a, b]. SORTBY age
+        // passes validation, because the engine merges the scans of a and b by age.
         createCompoundIndex(CompoundIndexDefinition.create("idx_status_age", List.of(
                 TestIndexDefinitions.compoundField("status", BsonType.STRING, false),
                 TestIndexDefinitions.compoundField("age", BsonType.INT32, false)
         ), IndexStatus.WAITING));
 
-        PhysicalPlanValidationException ex = assertThrows(PhysicalPlanValidationException.class,
-                () -> planAndValidate("{ 'status': { '$in': ['a', 'b'] } }", "age")
-        );
-        assertTrue(ex.getMessage().contains("use a filter that scans the index on 'age'"));
+        assertDoesNotThrow(() -> planAndValidate("{ 'status': { '$in': ['a', 'b'] } }", "age"));
     }
 
     @Test

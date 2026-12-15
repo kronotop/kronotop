@@ -479,10 +479,10 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
     }
 
     @Test
-    void shouldNotEmitCompoundIndexScanForInOperatorWithSortBy() {
+    void shouldEmitCompoundIndexScanPerValueForInOperatorWithSortByOnNextField() {
         // Behavior: with a compound index on (category, priority) and no index on category, the
-        // query category $in [bugs, features] with SORTBY priority plans a full scan. One scan
-        // per category value would not return the entries in priority order.
+        // query category $in [bugs, features] with SORTBY priority plans an OR of two compound
+        // scans on idx_cat_pri, each with an EQ filter on one category value.
         createCompoundIndex(CompoundIndexDefinition.create("idx_cat_pri", List.of(
                 TestIndexDefinitions.compoundField("category", BsonType.STRING, false),
                 TestIndexDefinitions.compoundField("priority", BsonType.INT32, false)
@@ -490,7 +490,17 @@ class PhysicalPlannerCompoundIndexTest extends BasePhysicalPlannerTest {
 
         PhysicalNode result = planQuery("{ 'category': { '$in': ['bugs', 'features'] } }", "priority");
 
-        assertInstanceOf(PhysicalFullScan.class, result);
+        assertInstanceOf(PhysicalOr.class, result);
+        PhysicalOr or = (PhysicalOr) result;
+        assertEquals(2, or.children().size());
+        for (PhysicalNode child : or.children()) {
+            assertInstanceOf(PhysicalCompoundIndexScan.class, child);
+            PhysicalCompoundIndexScan scan = (PhysicalCompoundIndexScan) child;
+            assertEquals("idx_cat_pri", scan.index().name());
+            assertEquals(1, scan.filters().size());
+            assertEquals("category", scan.filters().getFirst().selector());
+            assertEquals(Operator.EQ, scan.filters().getFirst().op());
+        }
     }
 
     @Test
