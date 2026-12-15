@@ -32,8 +32,10 @@ import com.kronotop.bucket.pipeline.AlwaysTruePredicate;
 import com.kronotop.bucket.pipeline.CompoundIndexScanNode;
 import com.kronotop.bucket.pipeline.FullScanNode;
 import com.kronotop.bucket.pipeline.IndexScanNode;
+import com.kronotop.bucket.pipeline.LogicalNode;
 import com.kronotop.bucket.pipeline.Operand;
 import com.kronotop.bucket.pipeline.OrderedConcatNode;
+import com.kronotop.bucket.pipeline.OrderedMergeNode;
 import com.kronotop.bucket.pipeline.ParamRef;
 import com.kronotop.bucket.pipeline.PipelineNode;
 import com.kronotop.bucket.pipeline.RangeScanNode;
@@ -87,8 +89,9 @@ public class PipelineExplainer {
             case FullScanNode scan -> explainFullScan(result, scan);
             case RangeScanNode scan -> explainRangeScan(result, scan);
             case CompoundIndexScanNode scan -> explainCompoundIndexScan(result, scan);
-            case UnionNode union -> explainUnion(result, union);
-            case OrderedConcatNode orderedConcat -> explainOrderedConcat(result, orderedConcat);
+            case UnionNode union -> explainChildren(result, "UNION", union);
+            case OrderedConcatNode orderedConcat -> explainChildren(result, "ORDERED_CONCAT", orderedConcat);
+            case OrderedMergeNode orderedMerge -> explainChildren(result, "ORDERED_MERGE", orderedMerge);
             case TransformWithResidualPredicateNode transform -> explainTransform(result, transform);
             default -> result.put(key("details"), value("Unknown node type"));
         }
@@ -160,14 +163,9 @@ public class PipelineExplainer {
         }
     }
 
-    private static void explainUnion(Map<RedisMessage, RedisMessage> result, UnionNode union) {
-        result.put(key("operation"), value("UNION"));
-        result.put(key("children"), explainChildrenAsMessage(union.children()));
-    }
-
-    private static void explainOrderedConcat(Map<RedisMessage, RedisMessage> result, OrderedConcatNode orderedConcat) {
-        result.put(key("operation"), value("ORDERED_CONCAT"));
-        result.put(key("children"), explainChildrenAsMessage(orderedConcat.children()));
+    private static void explainChildren(Map<RedisMessage, RedisMessage> result, String operation, LogicalNode node) {
+        result.put(key("operation"), value(operation));
+        result.put(key("children"), explainChildrenAsMessage(node.children()));
     }
 
     private static void explainTransform(Map<RedisMessage, RedisMessage> result, TransformWithResidualPredicateNode transform) {
