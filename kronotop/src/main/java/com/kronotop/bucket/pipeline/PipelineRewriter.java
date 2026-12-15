@@ -98,28 +98,23 @@ public class PipelineRewriter {
         return attachResidualPredicate(ctx, drivingScan, ResidualPredicateBuilder.and(ctx, pipelineCtx, filters));
     }
 
-    /**
-     * Rewrites an OR into one of three nodes.
-     * <p>
-     * With SORTBY, the branches can be scans of one index that look up different values of one field.
-     * An $in filter gives such branches: a $in [1, 2] becomes the scans a = 1 and a = 2. If these scans
-     * return the SORTBY order, the OR becomes an {@link OrderedConcatNode}, which runs them in the
-     * order of the values.
-     * <p>
-     * If no branch can use an index, the OR becomes one full scan that tests every condition.
-     * <p>
-     * Otherwise the OR becomes a {@link UnionNode}. The children of a nested union move up to the top
-     * level, and the branches that need a full scan share one full scan.
-     * <p>
-     * Example: {@code $or: [{role: {$in: [admin, editor]}}, {status: active}]} with an index on role becomes
-     * {@code UnionNode([IndexScan(role=admin), IndexScan(role=editor), FullScan(status=active)])}.
-     */
+    // Rewrites an OR into one of four nodes:
+    //   - OrderedConcatNode or OrderedMergeNode: with SORTBY, the branches can scan one index for
+    //     different values of one field. An $in filter gives such branches: a $in [1, 2] becomes
+    //     the scans a = 1 and a = 2. If these scans can return the SORTBY order, an ordered concat
+    //     runs them in the order of the values, and an ordered merge merges their entries in the
+    //     SORTBY order.
+    //   - One full scan that tests every condition, if no branch can use an index.
+    //   - UnionNode in all other cases. The children of a nested union move up to the top level,
+    //     and the branches that need a full scan share one full scan.
+    //   $or: [{role: {$in: [admin, editor]}}, {status: active}] with an index on role becomes
+    //   UnionNode([IndexScan(role=admin), IndexScan(role=editor), FullScan(status=active)]).
     private static PipelineNode rewriteOr(PlannerContext ctx, PipelineContext pipelineCtx, PhysicalOr or) {
         List<PhysicalNode> children = or.children();
         List<PipelineNode> candidates = rewriteAll(ctx, pipelineCtx, children);
-        OrderedConcatNode orderedConcat = orderedConcat(ctx, candidates);
-        if (orderedConcat != null) {
-            return orderedConcat;
+        LogicalNode ordered = orderedBranches(ctx, candidates);
+        if (ordered != null) {
+            return ordered;
         }
 
         List<PipelineNode> branches = new ArrayList<>();
@@ -162,9 +157,13 @@ public class PipelineRewriter {
     }
 
     // Returns a node that reads the branches of an OR in the SORTBY order, or null if the branches
-    // cannot be read in that order. The node orders its children by the values of each query when
-    // it runs.
-    private static OrderedConcatNode orderedConcat(PlannerContext ctx, List<PipelineNode> branches) {
+    // cannot be read in that order. An ordered concat runs the branches one after the other,
+    // sorted by their values each time the query runs. An ordered merge reads every branch in
+    // each round and merges their entries.
+    //   Index on (a, b), branches a = 1 and a = 2:
+    //   - SORTBY a or SORTBY a, b: ordered concat.
+    //   - SORTBY b: ordered merge.
+    private static LogicalNode orderedBranches(PlannerContext ctx, List<PipelineNode> branches) {
         List<SortField> sortBy = ctx.getSortBy();
         if (sortBy.isEmpty()) {
             return null;
@@ -182,10 +181,13 @@ public class PipelineRewriter {
         // The EQ filters on the other fields are the same in every branch
         Set<String> eqSelectors = firstBranch.eqSelectors();
         eqSelectors.remove(valueField);
-        if (CompoundSortOrder.resolvePerValue(firstBranch.indexDefinition(), eqSelectors, valueField, sortBy) == ScanDirection.NONE) {
-            return null;
+        if (CompoundSortOrder.resolvePerValue(firstBranch.indexDefinition(), eqSelectors, valueField, sortBy) != ScanDirection.NONE) {
+            return new OrderedConcatNode(ctx.nextId(), branches, valueField);
         }
-        return new OrderedConcatNode(ctx.nextId(), branches, valueField);
+        if (CompoundSortOrder.resolveMerged(firstBranch.indexDefinition(), eqSelectors, valueField, sortBy) != ScanDirection.NONE) {
+            return new OrderedMergeNode(ctx.nextId(), branches);
+        }
+        return null;
     }
 
     // Returns the field whose EQ value is the only difference between the nodes, or null if the
@@ -267,7 +269,8 @@ public class PipelineRewriter {
     private static boolean usesIndex(PipelineNode node) {
         return node instanceof IndexScanNode || node instanceof RangeScanNode
                 || node instanceof CompoundIndexScanNode
-                || node instanceof UnionNode || node instanceof OrderedConcatNode;
+                || node instanceof UnionNode || node instanceof OrderedConcatNode
+                || node instanceof OrderedMergeNode;
     }
 
     // Returns the first node that returns its entries in the SORTBY order, or null if there is none.
@@ -291,8 +294,9 @@ public class PipelineRewriter {
             // A full scan reads the primary index, so it provides the order for SORTBY _id.
             case ScanNode scan when scan.getIndexDefinition() instanceof SingleFieldIndexDefinition index ->
                     SingleFieldSortOrder.resolve(index, sortBy) != ScanDirection.NONE;
-            // An ordered concat is built only when it provides the SORTBY order.
+            // An ordered concat and an ordered merge are built only when they provide the SORTBY order.
             case OrderedConcatNode ignored -> true;
+            case OrderedMergeNode ignored -> true;
             default -> false;
         };
     }

@@ -109,8 +109,43 @@ public final class CompoundSortOrder {
      */
     public static ScanDirection resolvePerValue(CompoundIndexDefinition index, Set<String> eqSelectors,
                                                 String valueField, List<SortField> sortBy) {
+        if (!isFirstUnfixedSortField(valueField, eqSelectors, sortBy)) {
+            return ScanDirection.NONE;
+        }
+        return resolveOneValue(index, eqSelectors, valueField, sortBy);
+    }
+
+    /**
+     * Returns the scan direction for a query with an $in filter on one index field, when the
+     * engine merges the scans of the $in values into one result.
+     *
+     * @param index       the compound index
+     * @param eqSelectors the index fields that have an EQ filter in the query
+     * @param valueField  the index field that has the $in filter
+     * @param sortBy      the SORTBY fields, in the order the query names them
+     * @return the direction of every scan, or {@link ScanDirection#NONE} if the merged result cannot follow the SORTBY order
+     */
+    public static ScanDirection resolveMerged(CompoundIndexDefinition index, Set<String> eqSelectors,
+                                              String valueField, List<SortField> sortBy) {
+        // The merge orders entries by the remaining index fields, then by ObjectId. It never
+        // orders them by the $in field.
+        //   Index on (a, b), scan a = 1: (1, 5) (1, 9), scan a = 2: (2, 5) (2, 7)
+        //   - SORTBY b: works, b comes out as 5, 5, 7, 9.
+        //   - SORTBY b, a: fails, the two entries with b = 5 come out in ObjectId order, not in
+        //     a order.
+        for (SortField sortField : sortBy) {
+            if (sortField.field().equals(valueField)) {
+                return ScanDirection.NONE;
+            }
+        }
+        return resolveOneValue(index, eqSelectors, valueField, sortBy);
+    }
+
+    // Returns the scan direction for one $in value. Its scan has an EQ filter on the $in field.
+    private static ScanDirection resolveOneValue(CompoundIndexDefinition index, Set<String> eqSelectors,
+                                                 String valueField, List<SortField> sortBy) {
         // A document with a = [1, 2] is in the scan of a = 1 and in the scan of a = 2.
-        if (hasMultiKeyField(index) || !isFirstUnfixedSortField(valueField, eqSelectors, sortBy)) {
+        if (hasMultiKeyField(index)) {
             return ScanDirection.NONE;
         }
         Set<String> fixedSelectors = new HashSet<>(eqSelectors);

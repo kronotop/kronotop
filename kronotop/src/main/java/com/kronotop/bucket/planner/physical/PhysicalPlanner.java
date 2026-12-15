@@ -18,6 +18,7 @@ package com.kronotop.bucket.planner.physical;
 
 import com.kronotop.bucket.Collation;
 import com.kronotop.bucket.NumericWidening;
+import com.kronotop.bucket.SortField;
 import com.kronotop.bucket.bql.ast.*;
 import com.kronotop.bucket.index.*;
 import com.kronotop.bucket.planner.Operator;
@@ -115,13 +116,10 @@ public class PhysicalPlanner {
         return null;
     }
 
-    /**
-     * Returns true if a scan of the compound index with the given filters returns its entries in the
-     * SORTBY order.
-     * <p>
-     * An $in filter with one value counts as an EQ filter. An $in filter with two or more values runs
-     * one scan for each value, and the scans run in the order of the values.
-     */
+    // Returns true if a scan of the compound index with the given filters returns its entries in the
+    // SORTBY order. An $in filter with one value counts as an EQ filter. An $in filter with two or
+    // more values runs one scan per value, and the engine either runs the scans in the order of the
+    // values or merges their entries.
     private boolean providesSortOrder(PlannerContext context, CompoundIndexDefinition definition, List<PhysicalFilter> filters) {
         Set<String> eqSelectors = new HashSet<>();
         String inSelector = null;
@@ -132,10 +130,12 @@ public class PhysicalPlanner {
                 inSelector = filter.selector();
             }
         }
-        ScanDirection direction = inSelector == null
-                ? CompoundSortOrder.resolve(definition, eqSelectors, context.getSortBy())
-                : CompoundSortOrder.resolvePerValue(definition, eqSelectors, inSelector, context.getSortBy());
-        return direction != ScanDirection.NONE;
+        List<SortField> sortBy = context.getSortBy();
+        if (inSelector == null) {
+            return CompoundSortOrder.resolve(definition, eqSelectors, sortBy) != ScanDirection.NONE;
+        }
+        return CompoundSortOrder.resolvePerValue(definition, eqSelectors, inSelector, sortBy) != ScanDirection.NONE
+                || CompoundSortOrder.resolveMerged(definition, eqSelectors, inSelector, sortBy) != ScanDirection.NONE;
     }
 
     private boolean isSingleValue(Object inOperand) {
@@ -251,9 +251,11 @@ public class PhysicalPlanner {
 
     // Returns true if the query has SORTBY and the match has an $in filter whose scans do not
     // return the entries in the SORTBY order.
-    //   a $in [1, 2], b > 5 with an index on (a, b):
+    //   a $in [1, 2] with an index on (a, b, c):
     //   - SORTBY a: false, the scans run in the order of the a values.
-    //   - SORTBY b: true. Without the $in, an index on b can provide the order.
+    //   - SORTBY b: false, the engine merges the scans by b.
+    //   - SORTBY c: true. The caller matches again without the $in filter, so another index,
+    //     such as one on c, can provide the order.
     private boolean hasInThatBreaksSortOrder(PlannerContext context, CompoundIndexMatchResult match) {
         return !context.getSortBy().isEmpty()
                 && indexOfInFilter(match.matchedFilters) >= 0
@@ -550,10 +552,17 @@ public class PhysicalPlanner {
     //   - a > 1, SORTBY a, b: the plan. A range or $in filter needs two or more SORTBY fields
     //     and a match that provides that order.
     //   - a > 1, SORTBY a: null.
+    //   - a $in [1, 2], SORTBY b: the plan. The single-field index on a cannot return the
+    //     entries in b order.
     private PhysicalNode compoundScanForSortBy(PlannerContext context, LogicalFilter filter, String elemMatchSelector) {
+        List<SortField> sortBy = context.getSortBy();
+        if (sortBy.isEmpty() || !isCompoundIndexableOperator(filter.op())) {
+            return null;
+        }
         boolean isEq = filter.op() == Operator.EQ;
-        int minSortFields = isEq ? 1 : 2;
-        if (context.getSortBy().size() < minSortFields || !isCompoundIndexableOperator(filter.op())) {
+        boolean isInOnOtherField = filter.op() == Operator.IN
+                && !sortBy.getFirst().field().equals(resolveSelector(filter.selector(), elemMatchSelector));
+        if (sortBy.size() < 2 && !isEq && !isInOnOtherField) {
             return null;
         }
         CompoundIndexMatchResult match = tryCompoundIndexMatch(context, List.of(filter), elemMatchSelector);

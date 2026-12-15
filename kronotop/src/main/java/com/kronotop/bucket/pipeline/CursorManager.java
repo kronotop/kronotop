@@ -66,4 +66,10 @@ public class CursorManager {
             savePosition(ctx.getOrCreateExecutionState(nodeId), indexKey);
         }
     }
+
+    void restoreCheckpoint(ExecutionState state, ExecutionState.SavedCursorCheckpoint checkpoint) {
+        state.setSelector(checkpoint.selector());
+        state.setResumeKey(checkpoint.resumeKey());
+        state.setExhausted(false);
+    }
 }

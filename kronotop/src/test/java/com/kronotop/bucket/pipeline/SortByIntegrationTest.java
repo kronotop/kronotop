@@ -31,13 +31,18 @@ import com.kronotop.bucket.index.SingleFieldIndexDefinition;
 import com.kronotop.bucket.index.TestIndexDefinitions;
 import com.kronotop.bucket.index.statistics.Histogram;
 import com.kronotop.bucket.planner.physical.PhysicalPlanValidationException;
+import org.bson.BsonDocument;
 import org.bson.BsonType;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1498,6 +1503,165 @@ class SortByIntegrationTest extends BasePipelineTest {
                 "{\"status\": \"b\", \"age\": 5}",
                 "{\"status\": \"b\", \"age\": 15}"
         ), actualResult);
+    }
+
+    @Test
+    void shouldSortByNextFieldWhenInIsOnLeadingIndexField() {
+        // Behavior: Compound index (status, age). The query status $in [a, b] with
+        // SORTBY age ASC, read in batches of 2, returns the documents of both status values
+        // ordered by age.
+        final String BUCKET = "test-sortby-next-field-in-on-leading-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$in': ['a', 'b']}}",
+                List.of(new SortField("age", SortDirection.ASC)), 2);
+
+        assertEquals(List.of(
+                "{\"status\": \"b\", \"age\": 5}",
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"b\", \"age\": 15}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByNextFieldDescendingWhenInIsOnLeadingIndexField() {
+        // Behavior: Compound index (status, age). The query status $in [a, b] with
+        // SORTBY age DESC, read in batches of 2, returns the documents of both status values
+        // in descending age order.
+        final String BUCKET = "test-sortby-next-field-desc-in-on-leading-field";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        List<String> actualResult = queryWithSortBy(metadata, "{'status': {'$in': ['a', 'b']}}",
+                List.of(new SortField("age", SortDirection.DESC)), 2);
+
+        assertEquals(List.of(
+                "{\"status\": \"a\", \"age\": 30}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"b\", \"age\": 15}",
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"b\", \"age\": 5}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortByNextFieldWhenInIsOnLeadingIndexFieldAndFilterIsOnUnindexedField() {
+        // Behavior: Compound index (status, age) and no index on city. Status a has ages
+        // 10, 20, 30, 40 and status b has ages 5, 15, 25, 35. Ages 5, 10 and 25 are in city y,
+        // the others in city x. The plan for status $in [a, b], city = 'x' with SORTBY age ASC
+        // is an ordered merge with a city filter on top. Read in batches of 2, the query
+        // returns the city x documents of a and b in age order.
+        final String BUCKET = "test-sortby-next-field-in-on-leading-field-unindexed-filter";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertJson(BUCKET,
+                "{'status': 'a', 'age': 10, 'city': 'y'}",
+                "{'status': 'a', 'age': 20, 'city': 'x'}",
+                "{'status': 'a', 'age': 30, 'city': 'x'}",
+                "{'status': 'a', 'age': 40, 'city': 'x'}",
+                "{'status': 'b', 'age': 5, 'city': 'y'}",
+                "{'status': 'b', 'age': 15, 'city': 'x'}",
+                "{'status': 'b', 'age': 25, 'city': 'y'}",
+                "{'status': 'b', 'age': 35, 'city': 'x'}",
+                "{'status': 'c', 'age': 1, 'city': 'x'}");
+
+        String query = "{'status': {'$in': ['a', 'b']}, 'city': 'x'}";
+        List<SortField> ageAsc = List.of(new SortField("age", SortDirection.ASC));
+        PipelineNode plan = createPlanWithSortBy(metadata, query, ageAsc).plan();
+        assertInstanceOf(OrderedMergeNode.class, plan);
+        assertInstanceOf(TransformWithResidualPredicateNode.class, plan.next());
+
+        List<String> actualResult = queryWithSortBy(metadata, query, ageAsc, 2);
+
+        assertEquals(List.of(
+                "{\"status\": \"b\", \"age\": 15, \"city\": \"x\"}",
+                "{\"status\": \"a\", \"age\": 20, \"city\": \"x\"}",
+                "{\"status\": \"a\", \"age\": 30, \"city\": \"x\"}",
+                "{\"status\": \"b\", \"age\": 35, \"city\": \"x\"}",
+                "{\"status\": \"a\", \"age\": 40, \"city\": \"x\"}"
+        ), actualResult);
+    }
+
+    @Test
+    void shouldSortLargeBucketByNextFieldAscendingWithInAndUnindexedFilter() {
+        // Behavior: Compound index (status, age) and no index on city. The bucket has 2500
+        // documents with status a, 250 with b, 25 with c and 10 with d. Ages are random between
+        // 0 and 500, and one document in 50 is in city x. The query status $in [a, b, c],
+        // city = 'x' with SORTBY age ASC plans an ordered merge. Read in batches of 10, it
+        // returns every city x document of the three status values once, in age order.
+        assertLargeBucketSortedByAge("test-sortby-large-bucket-next-field-asc", SortDirection.ASC);
+    }
+
+    @Test
+    void shouldSortLargeBucketByNextFieldDescendingWithInAndUnindexedFilter() {
+        // Behavior: Compound index (status, age) and no index on city. The bucket has 2500
+        // documents with status a, 250 with b, 25 with c and 10 with d. Ages are random between
+        // 0 and 500, and one document in 50 is in city x. The query status $in [a, b, c],
+        // city = 'x' with SORTBY age DESC plans an ordered merge. Read in batches of 10, it
+        // returns every city x document of the three status values once, in descending age order.
+        assertLargeBucketSortedByAge("test-sortby-large-bucket-next-field-desc", SortDirection.DESC);
+    }
+
+    // Fills the bucket, runs status $in [a, b, c] and city = 'x' with SORTBY age in the given
+    // direction, and compares the result with the documents that the test generated.
+    private void assertLargeBucketSortedByAge(String bucket, SortDirection direction) {
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(bucket,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+
+        List<String> statuses = new ArrayList<>();
+        statuses.addAll(Collections.nCopies(2500, "a"));
+        statuses.addAll(Collections.nCopies(250, "b"));
+        statuses.addAll(Collections.nCopies(25, "c"));
+        statuses.addAll(Collections.nCopies(10, "d"));
+        Random random = new Random(42);
+        Collections.shuffle(statuses, random);
+
+        // n is unique and increases with each document, so expected stays in ascending order
+        List<Integer> expected = new ArrayList<>();
+        List<String> chunk = new ArrayList<>();
+        for (int n = 0; n < statuses.size(); n++) {
+            String status = statuses.get(n);
+            String city = n % 50 == 0 ? "x" : "y";
+            chunk.add(String.format("{'n': %d, 'status': '%s', 'age': %d, 'city': '%s'}",
+                    n, status, random.nextInt(501), city));
+            if (!status.equals("d") && city.equals("x")) {
+                expected.add(n);
+            }
+            if (chunk.size() == 500 || n == statuses.size() - 1) {
+                insertJson(bucket, chunk.toArray(new String[0]));
+                chunk.clear();
+            }
+        }
+
+        String query = "{'status': {'$in': ['a', 'b', 'c']}, 'city': 'x'}";
+        List<SortField> sortBy = List.of(new SortField("age", direction));
+        assertInstanceOf(OrderedMergeNode.class, createPlanWithSortBy(metadata, query, sortBy).plan());
+
+        List<Integer> actual = new ArrayList<>();
+        List<Integer> ages = new ArrayList<>();
+        for (String json : queryWithSortBy(metadata, query, sortBy, 10)) {
+            BsonDocument document = BsonDocument.parse(json);
+            actual.add(document.getInt32("n").getValue());
+            ages.add(document.getInt32("age").getValue());
+        }
+
+        assertEquals(actual.size(), new HashSet<>(actual).size(), "No document is returned twice");
+
+        List<Integer> sortedActual = new ArrayList<>(actual);
+        Collections.sort(sortedActual);
+        assertEquals(expected, sortedActual);
+
+        List<Integer> sortedAges = new ArrayList<>(ages);
+        sortedAges.sort(direction == SortDirection.ASC ? Comparator.naturalOrder() : Comparator.reverseOrder());
+        assertEquals(sortedAges, ages);
     }
 
     private void insertStatusAgeDocuments(String bucket) {

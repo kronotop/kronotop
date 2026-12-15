@@ -63,9 +63,9 @@ public class PipelineExecutor {
         switch (node) {
             case ScanNode scanNode -> scanNode.execute(ctx, tr);
             case LogicalNode logicalNode -> {
-                // Save child checkpoints before execution for UnionNode rewind support
-                if (logicalNode instanceof UnionNode unionNode) {
-                    saveChildCheckpoints(ctx, unionNode);
+                // UnionNode and OrderedMergeNode rewind their children to the checkpoints saved here
+                if (logicalNode instanceof UnionNode || logicalNode instanceof OrderedMergeNode) {
+                    saveChildCheckpoints(ctx, logicalNode);
                 }
 
                 if (logicalNode instanceof OrderedConcatNode concat) {
@@ -164,10 +164,15 @@ public class PipelineExecutor {
     }
 
     private void trimAndRewindCursor(QueryContext ctx, ScanNode scanNode, DataSink sink, int limit) {
+        DocumentRef lastKept = trim(sink, limit);
+        ctx.env().cursorManager().rewindCursor(ctx, scanNode.id(), lastKept);
+    }
+
+    // Trims the sink to limit entries and returns the last entry it keeps.
+    private DocumentRef trim(DataSink sink, int limit) {
         DocumentRef lastKept = sink.entries().get(limit - 1);
         sink.trimTo(limit);
-
-        ctx.env().cursorManager().rewindCursor(ctx, scanNode.id(), lastKept);
+        return lastKept;
     }
 
     private int getLastNodeId(PipelineNode node) {
@@ -232,18 +237,18 @@ public class PipelineExecutor {
         }
     }
 
-    private void saveChildCheckpoints(QueryContext ctx, UnionNode unionNode) {
-        ExecutionState unionState = ctx.getOrCreateExecutionState(unionNode.id());
+    private void saveChildCheckpoints(QueryContext ctx, LogicalNode node) {
+        ExecutionState state = ctx.getOrCreateExecutionState(node.id());
         Map<Integer, ExecutionState.SavedCursorCheckpoint> checkpoints = new HashMap<>();
 
-        for (PipelineNode child : unionNode.children()) {
+        for (PipelineNode child : node.children()) {
             ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
             checkpoints.put(child.id(), new ExecutionState.SavedCursorCheckpoint(
                     childState.getSelector(),
                     childState.getResumeKey()
             ));
         }
-        unionState.setSavedChildCheckpoints(checkpoints);
+        state.setSavedChildCheckpoints(checkpoints);
     }
 
     private void visitScanNode(Transaction tr, QueryContext ctx, ScanNode scanNode) {
@@ -297,6 +302,16 @@ public class PipelineExecutor {
         return null;
     }
 
+    private void visitOrderedMergeNode(Transaction tr, QueryContext ctx, OrderedMergeNode node) {
+        executeWithAdaptiveBudget(tr, ctx, node,
+                () -> node.prepareRound(ctx),
+                (sink, limit) -> {
+                    if (sink.size() > limit) {
+                        node.rewindTo(ctx, trim(sink, limit));
+                    }
+                });
+    }
+
     private void visitUnionNode(Transaction tr, QueryContext ctx, UnionNode node) {
         ExecutionState state = ctx.getOrCreateExecutionState(node.id());
         executeWithAdaptiveBudget(tr, ctx, node,
@@ -322,6 +337,7 @@ public class PipelineExecutor {
             case ScanNode node -> visitScanNode(tr, ctx, node);
             case UnionNode node -> visitUnionNode(tr, ctx, node);
             case OrderedConcatNode node -> visitOrderedConcatNode(tr, ctx, node);
+            case OrderedMergeNode node -> visitOrderedMergeNode(tr, ctx, node);
             default -> throw new KronotopException("Unknown PipelineNode type");
         }
     }
