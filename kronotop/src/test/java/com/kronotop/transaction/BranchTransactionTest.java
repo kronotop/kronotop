@@ -16,6 +16,7 @@
 
 package com.kronotop.transaction;
 
+import com.apple.foundationdb.Range;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.BaseStandaloneInstanceTest;
@@ -26,6 +27,7 @@ import java.nio.charset.StandardCharsets;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class BranchTransactionTest extends BaseStandaloneInstanceTest {
     private static final byte[] KEY = bytes("key");
@@ -110,6 +112,83 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
         try (Transaction tr = new BranchTransaction(context, subspace)) {
             assertNull(tr.get(KEY).join());
+        }
+    }
+
+    @Test
+    void shouldClearKeysInRange() {
+        // Behavior: Keys a, b and c are set, then the range from a to c is cleared in the same transaction.
+        // Reading a and b returns null. c keeps its value because the end of the range is exclusive.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.set(bytes("c"), bytes("value-c"));
+            tr.clear(bytes("a"), bytes("c"));
+
+            assertNull(tr.get(bytes("a")).join());
+            assertNull(tr.get(bytes("b")).join());
+            assertArrayEquals(bytes("value-c"), tr.get(bytes("c")).join());
+        }
+    }
+
+    @Test
+    void shouldClearKeysInRangeObject() {
+        // Behavior: Keys a and b are set, then a Range object from a to b is cleared in the same transaction.
+        // Reading a returns null. b keeps its value because the end of the range is exclusive.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.clear(new Range(bytes("a"), bytes("b")));
+
+            assertNull(tr.get(bytes("a")).join());
+            assertArrayEquals(bytes("value-b"), tr.get(bytes("b")).join());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Test
+    void shouldClearKeysWithPrefix() {
+        // Behavior: Two keys start with "user:" and one key starts with "order:". Clearing the "user:" prefix
+        // makes both user keys return null. The order key keeps its value.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("user:1"), bytes("first"));
+            tr.set(bytes("user:2"), bytes("second"));
+            tr.set(bytes("order:1"), bytes("order"));
+            tr.clearRangeStartsWith(bytes("user:"));
+
+            assertNull(tr.get(bytes("user:1")).join());
+            assertNull(tr.get(bytes("user:2")).join());
+            assertArrayEquals(bytes("order"), tr.get(bytes("order:1")).join());
+        }
+    }
+
+    @Test
+    void shouldClearCommittedKeysInRange() {
+        // Behavior: One transaction sets a and b and commits. A second transaction clears the range that holds
+        // both keys and commits. A third transaction reads the keys and gets null for both.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.clear(bytes("a"), bytes("c"));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertNull(tr.get(bytes("a")).join());
+            assertNull(tr.get(bytes("b")).join());
+        }
+    }
+
+    @Test
+    void shouldRejectNullRangeBounds() {
+        // Behavior: Clearing a range with a null begin or end key throws IllegalArgumentException.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertThrows(IllegalArgumentException.class, () -> tr.clear(null, bytes("b")));
+            assertThrows(IllegalArgumentException.class, () -> tr.clear(bytes("a"), null));
         }
     }
 }
