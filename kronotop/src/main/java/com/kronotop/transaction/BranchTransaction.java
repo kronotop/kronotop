@@ -22,6 +22,7 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.Context;
 
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
@@ -53,6 +54,10 @@ public class BranchTransaction implements Transaction {
         long version = VersionClock.next();
         long suffix = (getNextSequence() << 1) | aliveness;
         return subspace.pack(Tuple.from(key, version, suffix));
+    }
+
+    static boolean isAlive(Tuple mvccKey) {
+        return (mvccKey.getLong(2) & 1) == ALIVE;
     }
 
     @Override
@@ -87,17 +92,31 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
-
+        if (beginKey == null || endKey == null) {
+            throw new IllegalArgumentException("Keys cannot be null");
+        }
+        byte[] begin = subspace.pack(Tuple.from((Object) beginKey));
+        byte[] end = subspace.pack(Tuple.from((Object) endKey));
+        byte[] previousKey = null;
+        // In reverse order, the first entry of a key is its latest one.
+        for (KeyValue entry : tr.getRange(begin, end, ROW_LIMIT_UNLIMITED, true)) {
+            Tuple mvccKey = subspace.unpack(entry.getKey());
+            byte[] key = mvccKey.getBytes(0);
+            if (!Arrays.equals(key, previousKey) && isAlive(mvccKey)) {
+                clear(key);
+            }
+            previousKey = key;
+        }
     }
 
     @Override
     public void clear(Range range) {
-
+        clear(range.begin, range.end);
     }
 
     @Override
     public void clearRangeStartsWith(byte[] prefix) {
-
+        clear(Range.startsWith(prefix));
     }
 
     @Override
@@ -112,27 +131,27 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public Long getCommittedVersion() {
-        return 0L;
+        return tr.getCommittedVersion();
     }
 
     @Override
     public CompletableFuture<byte[]> getVersionstamp() {
-        return null;
+        return tr.getVersionstamp();
     }
 
     @Override
     public CompletableFuture<Long> getApproximateSize() {
-        return null;
+        return tr.getApproximateSize();
     }
 
     @Override
     public CompletableFuture<Transaction> onError(Throwable e) {
-        return null;
+        return tr.onError(e);
     }
 
     @Override
     public void cancel() {
-
+        tr.cancel();
     }
 
     @Override
@@ -157,12 +176,12 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public void close() {
-
+        tr.close();
     }
 
     @Override
     public boolean isSnapshot() {
-        return false;
+        return tr.isSnapshot();
     }
 
     @Override
@@ -172,12 +191,12 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public CompletableFuture<Long> getReadVersion() {
-        return null;
+        return tr.getReadVersion();
     }
 
     @Override
     public void setReadVersion(long version) {
-
+        tr.setReadVersion(version);
     }
 
     @Override
@@ -198,8 +217,7 @@ public class BranchTransaction implements Transaction {
                 return null;
             }
             KeyValue entry = entries.getFirst();
-            long suffix = subspace.unpack(entry.getKey()).getLong(2);
-            return (suffix & 1) == ALIVE ? entry.getValue() : null;
+            return isAlive(subspace.unpack(entry.getKey())) ? entry.getValue() : null;
         });
     }
 
@@ -300,7 +318,7 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public TransactionOptions options() {
-        return null;
+        return tr.options();
     }
 
     @Override
@@ -315,6 +333,6 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public Executor getExecutor() {
-        return null;
+        return tr.getExecutor();
     }
 }
