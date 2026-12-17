@@ -35,6 +35,9 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
 
     private long nextSequence;
 
+    // The history version of all writes in this transaction. It is 0 until the first write.
+    private long writeVersion;
+
     BranchTransaction(DirectorySubspace subspace, Transaction tr, long version) {
         super(subspace, tr, version);
     }
@@ -53,10 +56,18 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         return ++nextSequence;
     }
 
+    private long getWriteVersion() {
+        // Do not take the version in the constructor. Another transaction could then commit the same key with a higher
+        // version before this one reads and overwrites it, and history reads would return the older value.
+        if (writeVersion == 0) {
+            writeVersion = VersionClock.next();
+        }
+        return writeVersion;
+    }
+
     private byte[] packMvccKey(byte[] key, long aliveness) {
-        long version = VersionClock.next();
         long suffix = (getNextSequence() << 1) | aliveness;
-        return HistoryKey.pack(historyPrefix, key, version, suffix);
+        return HistoryKey.pack(historyPrefix, key, getWriteVersion(), suffix);
     }
 
     private byte[] packWriteKey(byte[] key) {
@@ -64,8 +75,8 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         // Concurrent writes to the same key must conflict. Otherwise, the transaction with the lower history version
         // can commit last, and history reads return a stale value.
         //
-        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before this call, because
-        // FoundationDB then takes the read version at commit.
+        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before its first write, because
+        // FoundationDB then takes the read version after the history version.
         tr.addReadConflictKey(packedKey);
         return packedKey;
     }
@@ -202,8 +213,8 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
 
     @Override
     public CompletableFuture<Transaction> onError(Throwable e) {
-        // Returns the raw FoundationDB transaction. Writes made with it skip the branch and its history.
-        return tr.onError(e);
+        // The retry needs a new history version, so it gets a new instance.
+        return tr.onError(e).thenApply(retry -> new BranchTransaction(subspace, retry, version));
     }
 
     @Override

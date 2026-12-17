@@ -42,6 +42,9 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
     protected final byte[] latestPrefix;
     protected final byte[] historyPrefix;
     protected final T tr;
+
+    // A write gets its version before it commits. If it commits after this version was taken, it can still have a lower
+    // version, and later transactions that read at this version will see it.
     protected final long version;
 
     BranchReadTransaction(DirectorySubspace subspace, T tr, long version) {
