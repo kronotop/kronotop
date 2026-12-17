@@ -1,0 +1,136 @@
+/*
+ * Copyright (c) 2023-2026 Burak Sezer
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.kronotop.transaction;
+
+import com.apple.foundationdb.KeyValue;
+import com.apple.foundationdb.Transaction;
+import com.apple.foundationdb.async.AsyncIterable;
+import com.apple.foundationdb.async.AsyncIterator;
+import com.apple.foundationdb.directory.DirectorySubspace;
+import com.apple.foundationdb.tuple.Tuple;
+import com.kronotop.BaseStandaloneInstanceTest;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.function.Function;
+import java.util.function.IntUnaryOperator;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
+    private static final int KEYS = 120_000;
+    private static final int KEYS_PER_TRANSACTION = 2_000;
+    private static final int KEYS_TO_READ = 10_000;
+    private static final int WARMUP_ROUNDS = 50;
+    private static final int ROUNDS = 200;
+    private static final byte[] VALUE = new byte[32];
+
+    private DirectorySubspace plain;
+    private DirectorySubspace branch;
+
+    private static byte[] key(int i) {
+        return String.format("key-%08d", i).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private byte[] plainKey(int i) {
+        return plain.pack(Tuple.from((Object) key(i)));
+    }
+
+    @Test
+    void shouldCompareGetRangeLatencyWithHeavyGarbage() {
+        // Behavior: Both subspaces hold the same 100,000 live keys. The branch subspace also has three versions of
+        // each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000 live keys from
+        // both and prints the latencies.
+        compareGetRange(i -> i % 6 == 5 ? 0 : 3);
+    }
+
+    @Test
+    void shouldCompareGetRangeLatencyWithModerateGarbage() {
+        // Behavior: Both subspaces hold the same 114,000 live keys. In the branch subspace, 24,000 of them have two
+        // versions, the rest have one, and there are 6,000 cleared keys between them. The benchmark reads the first
+        // 10,000 live keys from both and prints the latencies.
+        compareGetRange(i -> i % 20 == 19 ? 0 : i % 5 == 0 ? 2 : 1);
+    }
+
+    // versions returns the number of versions of a live key, or 0 for a cleared key.
+    private void compareGetRange(IntUnaryOperator versions) {
+        plain = createOrOpenSubspaceUnderCluster("benchmark-plain");
+        branch = createOrOpenSubspaceUnderCluster("benchmark-branch");
+        writeKeys(versions);
+
+        long[] plainLatencies = new long[ROUNDS];
+        long[] branchLatencies = new long[ROUNDS];
+        for (int i = -WARMUP_ROUNDS; i < ROUNDS; i++) {
+            long plainLatency = measure(tr -> tr.getRange(plainKey(0), plainKey(KEYS)));
+            long branchLatency = measure(tr -> new BranchTransaction(branch, tr).getRange(key(0), key(KEYS)));
+            if (i >= 0) {
+                plainLatencies[i] = plainLatency;
+                branchLatencies[i] = branchLatency;
+            }
+        }
+
+        print("plain", plainLatencies);
+        print("branch", branchLatencies);
+    }
+
+    private void writeKeys(IntUnaryOperator versions) {
+        for (int begin = 0; begin < KEYS; begin += KEYS_PER_TRANSACTION) {
+            try (Transaction tr = context.getFoundationDB().createTransaction()) {
+                Transaction branchTr = new BranchTransaction(branch, tr);
+                for (int i = begin; i < begin + KEYS_PER_TRANSACTION; i++) {
+                    int versionCount = versions.applyAsInt(i);
+                    if (versionCount == 0) {
+                        branchTr.set(key(i), VALUE);
+                        branchTr.clear(key(i));
+                        continue;
+                    }
+                    tr.set(plainKey(i), VALUE);
+                    for (int version = 0; version < versionCount; version++) {
+                        branchTr.set(key(i), VALUE);
+                    }
+                }
+                tr.commit().join();
+            }
+        }
+    }
+
+    private long measure(Function<Transaction, AsyncIterable<KeyValue>> getRange) {
+        try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            tr.getReadVersion().join();
+
+            long start = System.nanoTime();
+            AsyncIterator<KeyValue> iterator = getRange.apply(tr).iterator();
+            int count = 0;
+            while (count < KEYS_TO_READ && iterator.hasNext()) {
+                iterator.next();
+                count++;
+            }
+            long latency = System.nanoTime() - start;
+
+            iterator.cancel();
+            assertEquals(KEYS_TO_READ, count);
+            return latency;
+        }
+    }
+
+    private void print(String name, long[] latencies) {
+        Arrays.sort(latencies);
+        System.out.printf("%-6s p50=%.2f ms p99=%.2f ms%n", name,
+                latencies[ROUNDS / 2] / 1e6, latencies[ROUNDS * 99 / 100] / 1e6);
+    }
+}

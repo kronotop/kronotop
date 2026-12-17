@@ -22,7 +22,6 @@ import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.Context;
 
-import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
@@ -92,20 +91,8 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
-        if (beginKey == null || endKey == null) {
-            throw new IllegalArgumentException("Keys cannot be null");
-        }
-        byte[] begin = subspace.pack(Tuple.from((Object) beginKey));
-        byte[] end = subspace.pack(Tuple.from((Object) endKey));
-        byte[] previousKey = null;
-        // In reverse order, the first entry of a key is its latest one.
-        for (KeyValue entry : tr.getRange(begin, end, ROW_LIMIT_UNLIMITED, true)) {
-            Tuple mvccKey = subspace.unpack(entry.getKey());
-            byte[] key = mvccKey.getBytes(0);
-            if (!Arrays.equals(key, previousKey) && isAlive(mvccKey)) {
-                clear(key);
-            }
-            previousKey = key;
+        for (KeyValue entry : getRange(beginKey, endKey, ROW_LIMIT_UNLIMITED, true)) {
+            clear(entry.getKey());
         }
     }
 
@@ -248,7 +235,7 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end) {
-        return null;
+        return getRange(begin, end, ROW_LIMIT_UNLIMITED, false);
     }
 
     @Override
@@ -258,7 +245,13 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end, int limit, boolean reverse) {
-        return null;
+        if (begin == null || end == null) {
+            throw new IllegalArgumentException("Keys cannot be null");
+        }
+        if (limit < 0) {
+            throw new IllegalArgumentException("Limit cannot be negative");
+        }
+        return new BranchRange(subspace, tr, begin, end, limit, reverse);
     }
 
     @Override
