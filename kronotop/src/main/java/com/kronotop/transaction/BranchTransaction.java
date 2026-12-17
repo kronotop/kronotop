@@ -95,24 +95,30 @@ public class BranchTransaction implements Transaction {
         }
     }
 
+    private void checkSupportedAtVersion() {
+        if (!isLatestVersion()) {
+            throw new UnsupportedOperationException("Not supported in a transaction opened at version '" + version + "'");
+        }
+    }
+
     @Override
     public void addReadConflictRange(byte[] keyBegin, byte[] keyEnd) {
-
+        tr.addReadConflictRange(packKey(keyBegin), packKey(keyEnd));
     }
 
     @Override
     public void addReadConflictKey(byte[] key) {
-
+        tr.addReadConflictKey(packKey(key));
     }
 
     @Override
     public void addWriteConflictRange(byte[] keyBegin, byte[] keyEnd) {
-
+        tr.addWriteConflictRange(packKey(keyBegin), packKey(keyEnd));
     }
 
     @Override
     public void addWriteConflictKey(byte[] key) {
-
+        tr.addWriteConflictKey(packKey(key));
     }
 
     @Override
@@ -186,7 +192,8 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public CompletableFuture<Void> watch(byte[] key) throws FDBException {
-        return null;
+        checkSupportedAtVersion();
+        return tr.watch(packKey(key));
     }
 
     @Override
@@ -196,12 +203,12 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public <T> T run(Function<? super Transaction, T> retryable) {
-        return null;
+        return retryable.apply(this);
     }
 
     @Override
     public <T> CompletableFuture<T> runAsync(Function<? super Transaction, ? extends CompletableFuture<T>> retryable) {
-        return null;
+        return retryable.apply(this);
     }
 
     @Override
@@ -231,12 +238,12 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public boolean addReadConflictRangeIfNotSnapshot(byte[] keyBegin, byte[] keyEnd) {
-        return false;
+        return tr.addReadConflictRangeIfNotSnapshot(packKey(keyBegin), packKey(keyEnd));
     }
 
     @Override
     public boolean addReadConflictKeyIfNotSnapshot(byte[] key) {
-        return false;
+        return tr.addReadConflictKeyIfNotSnapshot(packKey(key));
     }
 
     @Override
@@ -288,11 +295,16 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end, int limit) {
-        return null;
+        return getRange(begin, end, limit, false);
     }
 
     @Override
     public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end, int limit, boolean reverse) {
+        return getRange(begin, end, limit, reverse, StreamingMode.ITERATOR);
+    }
+
+    @Override
+    public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end, int limit, boolean reverse, StreamingMode mode) {
         if (begin == null || end == null) {
             throw new IllegalArgumentException("Keys cannot be null");
         }
@@ -301,7 +313,7 @@ public class BranchTransaction implements Transaction {
         }
 
         if (isLatestVersion()) {
-            AsyncIterable<KeyValue> entries = tr.getRange(packKey(begin), packKey(end), limit, reverse);
+            AsyncIterable<KeyValue> entries = tr.getRange(packKey(begin), packKey(end), limit, reverse, mode);
             return AsyncUtil.mapIterable(entries,
                     entry -> new KeyValue(unpackKey(entry.getKey()), entry.getValue())
             );
@@ -310,28 +322,23 @@ public class BranchTransaction implements Transaction {
     }
 
     @Override
-    public AsyncIterable<KeyValue> getRange(byte[] begin, byte[] end, int limit, boolean reverse, StreamingMode mode) {
-        return null;
-    }
-
-    @Override
     public AsyncIterable<KeyValue> getRange(Range range) {
-        return null;
+        return getRange(range.begin, range.end);
     }
 
     @Override
     public AsyncIterable<KeyValue> getRange(Range range, int limit) {
-        return null;
+        return getRange(range.begin, range.end, limit);
     }
 
     @Override
     public AsyncIterable<KeyValue> getRange(Range range, int limit, boolean reverse) {
-        return null;
+        return getRange(range.begin, range.end, limit, reverse);
     }
 
     @Override
     public AsyncIterable<KeyValue> getRange(Range range, int limit, boolean reverse, StreamingMode mode) {
-        return null;
+        return getRange(range.begin, range.end, limit, reverse, mode);
     }
 
     @Override
@@ -341,12 +348,13 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public CompletableFuture<Long> getEstimatedRangeSizeBytes(byte[] begin, byte[] end) {
-        return null;
+        checkSupportedAtVersion();
+        return tr.getEstimatedRangeSizeBytes(packKey(begin), packKey(end));
     }
 
     @Override
     public CompletableFuture<Long> getEstimatedRangeSizeBytes(Range range) {
-        return null;
+        return getEstimatedRangeSizeBytes(range.begin, range.end);
     }
 
     @Override
@@ -371,12 +379,12 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public <T> T read(Function<? super ReadTransaction, T> retryable) {
-        return null;
+        return retryable.apply(this);
     }
 
     @Override
     public <T> CompletableFuture<T> readAsync(Function<? super ReadTransaction, ? extends CompletableFuture<T>> retryable) {
-        return null;
+        return retryable.apply(this);
     }
 
     @Override
