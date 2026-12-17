@@ -121,7 +121,14 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     @Override
     public void set(byte[] key, byte[] value) {
         checkWritable();
-        tr.set(packKey(key), value);
+        byte[] packedKey = packKey(key);
+        // Concurrent sets of the same key must conflict. Otherwise, the transaction with the lower history version can
+        // commit last, and history reads return a stale value.
+        //
+        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before this call, because
+        // FoundationDB then takes the read version at commit.
+        tr.addReadConflictKey(packedKey);
+        tr.set(packedKey, value);
         tr.set(packMvccKey(key, HistoryKey.ALIVE), value);
     }
 
