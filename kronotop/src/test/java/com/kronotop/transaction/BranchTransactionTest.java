@@ -16,6 +16,7 @@
 
 package com.kronotop.transaction;
 
+import com.apple.foundationdb.FDBException;
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.MutationType;
@@ -29,8 +30,10 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.BaseStandaloneInstanceTest;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.annotation.ElementType;
@@ -42,10 +45,14 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +60,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class BranchTransactionTest extends BaseStandaloneInstanceTest {
     private static final byte[] KEY = bytes("key");
     private static final byte[] USER_PREFIX = Tuple.from("user").pack();
+
+    // 10 empty bytes for the versionstamp and a 4-byte offset of zero.
+    private static final byte[] INCOMPLETE_VERSIONSTAMP_VALUE = new byte[14];
+
+    // The FoundationDB error code for a conflict.
+    private static final int NOT_COMMITTED = 1020;
 
     // Every history entry is visible at this version.
     private static final long NEWEST_HISTORY_VERSION = Long.MAX_VALUE;
@@ -631,6 +644,77 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
                 assertThrows(IllegalArgumentException.class,
                         () -> tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, key, bytes("value")));
             }
+        }
+    }
+
+    @TestLatestAndHistory
+    void shouldReadVersionstampedValueAfterCommit(long version) {
+        // Behavior: A transaction writes a key with an incomplete versionstamp as its value and commits. The latest
+        // read and the history read both return the real versionstamp. A range read over the key returns the same
+        // value.
+        byte[] expected;
+        try (Transaction tr = createTransaction()) {
+            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.mutate(MutationType.SET_VERSIONSTAMPED_VALUE, KEY, INCOMPLETE_VERSIONSTAMP_VALUE);
+            CompletableFuture<byte[]> versionstamp = tr.getVersionstamp();
+            tr.commit().join();
+            expected = versionstamp.join();
+        }
+
+        try (Transaction tr = createTransaction()) {
+            Transaction reader = new BranchTransaction(subspace, tr, version);
+            assertArrayEquals(expected, reader.get(KEY).join());
+            assertEquals(List.of(new KeyValue(KEY, expected)),
+                    reader.getRange(Range.startsWith(KEY)).asList().join());
+        }
+    }
+
+    @Test
+    void shouldReturnOldValueBeforeVersionstampedValue() {
+        // Behavior: A key is set and committed, then a version is taken. Another transaction replaces the value with a
+        // versionstamp and commits. Reading the key at the earlier version returns the old value.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(KEY, bytes("old"));
+            tr.commit().join();
+        }
+        long version = VersionClock.next();
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.mutate(MutationType.SET_VERSIONSTAMPED_VALUE, KEY, INCOMPLETE_VERSIONSTAMP_VALUE);
+            tr.commit().join();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
+            assertArrayEquals(bytes("old"), reader.get(KEY).join());
+        }
+    }
+
+    private static Stream<Named<Consumer<Transaction>>> writesToKey() {
+        return Stream.of(
+                Named.of("set", tr -> tr.set(KEY, bytes("value"))),
+                Named.of("clear", tr -> tr.clear(KEY)),
+                Named.of("versionstamped value", tr ->
+                        tr.mutate(MutationType.SET_VERSIONSTAMPED_VALUE, KEY, INCOMPLETE_VERSIONSTAMP_VALUE))
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("writesToKey")
+    void shouldConflictWhenKeyIsWrittenConcurrently(Consumer<Transaction> write) {
+        // Behavior: A transaction takes its read version. Without reading the key, it sets the key, clears it, or
+        // writes a versionstamp as its value. Another transaction then sets the same key and commits first. The commit
+        // of the first transaction fails with a conflict.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.getReadVersion().join();
+            write.accept(tr);
+
+            try (Transaction other = new BranchTransaction(context, subspace)) {
+                other.set(KEY, bytes("other"));
+                other.commit().join();
+            }
+
+            CompletionException exception = assertThrows(CompletionException.class, () -> tr.commit().join());
+            FDBException cause = assertInstanceOf(FDBException.class, exception.getCause());
+            assertEquals(NOT_COMMITTED, cause.getCode());
         }
     }
 
