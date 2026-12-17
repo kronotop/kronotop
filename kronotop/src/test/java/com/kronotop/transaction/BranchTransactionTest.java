@@ -496,16 +496,33 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
     }
 
     @Test
+    void shouldUseOneVersionForAllWrites() {
+        // Behavior: A transaction sets a, a version is taken, then the same transaction sets b. Both writes have the
+        // version of the first one, so a range read at the taken version returns a and b in both directions.
+        try (Transaction tr = createTransaction()) {
+            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.set(bytes("a"), bytes("value-a"));
+            long version = VersionClock.next();
+            writer.set(bytes("b"), bytes("value-b"));
+
+            Transaction reader = new BranchTransaction(subspace, tr, version);
+            assertEntriesInBothDirections(reader, "a=value-a", "b=value-b");
+        }
+    }
+
+    @Test
     void shouldGetOldValueWhenKeyIsUpdatedAfterVersion() {
-        // Behavior: Keys a, b and c are set, a version is taken, then b is updated. Reading b at that version returns
-        // its old value. A range read at that version returns a, b with its old value, and c in both directions.
+        // Behavior: Keys a, b and c are set, a version is taken, then another writer updates b. Reading b at that
+        // version returns its old value. A range read at that version returns a, b with its old value, and c in both
+        // directions.
         try (Transaction tr = createTransaction()) {
             Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("old"));
             writer.set(bytes("c"), bytes("value-c"));
             long version = VersionClock.next();
-            writer.set(bytes("b"), bytes("new"));
+            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            laterWriter.set(bytes("b"), bytes("new"));
 
             Transaction reader = new BranchTransaction(subspace, tr, version);
             assertArrayEquals(bytes("old"), reader.get(bytes("b")).join());
@@ -515,15 +532,16 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldGetValueWhenKeyIsClearedAfterVersion() {
-        // Behavior: Keys a, b and c are set, a version is taken, then b is cleared. Reading b at that version still
-        // returns its value. A range read at that version returns all three keys in both directions.
+        // Behavior: Keys a, b and c are set, a version is taken, then another writer clears b. Reading b at that
+        // version still returns its value. A range read at that version returns all three keys in both directions.
         try (Transaction tr = createTransaction()) {
             Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("value-b"));
             writer.set(bytes("c"), bytes("value-c"));
             long version = VersionClock.next();
-            writer.clear(bytes("b"));
+            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            laterWriter.clear(bytes("b"));
 
             Transaction reader = new BranchTransaction(subspace, tr, version);
             assertArrayEquals(bytes("value-b"), reader.get(bytes("b")).join());
@@ -533,14 +551,15 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotReturnKeyCreatedAfterVersion() {
-        // Behavior: Keys a and c are set, a version is taken, then b is set for the first time. Reading b at that
-        // version returns null. A range read at that version returns only a and c in both directions.
+        // Behavior: Keys a and c are set, a version is taken, then another writer sets b for the first time. Reading b
+        // at that version returns null. A range read at that version returns only a and c in both directions.
         try (Transaction tr = createTransaction()) {
             Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("c"), bytes("value-c"));
             long version = VersionClock.next();
-            writer.set(bytes("b"), bytes("value-b"));
+            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            laterWriter.set(bytes("b"), bytes("value-b"));
 
             Transaction reader = new BranchTransaction(subspace, tr, version);
             assertNull(reader.get(bytes("b")).join());
@@ -550,9 +569,9 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldGetOldValueWhenNewerVersionsAreLongerThanBlock() {
-        // Behavior: Key b is set more times than one block can hold, a version is taken, then b is set again more
-        // times than two blocks can hold. Keys a and c are set once before the version. A range read at that version
-        // returns a, b with its last value before the version, and c in both directions.
+        // Behavior: Key b is set more times than one block can hold, a version is taken, then another writer sets b
+        // more times than two blocks can hold. Keys a and c are set once before the version. A range read at that
+        // version returns a, b with its last value before the version, and c in both directions.
         int oldVersions = BranchRange.BLOCK_SIZE + 1;
         int newVersions = BranchRange.BLOCK_SIZE * 2 + 1;
         try (Transaction tr = createTransaction()) {
@@ -563,8 +582,9 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
                 writer.set(bytes("b"), bytes("old-" + i));
             }
             long version = VersionClock.next();
+            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
             for (int i = 1; i <= newVersions; i++) {
-                writer.set(bytes("b"), bytes("new-" + i));
+                laterWriter.set(bytes("b"), bytes("new-" + i));
             }
 
             Transaction reader = new BranchTransaction(subspace, tr, version);

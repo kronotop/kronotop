@@ -54,7 +54,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     @Test
     void shouldCompareGetRangeLatencyWithHeavyGarbage() throws InterruptedException {
         // Behavior: A plain subspace and a branch hold the same 100,000 live keys. The history of the branch has
-        // three versions of each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000
+        // three entries for each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000
         // live keys with a plain read, a latest read, a history read with a cold cache and a history read with a hot
         // cache, and prints the latencies.
         compareGetRange("heavy garbage", i -> i % 6 == 5 ? 0 : 3);
@@ -63,7 +63,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     @Test
     void shouldCompareGetRangeLatencyWithModerateGarbage() throws InterruptedException {
         // Behavior: A plain subspace and a branch hold the same 114,000 live keys. In the history of the branch,
-        // 24,000 of them have two versions, the rest have one, and there are 6,000 cleared keys between them. The
+        // 24,000 of them have two entries, the rest have one, and there are 6,000 cleared keys between them. The
         // benchmark reads the first 10,000 live keys with a plain read, a latest read, a history read with a cold
         // cache and a history read with a hot cache, and prints the latencies.
         compareGetRange("moderate garbage", i -> i % 20 == 19 ? 0 : i % 5 == 0 ? 2 : 1);
