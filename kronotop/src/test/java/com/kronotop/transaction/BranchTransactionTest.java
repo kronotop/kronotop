@@ -278,6 +278,17 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         }
     }
 
+    @Test
+    void shouldRejectWatchAndSizeEstimateAtVersion() {
+        // Behavior: In a transaction opened at a version, watching a key and estimating the size of a range both throw
+        // UnsupportedOperationException.
+        try (Transaction tr = new BranchTransaction(context, subspace, VersionClock.next())) {
+            assertThrows(UnsupportedOperationException.class, () -> tr.watch(KEY));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.getEstimatedRangeSizeBytes(bytes("a"), bytes("b")));
+        }
+    }
+
     @TestLatestAndHistory
     void shouldGetLatestValuesInRange(long version) {
         // Behavior: Keys a, b and c are set, and a is set twice. For the range from a to c, the latest read and the
