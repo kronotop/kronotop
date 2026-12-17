@@ -22,7 +22,7 @@ import com.apple.foundationdb.ReadTransaction;
 import com.apple.foundationdb.async.AsyncIterable;
 import com.apple.foundationdb.async.AsyncIterator;
 import com.apple.foundationdb.async.AsyncUtil;
-import com.apple.foundationdb.directory.DirectorySubspace;
+import com.apple.foundationdb.subspace.Subspace;
 import com.apple.foundationdb.tuple.Tuple;
 import org.jspecify.annotations.NonNull;
 
@@ -37,16 +37,18 @@ final class BranchRange implements AsyncIterable<KeyValue> {
     // Must be at least 2. A block can start with the last entry of the previous block.
     static final int BLOCK_SIZE = 1000;
 
-    private final DirectorySubspace subspace;
+    private final Subspace subspace;
     private final ReadTransaction tr;
+    private final long version;
     private final KeySelector begin;
     private final KeySelector end;
     private final int limit;
     private final boolean reverse;
 
-    BranchRange(DirectorySubspace subspace, ReadTransaction tr, byte[] begin, byte[] end, int limit, boolean reverse) {
+    BranchRange(Subspace subspace, ReadTransaction tr, long version, byte[] begin, byte[] end, int limit, boolean reverse) {
         this.subspace = subspace;
         this.tr = tr;
+        this.version = version;
         this.begin = firstEntryOf(begin);
         this.end = firstEntryOf(end);
         this.limit = limit;
@@ -55,6 +57,14 @@ final class BranchRange implements AsyncIterable<KeyValue> {
 
     private KeySelector firstEntryOf(byte[] key) {
         return KeySelector.firstGreaterOrEqual(subspace.pack(Tuple.from((Object) key)));
+    }
+
+    private boolean isVisible(Tuple mvccKey) {
+        return mvccKey.getLong(1) <= version;
+    }
+
+    private byte[] visibleEnd(byte[] key) {
+        return BranchTransaction.visibleEnd(subspace, key, version);
     }
 
     @Override
@@ -106,19 +116,27 @@ final class BranchRange implements AsyncIterable<KeyValue> {
         }
 
         private void processReverse(List<KeyValue> entries) {
-            byte[] previousKey = null;
+            byte[] key = null;
+            boolean resolved = false;
             for (KeyValue entry : entries) {
                 Tuple mvccKey = subspace.unpack(entry.getKey());
-                byte[] key = mvccKey.getBytes(0);
-                // In reverse order, the first entry of a key is its latest one.
-                if (!Arrays.equals(key, previousKey) && BranchTransaction.isAlive(mvccKey)) {
-                    addLiveEntry(key, entry.getValue());
+                byte[] currentKey = mvccKey.getBytes(0);
+                if (!Arrays.equals(key, currentKey)) {
+                    key = currentKey;
+                    resolved = false;
                 }
-                previousKey = key;
+                // In reverse order, the first visible entry of a key is its latest visible one.
+                if (!resolved && isVisible(mvccKey)) {
+                    resolved = true;
+                    if (BranchTransaction.isAlive(mvccKey)) {
+                        addLiveEntry(key, entry.getValue());
+                    }
+                }
             }
             if (!exhausted) {
-                // The next block ends before the last key and skips its older entries.
-                blockEnd = firstEntryOf(previousKey);
+                // If the last key is resolved, the next block skips its older entries. If not, the next block starts
+                // from its latest visible entry.
+                blockEnd = resolved ? firstEntryOf(key) : KeySelector.firstGreaterOrEqual(visibleEnd(key));
             }
         }
 
@@ -126,23 +144,36 @@ final class BranchRange implements AsyncIterable<KeyValue> {
             byte[] key = null;
             byte[] value = null;
             boolean alive = false;
+            boolean visible = false;
             for (KeyValue entry : entries) {
                 Tuple mvccKey = subspace.unpack(entry.getKey());
                 byte[] currentKey = mvccKey.getBytes(0);
-                if (alive && !Arrays.equals(key, currentKey)) {
-                    addLiveEntry(key, value);
+                if (!Arrays.equals(key, currentKey)) {
+                    if (alive) {
+                        addLiveEntry(key, value);
+                    }
+                    key = currentKey;
+                    alive = false;
                 }
-                key = currentKey;
-                value = entry.getValue();
-                alive = BranchTransaction.isAlive(mvccKey);
+                visible = isVisible(mvccKey);
+                if (visible) {
+                    value = entry.getValue();
+                    alive = BranchTransaction.isAlive(mvccKey);
+                }
             }
 
-            if (!exhausted) {
-                // The block may end before the newest entry of its last key. The next block starts from that entry
-                // and skips the older ones.
-                blockBegin = KeySelector.lastLessThan(subspace.range(Tuple.from((Object) key)).end);
-            } else if (alive) {
+            if (!exhausted && visible) {
+                // The last key may have newer visible entries after this block. The next block starts from the latest
+                // visible one and skips the older ones.
+                blockBegin = KeySelector.lastLessThan(visibleEnd(key));
+                return;
+            }
+            if (alive) {
                 addLiveEntry(key, value);
+            }
+            if (!exhausted) {
+                // The rest of the last key is invisible. The next block starts from the next key.
+                blockBegin = KeySelector.firstGreaterOrEqual(subspace.range(Tuple.from((Object) key)).end);
             }
         }
 

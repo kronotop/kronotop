@@ -40,6 +40,9 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     private static final int ROUNDS = 200;
     private static final byte[] VALUE = new byte[32];
 
+    // Every history entry is visible at this version.
+    private static final long NEWEST_HISTORY_VERSION = Long.MAX_VALUE;
+
     private DirectorySubspace plain;
     private DirectorySubspace branch;
 
@@ -53,17 +56,18 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldCompareGetRangeLatencyWithHeavyGarbage() {
-        // Behavior: Both subspaces hold the same 100,000 live keys. The branch subspace also has three versions of
-        // each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000 live keys from
-        // both and prints the latencies.
+        // Behavior: A plain subspace and a branch hold the same 100,000 live keys. The history of the branch has
+        // three versions of each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000
+        // live keys with a plain read, a latest read and a history read, and prints the latencies.
         compareGetRange(i -> i % 6 == 5 ? 0 : 3);
     }
 
     @Test
     void shouldCompareGetRangeLatencyWithModerateGarbage() {
-        // Behavior: Both subspaces hold the same 114,000 live keys. In the branch subspace, 24,000 of them have two
-        // versions, the rest have one, and there are 6,000 cleared keys between them. The benchmark reads the first
-        // 10,000 live keys from both and prints the latencies.
+        // Behavior: A plain subspace and a branch hold the same 114,000 live keys. In the history of the branch,
+        // 24,000 of them have two versions, the rest have one, and there are 6,000 cleared keys between them. The
+        // benchmark reads the first 10,000 live keys with a plain read, a latest read and a history read, and
+        // prints the latencies.
         compareGetRange(i -> i % 20 == 19 ? 0 : i % 5 == 0 ? 2 : 1);
     }
 
@@ -74,24 +78,32 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         writeKeys(versions);
 
         long[] plainLatencies = new long[ROUNDS];
-        long[] branchLatencies = new long[ROUNDS];
+        long[] latestLatencies = new long[ROUNDS];
+        long[] historyLatencies = new long[ROUNDS];
         for (int i = -WARMUP_ROUNDS; i < ROUNDS; i++) {
             long plainLatency = measure(tr -> tr.getRange(plainKey(0), plainKey(KEYS)));
-            long branchLatency = measure(tr -> new BranchTransaction(branch, tr).getRange(key(0), key(KEYS)));
+            long latestLatency = measure(tr -> branchRange(tr, BranchTransaction.LATEST_VERSION));
+            long historyLatency = measure(tr -> branchRange(tr, NEWEST_HISTORY_VERSION));
             if (i >= 0) {
                 plainLatencies[i] = plainLatency;
-                branchLatencies[i] = branchLatency;
+                latestLatencies[i] = latestLatency;
+                historyLatencies[i] = historyLatency;
             }
         }
 
         print("plain", plainLatencies);
-        print("branch", branchLatencies);
+        print("latest", latestLatencies);
+        print("history", historyLatencies);
+    }
+
+    private AsyncIterable<KeyValue> branchRange(Transaction tr, long version) {
+        return new BranchTransaction(branch, tr, version).getRange(key(0), key(KEYS));
     }
 
     private void writeKeys(IntUnaryOperator versions) {
         for (int begin = 0; begin < KEYS; begin += KEYS_PER_TRANSACTION) {
             try (Transaction tr = context.getFoundationDB().createTransaction()) {
-                Transaction branchTr = new BranchTransaction(branch, tr);
+                Transaction branchTr = new BranchTransaction(branch, tr, BranchTransaction.LATEST_VERSION);
                 for (int i = begin; i < begin + KEYS_PER_TRANSACTION; i++) {
                     int versionCount = versions.applyAsInt(i);
                     if (versionCount == 0) {
@@ -130,7 +142,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
 
     private void print(String name, long[] latencies) {
         Arrays.sort(latencies);
-        System.out.printf("%-6s p50=%.2f ms p99=%.2f ms%n", name,
+        System.out.printf("%-9s p50=%.2f ms p99=%.2f ms%n", name,
                 latencies[ROUNDS / 2] / 1e6, latencies[ROUNDS * 99 / 100] / 1e6);
     }
 }
