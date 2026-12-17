@@ -18,7 +18,9 @@ package com.kronotop.transaction;
 
 import com.apple.foundationdb.*;
 import com.apple.foundationdb.async.AsyncIterable;
+import com.apple.foundationdb.async.AsyncUtil;
 import com.apple.foundationdb.directory.DirectorySubspace;
+import com.apple.foundationdb.subspace.Subspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.Context;
 
@@ -27,36 +29,70 @@ import java.util.concurrent.Executor;
 import java.util.function.Function;
 
 public class BranchTransaction implements Transaction {
+    public static final long LATEST_VERSION = -1;
+    private static final byte HISTORY_PREFIX = 0x58;
+    private final Subspace history;
     private final DirectorySubspace subspace;
     private final Transaction tr;
+    private final long version;
     private final static long ALIVE = 1;
     private final static long DEAD = 0;
     private final static byte[] NULL_BYTES = new byte[]{};
 
     private long nextSequence;
 
-    public BranchTransaction(DirectorySubspace subspace, Transaction tr) {
-        this.subspace = subspace;
+    BranchTransaction(DirectorySubspace subspace, Transaction tr, long version) {
         this.tr = tr;
+        this.subspace = subspace;
+        this.history = subspace.subspace(Tuple.from(HISTORY_PREFIX));
+        this.version = version;
+    }
+
+    public BranchTransaction(Context context, DirectorySubspace subspace, long version) {
+        Transaction tr = context.getTransactionManager().create();
+        this(subspace, tr, version);
     }
 
     public BranchTransaction(Context context, DirectorySubspace subspace) {
         Transaction tr = context.getTransactionManager().create();
-        this(subspace, tr);
+        this(subspace, tr, LATEST_VERSION);
+    }
+
+    private boolean isLatestVersion() {
+        return version == LATEST_VERSION;
     }
 
     private long getNextSequence() {
         return ++nextSequence;
     }
 
+    private byte[] packKey(byte[] key) {
+        return subspace.pack(key);
+    }
+
+    private byte[] unpackKey(byte[] packedKey) {
+        return subspace.unpack(packedKey).getBytes(0);
+    }
+
     private byte[] packMvccKey(byte[] key, long aliveness) {
         long version = VersionClock.next();
         long suffix = (getNextSequence() << 1) | aliveness;
-        return subspace.pack(Tuple.from(key, version, suffix));
+        return history.pack(Tuple.from(key, version, suffix));
     }
 
     static boolean isAlive(Tuple mvccKey) {
         return (mvccKey.getLong(2) & 1) == ALIVE;
+    }
+
+    // Entries of the key with a version up to the given one sort before this bound. Newer entries sort after it.
+    static byte[] visibleEnd(Subspace history, byte[] key, long version) {
+        return history.range(Tuple.from(key, version)).end;
+    }
+
+    private void checkWritable() {
+        if (!isLatestVersion()) {
+            throw new IllegalStateException("Cannot write to a transaction opened at version '" + version + "'");
+        }
     }
 
     @Override
@@ -81,19 +117,26 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public void set(byte[] key, byte[] value) {
+        checkWritable();
+        tr.set(packKey(key), value);
         tr.set(packMvccKey(key, ALIVE), value);
     }
 
     @Override
     public void clear(byte[] key) {
+        checkWritable();
+        tr.clear(packKey(key));
         tr.set(packMvccKey(key, DEAD), NULL_BYTES);
     }
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
+        checkWritable();
         for (KeyValue entry : getRange(beginKey, endKey, ROW_LIMIT_UNLIMITED, true)) {
-            clear(entry.getKey());
+            tr.set(packMvccKey(entry.getKey(), DEAD), NULL_BYTES);
         }
+        // Must run after the loop. The loop reads the keys that this call removes.
+        tr.clear(packKey(beginKey), packKey(endKey));
     }
 
     @Override
@@ -198,13 +241,18 @@ public class BranchTransaction implements Transaction {
 
     @Override
     public CompletableFuture<byte[]> get(byte[] key) {
-        Range range = subspace.range(Tuple.from((Object) key));
-        return tr.getRange(range, 1, true).asList().thenApply(entries -> {
+        if (isLatestVersion()) {
+            return tr.get(packKey(key));
+        }
+
+        byte[] begin = history.range(Tuple.from((Object) key)).begin;
+        byte[] end = visibleEnd(history, key, version);
+        return tr.getRange(begin, end, 1, true).asList().thenApply(entries -> {
             if (entries.isEmpty()) {
                 return null;
             }
             KeyValue entry = entries.getFirst();
-            return isAlive(subspace.unpack(entry.getKey())) ? entry.getValue() : null;
+            return isAlive(history.unpack(entry.getKey())) ? entry.getValue() : null;
         });
     }
 
@@ -251,7 +299,14 @@ public class BranchTransaction implements Transaction {
         if (limit < 0) {
             throw new IllegalArgumentException("Limit cannot be negative");
         }
-        return new BranchRange(subspace, tr, begin, end, limit, reverse);
+
+        if (isLatestVersion()) {
+            AsyncIterable<KeyValue> entries = tr.getRange(packKey(begin), packKey(end), limit, reverse);
+            return AsyncUtil.mapIterable(entries,
+                    entry -> new KeyValue(unpackKey(entry.getKey()), entry.getValue())
+            );
+        }
+        return new BranchRange(history, tr, version, begin, end, limit, reverse);
     }
 
     @Override
