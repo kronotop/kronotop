@@ -88,7 +88,8 @@ final class BranchRange implements AsyncIterable<KeyValue> {
         private CompletableFuture<Boolean> nextFuture;
 
         private CompletableFuture<Boolean> readBlock() {
-            return tr.getRange(blockBegin, blockEnd, BLOCK_SIZE, reverse).asList().thenApply(this::processBlock);
+            return BranchRangeCache.getRange(tr, blockBegin, blockEnd, BLOCK_SIZE, reverse, version)
+                    .thenApply(this::processBlock);
         }
 
         // Returns true if another block must be read to find a live entry.
