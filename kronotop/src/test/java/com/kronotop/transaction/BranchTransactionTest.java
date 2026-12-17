@@ -16,9 +16,11 @@
 
 package com.kronotop.transaction;
 
+import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Range;
 import com.apple.foundationdb.ReadTransaction;
+import com.apple.foundationdb.StreamingMode;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.BaseStandaloneInstanceTest;
@@ -35,9 +37,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BranchTransactionTest extends BaseStandaloneInstanceTest {
     private static final byte[] KEY = bytes("key");
@@ -279,13 +283,114 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
     }
 
     @Test
-    void shouldRejectWatchAndSizeEstimateAtVersion() {
-        // Behavior: In a transaction opened at a version, watching a key and estimating the size of a range both throw
-        // UnsupportedOperationException.
+    void shouldRejectUnsupportedReadsAtVersion() {
+        // Behavior: In a transaction opened at a version, watching a key, estimating the size of a range, reading split
+        // points, reading blob granule ranges and reading a mapped range all throw UnsupportedOperationException.
+        KeySelector begin = KeySelector.firstGreaterOrEqual(bytes("a"));
+        KeySelector end = KeySelector.firstGreaterOrEqual(bytes("b"));
         try (Transaction tr = new BranchTransaction(context, subspace, VersionClock.next())) {
             assertThrows(UnsupportedOperationException.class, () -> tr.watch(KEY));
             assertThrows(UnsupportedOperationException.class,
                     () -> tr.getEstimatedRangeSizeBytes(bytes("a"), bytes("b")));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.getRangeSplitPoints(bytes("a"), bytes("b"), 1_000));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.getBlobGranuleRanges(bytes("a"), bytes("b"), 10));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.getMappedRange(begin, end, bytes("mapper"), 10, false, StreamingMode.ITERATOR));
+        }
+    }
+
+    @Test
+    void shouldGetRangeSplitPoints() {
+        // Behavior: Reading the split points of the range from a to z returns a as the first key and z as the last key.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            List<byte[]> keys = tr.getRangeSplitPoints(bytes("a"), bytes("z"), 1_000_000).join().getKeys();
+
+            assertArrayEquals(bytes("a"), keys.getFirst());
+            assertArrayEquals(bytes("z"), keys.getLast());
+        }
+    }
+
+    @TestLatestAndHistory
+    void shouldResolveKeySelectors(long version) {
+        // Behavior: Keys a, b, c and d are set, then b is cleared. Key selectors skip b in both the latest read and the
+        // history read. A selector that moves before a resolves to the empty key. A selector that moves after d
+        // resolves to 0xFF.
+        try (Transaction tr = createTransaction()) {
+            Transaction writer = writer(tr);
+            for (String key : List.of("a", "b", "c", "d")) {
+                writer.set(bytes(key), bytes("value"));
+            }
+            writer.clear(bytes("b"));
+
+            Transaction reader = reader(tr, version);
+            assertArrayEquals(bytes("c"), reader.getKey(KeySelector.firstGreaterOrEqual(bytes("b"))).join());
+            assertArrayEquals(bytes("c"), reader.getKey(KeySelector.firstGreaterOrEqual(bytes("c"))).join());
+            assertArrayEquals(bytes("d"), reader.getKey(KeySelector.firstGreaterThan(bytes("c"))).join());
+            assertArrayEquals(bytes("a"), reader.getKey(KeySelector.lastLessThan(bytes("c"))).join());
+            assertArrayEquals(bytes("c"), reader.getKey(KeySelector.lastLessOrEqual(bytes("c"))).join());
+            assertArrayEquals(bytes("d"), reader.getKey(KeySelector.firstGreaterOrEqual(bytes("a")).add(2)).join());
+            assertArrayEquals(bytes("a"), reader.getKey(KeySelector.lastLessOrEqual(bytes("d")).add(-2)).join());
+            assertArrayEquals(new byte[]{}, reader.getKey(KeySelector.lastLessThan(bytes("a"))).join());
+            assertArrayEquals(new byte[]{(byte) 0xFF}, reader.getKey(KeySelector.firstGreaterThan(bytes("d"))).join());
+        }
+    }
+
+    @TestLatestAndHistory
+    void shouldGetRangeWithKeySelectors(long version) {
+        // Behavior: Keys a, b, c and d are set. The latest read and the history read return the same keys for each pair
+        // of selectors, and apply the limit and the reverse order. A begin selector that moves before a starts from a.
+        // An end selector that moves after d includes d.
+        try (Transaction tr = createTransaction()) {
+            Transaction writer = writer(tr);
+            for (String key : List.of("a", "b", "c", "d")) {
+                writer.set(bytes(key), bytes("value"));
+            }
+
+            Transaction reader = reader(tr, version);
+            assertEntries(reader.getRange(KeySelector.firstGreaterThan(bytes("a")),
+                    KeySelector.firstGreaterThan(bytes("c"))).asList().join(), "b=value", "c=value");
+            assertEntries(reader.getRange(KeySelector.lastLessThan(bytes("c")),
+                    KeySelector.lastLessOrEqual(bytes("d"))).asList().join(), "b=value", "c=value");
+            assertEntries(reader.getRange(KeySelector.lastLessThan(bytes("a")),
+                            KeySelector.firstGreaterThan(bytes("d")).add(1)).asList().join(),
+                    "a=value", "b=value", "c=value", "d=value");
+            assertEntries(reader.getRange(KeySelector.lastLessThan(bytes("b")),
+                    KeySelector.firstGreaterOrEqual(bytes("d")), 2, true).asList().join(), "c=value", "b=value");
+        }
+    }
+
+    @TestLatestAndHistory
+    void shouldReadFromSnapshot(long version) {
+        // Behavior: Keys a and b are set. A snapshot of the latest read and a snapshot of the history read both return
+        // the value of a, and return a and b for the range.
+        try (Transaction tr = createTransaction()) {
+            Transaction writer = writer(tr);
+            writer.set(bytes("a"), bytes("value-a"));
+            writer.set(bytes("b"), bytes("value-b"));
+
+            ReadTransaction snapshot = reader(tr, version).snapshot();
+            assertTrue(snapshot.isSnapshot());
+            assertArrayEquals(bytes("value-a"), snapshot.get(bytes("a")).join());
+            assertEntries(snapshot.getRange(bytes("a"), bytes("c")).asList().join(), "a=value-a", "b=value-b");
+        }
+    }
+
+    @Test
+    void shouldNotConflictWhenKeyIsReadFromSnapshot() {
+        // Behavior: A transaction reads a key from its snapshot. Another transaction changes that key and commits. The
+        // first transaction then writes a different key and commits without a conflict.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertNull(tr.snapshot().get(KEY).join());
+
+            try (Transaction other = new BranchTransaction(context, subspace)) {
+                other.set(KEY, bytes("value"));
+                other.commit().join();
+            }
+
+            tr.set(bytes("another-key"), bytes("value"));
+            assertDoesNotThrow(() -> tr.commit().join());
         }
     }
 
