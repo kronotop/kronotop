@@ -59,6 +59,17 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         return HistoryKey.pack(historyPrefix, key, version, suffix);
     }
 
+    private byte[] packWriteKey(byte[] key) {
+        byte[] packedKey = packKey(key);
+        // Concurrent writes to the same key must conflict. Otherwise, the transaction with the lower history version
+        // can commit last, and history reads return a stale value.
+        //
+        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before this call, because
+        // FoundationDB then takes the read version at commit.
+        tr.addReadConflictKey(packedKey);
+        return packedKey;
+    }
+
     // FoundationDB reads the offset from the last 4 bytes of the key.
     private static byte[] appendOffset(byte[] packedKey, int offset) {
         return ByteBuffer.allocate(packedKey.length + Integer.BYTES)
@@ -121,21 +132,14 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     @Override
     public void set(byte[] key, byte[] value) {
         checkWritable();
-        byte[] packedKey = packKey(key);
-        // Concurrent sets of the same key must conflict. Otherwise, the transaction with the lower history version can
-        // commit last, and history reads return a stale value.
-        //
-        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before this call, because
-        // FoundationDB then takes the read version at commit.
-        tr.addReadConflictKey(packedKey);
-        tr.set(packedKey, value);
+        tr.set(packWriteKey(key), value);
         tr.set(packMvccKey(key, HistoryKey.ALIVE), value);
     }
 
     @Override
     public void clear(byte[] key) {
         checkWritable();
-        tr.clear(packKey(key));
+        tr.clear(packWriteKey(key));
         tr.set(packMvccKey(key, HistoryKey.DEAD), NULL_BYTES);
     }
 
@@ -166,7 +170,13 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
             setVersionstampedKey(key, param);
             return;
         }
-        // The history does not support the other mutation types yet. A read at a version does not see them.
+        if (optype == MutationType.SET_VERSIONSTAMPED_VALUE) {
+            tr.mutate(optype, packWriteKey(key), param);
+            tr.mutate(optype, packMvccKey(key, HistoryKey.ALIVE), param);
+            return;
+        }
+        // The history does not store the other mutation types, because FoundationDB computes their results after the
+        // commit. A read at a version does not see them.
         tr.mutate(optype, packKey(key), param);
     }
 
