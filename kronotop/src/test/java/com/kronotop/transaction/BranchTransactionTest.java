@@ -16,7 +16,9 @@
 
 package com.kronotop.transaction;
 
+import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Range;
+import com.apple.foundationdb.ReadTransaction;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.kronotop.BaseStandaloneInstanceTest;
@@ -24,8 +26,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -189,6 +193,170 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         try (Transaction tr = new BranchTransaction(context, subspace)) {
             assertThrows(IllegalArgumentException.class, () -> tr.clear(null, bytes("b")));
             assertThrows(IllegalArgumentException.class, () -> tr.clear(bytes("a"), null));
+        }
+    }
+
+    private static void assertEntries(List<KeyValue> entries, String... expected) {
+        List<String> actual = entries.stream()
+                .map(entry -> new String(entry.getKey(), StandardCharsets.UTF_8) + "="
+                        + new String(entry.getValue(), StandardCharsets.UTF_8))
+                .toList();
+        assertEquals(List.of(expected), actual);
+    }
+
+    @Test
+    void shouldGetLatestValuesInRange() {
+        // Behavior: Keys a, b and c are set, and a is set twice. Reading the range from a to c returns a with its
+        // second value, then b. c is left out because the end of the range is exclusive.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("first"));
+            tr.set(bytes("a"), bytes("second"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.set(bytes("c"), bytes("value-c"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("c")).asList().join(), "a=second", "b=value-b");
+        }
+    }
+
+    @Test
+    void shouldSkipClearedKeysInRange() {
+        // Behavior: Keys a, b and c are set, then b is cleared. Reading the range returns only a and c.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.set(bytes("c"), bytes("value-c"));
+            tr.clear(bytes("b"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("d")).asList().join(), "a=value-a", "c=value-c");
+        }
+    }
+
+    @Test
+    void shouldReturnEmptyRangeWhenAllKeysAreCleared() {
+        // Behavior: Keys a and b are set and then cleared. Reading the range returns nothing.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.clear(bytes("a"));
+            tr.clear(bytes("b"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("c")).asList().join());
+        }
+    }
+
+    @Test
+    void shouldGetRangeWhenKeyHasMoreVersionsThanBlock() {
+        // Behavior: Key b is set more times than one block can hold, and a and c are set once. Reading the range
+        // returns a, b and c once each, and b has its last value.
+        int versions = BranchRange.BLOCK_SIZE * 2;
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            for (int i = 1; i <= versions; i++) {
+                tr.set(bytes("b"), bytes("value-" + i));
+            }
+            tr.set(bytes("c"), bytes("value-c"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("d")).asList().join(),
+                    "a=value-a", "b=value-" + versions, "c=value-c");
+        }
+    }
+
+    @Test
+    void shouldGetKeyAfterClearedKeysLongerThanBlock() {
+        // Behavior: More cleared keys than one block can hold come before a key that still has a value. Reading the
+        // range returns only that key.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            for (int i = 0; i <= BranchRange.BLOCK_SIZE; i++) {
+                tr.clear(bytes(String.format("a%05d", i)));
+            }
+            tr.set(bytes("b"), bytes("value-b"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("c")).asList().join(), "b=value-b");
+        }
+    }
+
+    @Test
+    void shouldGetRangeInReverse() {
+        // Behavior: Keys a, b, c and d are set, a is set twice and b is cleared. Reading the range from a to d in
+        // reverse returns c, then a with its second value. d is left out because the end of the range is exclusive.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("first"));
+            tr.set(bytes("a"), bytes("second"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.set(bytes("c"), bytes("value-c"));
+            tr.set(bytes("d"), bytes("value-d"));
+            tr.clear(bytes("b"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("d"), ReadTransaction.ROW_LIMIT_UNLIMITED, true).asList().join(),
+                    "c=value-c", "a=second");
+        }
+    }
+
+    @Test
+    void shouldApplyLimitToLiveKeys() {
+        // Behavior: Keys a, b, c and d are set, then b and c are cleared. Reading the range with limit 2 returns a
+        // and d in both directions, because cleared keys do not count. With limit 1, a forward read returns a and a
+        // reverse read returns d.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            tr.set(bytes("b"), bytes("value-b"));
+            tr.set(bytes("c"), bytes("value-c"));
+            tr.set(bytes("d"), bytes("value-d"));
+            tr.clear(bytes("b"));
+            tr.clear(bytes("c"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("e"), 2, false).asList().join(), "a=value-a", "d=value-d");
+            assertEntries(tr.getRange(bytes("a"), bytes("e"), 2, true).asList().join(), "d=value-d", "a=value-a");
+            assertEntries(tr.getRange(bytes("a"), bytes("e"), 1, false).asList().join(), "a=value-a");
+            assertEntries(tr.getRange(bytes("a"), bytes("e"), 1, true).asList().join(), "d=value-d");
+        }
+    }
+
+    @Test
+    void shouldGetReverseRangeWhenKeyHasMoreVersionsThanBlock() {
+        // Behavior: Key b is set more times than one block can hold, and a and c are set once. Reading the range in
+        // reverse returns c, b and a once each, and b has its last value.
+        int versions = BranchRange.BLOCK_SIZE * 2;
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value-a"));
+            for (int i = 1; i <= versions; i++) {
+                tr.set(bytes("b"), bytes("value-" + i));
+            }
+            tr.set(bytes("c"), bytes("value-c"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("d"), ReadTransaction.ROW_LIMIT_UNLIMITED, true).asList().join(),
+                    "c=value-c", "b=value-" + versions, "a=value-a");
+        }
+    }
+
+    @Test
+    void shouldClearRangeLongerThanBlock() {
+        // Behavior: More keys than one block can hold are set, then the range that holds them is cleared. Reading
+        // the range returns nothing.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            for (int i = 0; i <= BranchRange.BLOCK_SIZE; i++) {
+                tr.set(bytes(String.format("a%05d", i)), bytes("value"));
+            }
+            tr.clear(bytes("a"), bytes("b"));
+
+            assertEntries(tr.getRange(bytes("a"), bytes("b")).asList().join());
+        }
+    }
+
+    @Test
+    void shouldRejectNegativeLimitInGetRange() {
+        // Behavior: Reading a range with a negative limit throws IllegalArgumentException.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertThrows(IllegalArgumentException.class, () -> tr.getRange(bytes("a"), bytes("b"), -1, false));
+        }
+    }
+
+    @Test
+    void shouldRejectNullBoundsInGetRange() {
+        // Behavior: Reading a range with a null begin or end key throws IllegalArgumentException.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertThrows(IllegalArgumentException.class, () -> tr.getRange((byte[]) null, bytes("b")));
+            assertThrows(IllegalArgumentException.class, () -> tr.getRange(bytes("a"), (byte[]) null));
         }
     }
 }
