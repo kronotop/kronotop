@@ -18,16 +18,20 @@ package com.kronotop.transaction;
 
 import com.apple.foundationdb.*;
 import com.apple.foundationdb.directory.DirectorySubspace;
-import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.Context;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 public class BranchTransaction extends BranchReadTransaction<Transaction> implements Transaction {
     public static final long LATEST_VERSION = -1;
-    private final static long DEAD = 0;
     private final static byte[] NULL_BYTES = new byte[]{};
+
+    // FoundationDB writes a 10-byte versionstamp. The user version of a tuple versionstamp is not part of it.
+    private final static int VERSIONSTAMP_LENGTH = 10;
 
     private long nextSequence;
 
@@ -52,7 +56,35 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     private byte[] packMvccKey(byte[] key, long aliveness) {
         long version = VersionClock.next();
         long suffix = (getNextSequence() << 1) | aliveness;
-        return history.pack(Tuple.from(key, version, suffix));
+        return HistoryKey.pack(historyPrefix, key, version, suffix);
+    }
+
+    // FoundationDB reads the offset from the last 4 bytes of the key.
+    private static byte[] appendOffset(byte[] packedKey, int offset) {
+        return ByteBuffer.allocate(packedKey.length + Integer.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN)
+                .put(packedKey)
+                .putInt(offset)
+                .array();
+    }
+
+    private void setVersionstampedKey(byte[] keyWithOffset, byte[] value) {
+        int keyLength = keyWithOffset.length - Integer.BYTES;
+        if (keyLength < VERSIONSTAMP_LENGTH) {
+            throw new IllegalArgumentException("Key is too short for a versionstamp");
+        }
+        // FoundationDB cannot detect a wrong offset here, because after packing the offset can still point into the
+        // prefix or the version.
+        int offset = ByteBuffer.wrap(keyWithOffset).order(ByteOrder.LITTLE_ENDIAN).getInt(keyLength);
+        if (offset < 0 || offset > keyLength - VERSIONSTAMP_LENGTH) {
+            throw new IllegalArgumentException("Invalid versionstamp offset: '" + offset + "'");
+        }
+
+        byte[] key = Arrays.copyOf(keyWithOffset, keyLength);
+        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY,
+                appendOffset(packKey(key), latestPrefix.length + offset), value);
+        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY,
+                appendOffset(packMvccKey(key, HistoryKey.ALIVE), historyPrefix.length + offset), value);
     }
 
     private void checkWritable() {
@@ -90,21 +122,21 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     public void set(byte[] key, byte[] value) {
         checkWritable();
         tr.set(packKey(key), value);
-        tr.set(packMvccKey(key, ALIVE), value);
+        tr.set(packMvccKey(key, HistoryKey.ALIVE), value);
     }
 
     @Override
     public void clear(byte[] key) {
         checkWritable();
         tr.clear(packKey(key));
-        tr.set(packMvccKey(key, DEAD), NULL_BYTES);
+        tr.set(packMvccKey(key, HistoryKey.DEAD), NULL_BYTES);
     }
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
         checkWritable();
         for (KeyValue entry : getRange(beginKey, endKey, ROW_LIMIT_UNLIMITED, true)) {
-            tr.set(packMvccKey(entry.getKey(), DEAD), NULL_BYTES);
+            tr.set(packMvccKey(entry.getKey(), HistoryKey.DEAD), NULL_BYTES);
         }
         // Must run after the loop. The loop reads the keys that this call removes.
         tr.clear(packKey(beginKey), packKey(endKey));
@@ -123,6 +155,11 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     @Override
     public void mutate(MutationType optype, byte[] key, byte[] param) {
         checkWritable();
+        if (optype == MutationType.SET_VERSIONSTAMPED_KEY) {
+            setVersionstampedKey(key, param);
+            return;
+        }
+        // The history does not support the other mutation types yet. A read at a version does not see them.
         tr.mutate(optype, packKey(key), param);
     }
 
