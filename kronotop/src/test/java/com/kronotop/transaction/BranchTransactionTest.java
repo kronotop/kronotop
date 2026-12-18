@@ -16,7 +16,6 @@
 
 package com.kronotop.transaction;
 
-import com.apple.foundationdb.FDBException;
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.MutationType;
@@ -30,10 +29,8 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.BaseStandaloneInstanceTest;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.annotation.ElementType;
@@ -45,14 +42,10 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,9 +56,6 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     // 10 empty bytes for the versionstamp and a 4-byte offset of zero.
     private static final byte[] INCOMPLETE_VERSIONSTAMP_VALUE = new byte[14];
-
-    // The FoundationDB error code for a conflict.
-    private static final int NOT_COMMITTED = 1020;
 
     // Every history entry is visible at this version.
     private static final long NEWEST_HISTORY_VERSION = Long.MAX_VALUE;
@@ -122,28 +112,65 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldGetValueAfterSet(long version) {
-        // Behavior: A key is set and then read before commit. The latest read and the history read both return
-        // the value.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: A key is set and committed. In a new transaction, the latest read and the history read both
+        // return the value.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(KEY, bytes("value"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("value"), reader.get(KEY).join());
         }
     }
 
     @TestLatestAndHistory
     void shouldGetLatestValueWhenKeyIsSetTwice(long version) {
-        // Behavior: The same key is set twice in one transaction. The latest read and the history read both
-        // return the second value.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: The same key is set twice in one transaction, which then commits. In a new transaction, the
+        // latest read and the history read both return the second value.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(KEY, bytes("first"));
             writer.set(KEY, bytes("second"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("second"), reader.get(KEY).join());
+        }
+    }
+
+    @Test
+    void shouldReadOwnWritesFromLatestBeforeCommit() {
+        // Behavior: One transaction sets keys a and b, clears b and does not commit. In the same transaction,
+        // reading a returns its value, reading b returns null, and a range read from a to z returns only a.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("1"));
+            tr.set(bytes("b"), bytes("2"));
+            tr.clear(bytes("b"));
+
+            assertArrayEquals(bytes("1"), tr.get(bytes("a")).join());
+            assertNull(tr.get(bytes("b")).join());
+            assertEntries(tr.getRange(bytes("a"), bytes("z")).asList().join(), "a=1");
+        }
+    }
+
+    @Test
+    void shouldReadOwnWritesAtCommittedVersion() {
+        // Behavior: One transaction sets keys a and b, clears b and commits. A new transaction opened at that commit
+        // version gets the value of a and null for b, and a range read from a to z returns only a.
+        long version;
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
+            writer.set(bytes("a"), bytes("1"));
+            writer.set(bytes("b"), bytes("2"));
+            writer.clear(bytes("b"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
+            assertArrayEquals(bytes("1"), reader.get(bytes("a")).join());
+            assertNull(reader.get(bytes("b")).join());
+            assertEntries(reader.getRange(bytes("a"), bytes("z")).asList().join(), "a=1");
         }
     }
 
@@ -158,29 +185,31 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldReturnNullAfterClear(long version) {
-        // Behavior: A key is set and then cleared in the same transaction. The latest read and the history read
-        // both return null.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: A key is set and then cleared in the same transaction, which then commits. In a new
+        // transaction, the latest read and the history read both return null.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(KEY, bytes("value"));
             writer.clear(KEY);
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertNull(reader.get(KEY).join());
         }
     }
 
     @TestLatestAndHistory
     void shouldGetNewValueWhenClearedKeyIsSetAgain(long version) {
-        // Behavior: A key is set, cleared and set again in the same transaction. The latest read and the history
-        // read both return the last value.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: A key is set, cleared and set again in the same transaction, which then commits. In a new
+        // transaction, the latest read and the history read both return the last value.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(KEY, bytes("old"));
             writer.clear(KEY);
             writer.set(KEY, bytes("new"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("new"), reader.get(KEY).join());
         }
     }
@@ -213,17 +242,18 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldClearKeysInRange(long version) {
-        // Behavior: Keys a, b and c are set, then the range from a to c is cleared in the same transaction.
-        // The latest read and the history read both return null for a and b. c keeps its value because the end
-        // of the range is exclusive.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b and c are set, then the range from a to c is cleared in the same transaction, which
+        // then commits. In a new transaction, the latest read and the history read both return null for a and b. c
+        // keeps its value because the end of the range is exclusive.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("value-b"));
             writer.set(bytes("c"), bytes("value-c"));
             writer.clear(bytes("a"), bytes("c"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertNull(reader.get(bytes("a")).join());
             assertNull(reader.get(bytes("b")).join());
             assertArrayEquals(bytes("value-c"), reader.get(bytes("c")).join());
@@ -233,17 +263,18 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
     @SuppressWarnings("deprecation")
     @TestLatestAndHistory
     void shouldClearKeysWithPrefix(long version) {
-        // Behavior: Two keys start with "user:" and one key starts with "order:". After the "user:" prefix is
-        // cleared, the latest read and the history read both return null for the user keys. The order key keeps
-        // its value.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Two keys start with "user:" and one key starts with "order:". The "user:" prefix is cleared in
+        // the same transaction, which then commits. In a new transaction, the latest read and the history read both
+        // return null for the user keys. The order key keeps its value.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("user:1"), bytes("first"));
             writer.set(bytes("user:2"), bytes("second"));
             writer.set(bytes("order:1"), bytes("order"));
             writer.clearRangeStartsWith(bytes("user:"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertNull(reader.get(bytes("user:1")).join());
             assertNull(reader.get(bytes("user:2")).join());
             assertArrayEquals(bytes("order"), reader.get(bytes("order:1")).join());
@@ -300,7 +331,7 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
     void shouldRejectWritesAtVersion() {
         // Behavior: A transaction opened at a version is read-only. Setting a key, clearing a key, clearing a range and
         // mutating a key all throw IllegalStateException.
-        try (Transaction tr = new BranchTransaction(context, subspace, VersionClock.next())) {
+        try (Transaction tr = new BranchTransaction(context, subspace, NEWEST_HISTORY_VERSION)) {
             assertThrows(IllegalStateException.class, () -> tr.mutate(MutationType.ADD, KEY, new byte[]{1}));
             assertThrows(IllegalStateException.class, () -> tr.set(KEY, bytes("value")));
             assertThrows(IllegalStateException.class, () -> tr.clear(KEY));
@@ -314,7 +345,7 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         // points, reading blob granule ranges and reading a mapped range all throw UnsupportedOperationException.
         KeySelector begin = KeySelector.firstGreaterOrEqual(bytes("a"));
         KeySelector end = KeySelector.firstGreaterOrEqual(bytes("b"));
-        try (Transaction tr = new BranchTransaction(context, subspace, VersionClock.next())) {
+        try (Transaction tr = new BranchTransaction(context, subspace, NEWEST_HISTORY_VERSION)) {
             assertThrows(UnsupportedOperationException.class, () -> tr.watch(KEY));
             assertThrows(UnsupportedOperationException.class,
                     () -> tr.getEstimatedRangeSizeBytes(bytes("a"), bytes("b")));
@@ -340,17 +371,18 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldResolveKeySelectors(long version) {
-        // Behavior: Keys a, b, c and d are set, then b is cleared. Key selectors skip b in both the latest read and the
-        // history read. A selector that moves before a resolves to the empty key. A selector that moves after d
-        // resolves to 0xFF.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b, c and d are set, then b is cleared and the transaction commits. In a new transaction,
+        // key selectors skip b in both the latest read and the history read. A selector that moves before a resolves
+        // to the empty key. A selector that moves after d resolves to 0xFF.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             for (String key : List.of("a", "b", "c", "d")) {
                 writer.set(bytes(key), bytes("value"));
             }
             writer.clear(bytes("b"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("c"), reader.getKey(KeySelector.firstGreaterOrEqual(bytes("b"))).join());
             assertArrayEquals(bytes("c"), reader.getKey(KeySelector.firstGreaterOrEqual(bytes("c"))).join());
             assertArrayEquals(bytes("d"), reader.getKey(KeySelector.firstGreaterThan(bytes("c"))).join());
@@ -365,16 +397,17 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldGetRangeWithKeySelectors(long version) {
-        // Behavior: Keys a, b, c and d are set. The latest read and the history read return the same keys for each pair
-        // of selectors, and apply the limit and the reverse order. A begin selector that moves before a starts from a.
-        // An end selector that moves after d includes d.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b, c and d are set and committed. In a new transaction, the latest read and the history
+        // read return the same keys for each pair of selectors, and apply the limit and the reverse order. A begin
+        // selector that moves before a starts from a. An end selector that moves after d includes d.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             for (String key : List.of("a", "b", "c", "d")) {
                 writer.set(bytes(key), bytes("value"));
             }
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertEntries(reader.getRange(KeySelector.firstGreaterThan(bytes("a")),
                     KeySelector.firstGreaterThan(bytes("c"))).asList().join(), "b=value", "c=value");
             assertEntries(reader.getRange(KeySelector.lastLessThan(bytes("c")),
@@ -387,16 +420,73 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         }
     }
 
+    @Test
+    void shouldResolveKeySelectorPastLastKeyBeforeCommit() {
+        // Behavior: One transaction sets keys a and b and does not commit. In the same transaction, a selector that
+        // moves after b resolves to 0xFF.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value"));
+            tr.set(bytes("b"), bytes("value"));
+
+            assertArrayEquals(new byte[]{(byte) 0xFF}, tr.getKey(KeySelector.firstGreaterThan(bytes("b"))).join());
+        }
+    }
+
+    @Test
+    void shouldResolveSnapshotKeySelectorPastLastKeyBeforeCommit() {
+        // Behavior: One transaction sets keys a and b and does not commit. A snapshot of the same transaction
+        // resolves a selector that moves after b to 0xFF.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value"));
+            tr.set(bytes("b"), bytes("value"));
+
+            assertArrayEquals(new byte[]{(byte) 0xFF},
+                    tr.snapshot().getKey(KeySelector.firstGreaterThan(bytes("b"))).join());
+        }
+    }
+
+    @Test
+    void shouldGetRangeWithKeySelectorPastLastKeyBeforeCommit() {
+        // Behavior: One transaction sets keys a, b, c and d and does not commit. In the same transaction, a range
+        // read returns all four keys when its begin selector moves before a and its end selector moves after d.
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            for (String key : List.of("a", "b", "c", "d")) {
+                tr.set(bytes(key), bytes("value"));
+            }
+
+            assertEntries(tr.getRange(KeySelector.lastLessThan(bytes("a")),
+                            KeySelector.firstGreaterThan(bytes("d")).add(1)).asList().join(),
+                    "a=value", "b=value", "c=value", "d=value");
+        }
+    }
+
+    @Test
+    void shouldResolveKeySelectorPastLastKeyAfterSettingNewSmallerKey() {
+        // Behavior: Key b is set and committed. A new transaction sets key a, which was never set before, and does
+        // not commit. In the same transaction, a selector that moves after b resolves to 0xFF.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
+            writer.set(bytes("b"), bytes("value"));
+            writer.commit().join();
+        }
+
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            tr.set(bytes("a"), bytes("value"));
+
+            assertArrayEquals(new byte[]{(byte) 0xFF}, tr.getKey(KeySelector.firstGreaterThan(bytes("b"))).join());
+        }
+    }
+
     @TestLatestAndHistory
     void shouldReadFromSnapshot(long version) {
-        // Behavior: Keys a and b are set. A snapshot of the latest read and a snapshot of the history read both return
-        // the value of a, and a range read from a to c returns a and b.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a and b are set and committed. In a new transaction, a snapshot of the latest read and a
+        // snapshot of the history read both return the value of a, and a range read from a to c returns a and b.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("value-b"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             ReadTransaction snapshot = reader.snapshot();
             assertTrue(snapshot.isSnapshot());
             assertArrayEquals(bytes("value-a"), snapshot.get(bytes("a")).join());
@@ -423,35 +513,37 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldGetKeyAfterClearedKeysLongerThanBlock() {
-        // Behavior: More cleared keys than one block can hold come before a key that still has a value. Reading the
-        // range from the history returns only that key.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: More cleared keys than one block can hold come before a key that still has a value, and the
+        // transaction commits. In a new transaction, reading the range from the history returns only that key.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             for (int i = 0; i <= BranchRange.BLOCK_SIZE; i++) {
                 writer.clear(bytes(String.format("a%05d", i)));
             }
             writer.set(bytes("b"), bytes("value-b"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, NEWEST_HISTORY_VERSION);
+        try (Transaction reader = new BranchTransaction(context, subspace, NEWEST_HISTORY_VERSION)) {
             assertEntries(reader.getRange(bytes("a"), bytes("c")).asList().join(), "b=value-b");
         }
     }
 
     @TestLatestAndHistory
     void shouldGetRangeInReverse(long version) {
-        // Behavior: Keys a, b, c and d are set, a is set twice and b is cleared. For the range from a to d in
-        // reverse, the latest read and the history read both return c, then a with its second value. d is left out
-        // because the end of the range is exclusive.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b, c and d are set, a is set twice, b is cleared and the transaction commits. In a new
+        // transaction, for the range from a to d in reverse, the latest read and the history read both return c,
+        // then a with its second value. d is left out because the end of the range is exclusive.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("first"));
             writer.set(bytes("a"), bytes("second"));
             writer.set(bytes("b"), bytes("value-b"));
             writer.set(bytes("c"), bytes("value-c"));
             writer.set(bytes("d"), bytes("value-d"));
             writer.clear(bytes("b"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertEntries(reader.getRange(bytes("a"), bytes("d"), ReadTransaction.ROW_LIMIT_UNLIMITED, true).asList().join(),
                     "c=value-c", "a=second");
         }
@@ -459,19 +551,21 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldApplyLimitToLiveKeys(long version) {
-        // Behavior: Keys a, b, c and d are set, then b and c are cleared. Reading the range with limit 2 returns a
-        // and d in both directions, because cleared keys do not count. With limit 1, a forward read returns a and a
-        // reverse read returns d. The latest read and the history read give the same results.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b, c and d are set, then b and c are cleared and the transaction commits. In a new
+        // transaction, reading the range with limit 2 returns a and d in both directions, because cleared keys do
+        // not count. With limit 1, a forward read returns a and a reverse read returns d. The latest read and the
+        // history read give the same results.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("value-b"));
             writer.set(bytes("c"), bytes("value-c"));
             writer.set(bytes("d"), bytes("value-d"));
             writer.clear(bytes("b"));
             writer.clear(bytes("c"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertEntries(reader.getRange(bytes("a"), bytes("e"), 2, false).asList().join(), "a=value-a", "d=value-d");
             assertEntries(reader.getRange(bytes("a"), bytes("e"), 2, true).asList().join(), "d=value-d", "a=value-a");
             assertEntries(reader.getRange(bytes("a"), bytes("e"), 1, false).asList().join(), "a=value-a");
@@ -481,50 +575,40 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldClearRangeLongerThanBlock() {
-        // Behavior: More keys than one block can hold are set, then the range that holds them is cleared. Reading
-        // the range from the history returns nothing.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: More keys than one block can hold are set, then the range that holds them is cleared and the
+        // transaction commits. In a new transaction, reading the range from the history returns nothing.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             for (int i = 0; i <= BranchRange.BLOCK_SIZE; i++) {
                 writer.set(bytes(String.format("a%05d", i)), bytes("value"));
             }
             writer.clear(bytes("a"), bytes("b"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, NEWEST_HISTORY_VERSION);
+        try (Transaction reader = new BranchTransaction(context, subspace, NEWEST_HISTORY_VERSION)) {
             assertEntries(reader.getRange(bytes("a"), bytes("b")).asList().join());
         }
     }
 
     @Test
-    void shouldUseOneVersionForAllWrites() {
-        // Behavior: A transaction sets a, a version is taken, then the same transaction sets b. Both writes have the
-        // version of the first one, so a range read at the taken version returns a and b in both directions.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
-            writer.set(bytes("a"), bytes("value-a"));
-            long version = VersionClock.next();
-            writer.set(bytes("b"), bytes("value-b"));
-
-            Transaction reader = new BranchTransaction(subspace, tr, version);
-            assertEntriesInBothDirections(reader, "a=value-a", "b=value-b");
-        }
-    }
-
-    @Test
     void shouldGetOldValueWhenKeyIsUpdatedAfterVersion() {
-        // Behavior: Keys a, b and c are set, a version is taken, then another writer updates b. Reading b at that
-        // version returns its old value. A range read at that version returns a, b with its old value, and c in both
-        // directions.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b and c are set and committed, and the commit version is taken. Another transaction then
+        // updates b and commits. Reading b at the taken version returns its old value. A range read at that version
+        // returns a, b with its old value, and c in both directions.
+        long version;
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("old"));
             writer.set(bytes("c"), bytes("value-c"));
-            long version = VersionClock.next();
-            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction laterWriter = new BranchTransaction(context, subspace)) {
             laterWriter.set(bytes("b"), bytes("new"));
+            laterWriter.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("old"), reader.get(bytes("b")).join());
             assertEntriesInBothDirections(reader, "a=value-a", "b=old", "c=value-c");
         }
@@ -532,18 +616,23 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldGetValueWhenKeyIsClearedAfterVersion() {
-        // Behavior: Keys a, b and c are set, a version is taken, then another writer clears b. Reading b at that
-        // version still returns its value. A range read at that version returns all three keys in both directions.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a, b and c are set and committed, and the commit version is taken. Another transaction then
+        // clears b and commits. Reading b at the taken version still returns its value. A range read at that version
+        // returns all three keys in both directions.
+        long version;
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("b"), bytes("value-b"));
             writer.set(bytes("c"), bytes("value-c"));
-            long version = VersionClock.next();
-            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction laterWriter = new BranchTransaction(context, subspace)) {
             laterWriter.clear(bytes("b"));
+            laterWriter.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("value-b"), reader.get(bytes("b")).join());
             assertEntriesInBothDirections(reader, "a=value-a", "b=value-b", "c=value-c");
         }
@@ -551,17 +640,22 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotReturnKeyCreatedAfterVersion() {
-        // Behavior: Keys a and c are set, a version is taken, then another writer sets b for the first time. Reading b
-        // at that version returns null. A range read at that version returns only a and c in both directions.
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        // Behavior: Keys a and c are set and committed, and the commit version is taken. Another transaction then
+        // sets b for the first time and commits. Reading b at the taken version returns null. A range read at that
+        // version returns only a and c in both directions.
+        long version;
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("c"), bytes("value-c"));
-            long version = VersionClock.next();
-            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction laterWriter = new BranchTransaction(context, subspace)) {
             laterWriter.set(bytes("b"), bytes("value-b"));
+            laterWriter.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertNull(reader.get(bytes("b")).join());
             assertEntriesInBothDirections(reader, "a=value-a", "c=value-c");
         }
@@ -569,25 +663,30 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldGetOldValueWhenNewerVersionsAreLongerThanBlock() {
-        // Behavior: Key b is set more times than one block can hold, a version is taken, then another writer sets b
-        // more times than two blocks can hold. Keys a and c are set once before the version. A range read at that
-        // version returns a, b with its last value before the version, and c in both directions.
+        // Behavior: Key b is set more times than one block can hold, keys a and c are set once, the transaction
+        // commits and its commit version is taken. Another transaction then sets b more times than two blocks can
+        // hold and commits. A range read at the taken version returns a, b with its last value at that version, and
+        // c in both directions.
         int oldVersions = BranchRange.BLOCK_SIZE + 1;
         int newVersions = BranchRange.BLOCK_SIZE * 2 + 1;
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        long version;
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(bytes("a"), bytes("value-a"));
             writer.set(bytes("c"), bytes("value-c"));
             for (int i = 1; i <= oldVersions; i++) {
                 writer.set(bytes("b"), bytes("old-" + i));
             }
-            long version = VersionClock.next();
-            Transaction laterWriter = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction laterWriter = new BranchTransaction(context, subspace)) {
             for (int i = 1; i <= newVersions; i++) {
                 laterWriter.set(bytes("b"), bytes("new-" + i));
             }
+            laterWriter.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertEntriesInBothDirections(reader, "a=value-a", "b=old-" + oldVersions, "c=value-c");
         }
     }
@@ -626,9 +725,12 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotReturnVersionstampedKeyCreatedAfterVersion() {
-        // Behavior: A version is taken, then a key with a versionstamp is written and committed. Reading the key at
-        // that version returns null, and a range read over the "user" prefix is empty.
-        long version = VersionClock.next();
+        // Behavior: A read version is taken, then a key with a versionstamp is written and committed. Reading the key
+        // at that version returns null, and a range read over the "user" prefix is empty.
+        long version;
+        try (Transaction tr = createTransaction()) {
+            version = tr.getReadVersion().join();
+        }
         byte[] key = commitVersionstampedKey();
 
         try (Transaction tr = createTransaction()) {
@@ -640,15 +742,17 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldReturnNullAfterClearingVersionstampedKey(long version) {
-        // Behavior: A key with a versionstamp is written and committed, then another transaction clears it. The latest
-        // read and the history read both return null for the key, and a range read over the "user" prefix is empty.
+        // Behavior: A key with a versionstamp is written and committed, then another transaction clears it and
+        // commits. In a new transaction, the latest read and the history read both return null for the key, and a
+        // range read over the "user" prefix is empty.
         byte[] key = commitVersionstampedKey();
 
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.clear(key);
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertNull(reader.get(key).join());
             assertEquals(List.of(), reader.getRange(Range.startsWith(USER_PREFIX)).asList().join());
         }
@@ -691,13 +795,14 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldReturnOldValueBeforeVersionstampedValue() {
-        // Behavior: A key is set and committed, then a version is taken. Another transaction replaces the value with a
-        // versionstamp and commits. Reading the key at the earlier version returns the old value.
+        // Behavior: A key is set and committed, and the commit version is taken. Another transaction replaces the value
+        // with a versionstamp and commits. Reading the key at the taken version returns the old value.
+        long version;
         try (Transaction tr = new BranchTransaction(context, subspace)) {
             tr.set(KEY, bytes("old"));
             tr.commit().join();
+            version = tr.getCommittedVersion();
         }
-        long version = VersionClock.next();
         try (Transaction tr = new BranchTransaction(context, subspace)) {
             tr.mutate(MutationType.SET_VERSIONSTAMPED_VALUE, KEY, INCOMPLETE_VERSIONSTAMP_VALUE);
             tr.commit().join();
@@ -708,51 +813,40 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         }
     }
 
-    private static Stream<Named<Consumer<Transaction>>> writesToKey() {
-        return Stream.of(
-                Named.of("set", tr -> tr.set(KEY, bytes("value"))),
-                Named.of("clear", tr -> tr.clear(KEY)),
-                Named.of("versionstamped value", tr ->
-                        tr.mutate(MutationType.SET_VERSIONSTAMPED_VALUE, KEY, INCOMPLETE_VERSIONSTAMP_VALUE))
-        );
-    }
+    @TestLatestAndHistory
+    void shouldFollowCommitOrderOfConcurrentWrites(long version) {
+        // Behavior: Two transactions set the same key without reading it. The first one writes first but commits
+        // last. In a new transaction, the latest read and the history read both return the value of the last commit.
+        try (Transaction first = new BranchTransaction(context, subspace);
+             Transaction second = new BranchTransaction(context, subspace)) {
+            first.set(KEY, bytes("first"));
+            second.set(KEY, bytes("second"));
+            second.commit().join();
+            first.commit().join();
+        }
 
-    @ParameterizedTest
-    @MethodSource("writesToKey")
-    void shouldConflictWhenKeyIsWrittenConcurrently(Consumer<Transaction> write) {
-        // Behavior: A transaction takes its read version. Without reading the key, it sets the key, clears it, or
-        // writes a versionstamp as its value. Another transaction then sets the same key and commits first. The commit
-        // of the first transaction fails with a conflict.
-        try (Transaction tr = new BranchTransaction(context, subspace)) {
-            tr.getReadVersion().join();
-            write.accept(tr);
-
-            try (Transaction other = new BranchTransaction(context, subspace)) {
-                other.set(KEY, bytes("other"));
-                other.commit().join();
-            }
-
-            CompletionException exception = assertThrows(CompletionException.class, () -> tr.commit().join());
-            FDBException cause = assertInstanceOf(FDBException.class, exception.getCause());
-            assertEquals(NOT_COMMITTED, cause.getCode());
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
+            assertArrayEquals(bytes("first"), reader.get(KEY).join());
         }
     }
 
     @TestLatestAndHistory
     void shouldSeparateKeysWithZeroByte(long version) {
         // Behavior: One key is "a" and another key is "a", a zero byte and "b". The two keys are set twice, one after
-        // the other. The latest read and the history read return the second value of each key. A range read returns
-        // the shorter key first, and the longer key first in reverse.
+        // the other, and the transaction commits. In a new transaction, the latest read and the history read return
+        // the second value of each key. A range read returns the shorter key first, and the longer key first in
+        // reverse.
         byte[] shorter = Tuple.from("a").pack();
         byte[] longer = Tuple.from("a\0b").pack();
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             for (String value : List.of("first", "second")) {
                 writer.set(shorter, bytes(value + "-shorter"));
                 writer.set(longer, bytes(value + "-longer"));
             }
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             assertArrayEquals(bytes("second-shorter"), reader.get(shorter).join());
             assertArrayEquals(bytes("second-longer"), reader.get(longer).join());
 
@@ -769,15 +863,16 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
 
     @TestLatestAndHistory
     void shouldStartAfterPrefix(long version) {
-        // Behavior: One key starts with the "user" prefix. The prefix itself is not a key. A range that starts after
-        // the prefix returns the key, and reading the prefix returns null. The latest read and the history read give
-        // the same results.
+        // Behavior: One key starts with the "user" prefix and is committed. The prefix itself is not a key. In a new
+        // transaction, a range that starts after the prefix returns the key, and reading the prefix returns null. The
+        // latest read and the history read give the same results.
         byte[] key = Tuple.from("user", "name").pack();
-        try (Transaction tr = createTransaction()) {
-            Transaction writer = new BranchTransaction(subspace, tr, BranchTransaction.LATEST_VERSION);
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
             writer.set(key, bytes("value"));
+            writer.commit().join();
+        }
 
-            Transaction reader = new BranchTransaction(subspace, tr, version);
+        try (Transaction reader = new BranchTransaction(context, subspace, version)) {
             KeySelector begin = KeySelector.firstGreaterThan(USER_PREFIX);
             KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(USER_PREFIX));
             assertEquals(List.of(new KeyValue(key, bytes("value"))), reader.getRange(begin, end).asList().join());
