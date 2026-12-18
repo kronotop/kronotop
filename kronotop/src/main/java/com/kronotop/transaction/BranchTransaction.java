@@ -51,6 +51,7 @@ import java.util.function.Function;
  *   <li>{@code watch}, {@code getMappedRange}, {@code getEstimatedRangeSizeBytes}, {@code getRangeSplitPoints}
  *   and {@code getBlobGranuleRanges} throw {@code UnsupportedOperationException}.</li>
  *   <li>Range reads ignore the {@code StreamingMode}.</li>
+ *   <li>Reads are snapshot reads and add no read conflict ranges. {@code isSnapshot} returns {@code true}.</li>
  * </ul>
  */
 public class BranchTransaction extends BranchReadTransaction<Transaction> implements Transaction {
