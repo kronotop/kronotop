@@ -94,6 +94,11 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
                 read.apply(KeySelector.firstGreaterOrEqual(beginKey), KeySelector.firstGreaterOrEqual(endKey))));
     }
 
+    // History entries at or below the version never change, so a read conflict range on them has nothing to detect.
+    private ReadTransaction historySnapshot() {
+        return tr.snapshot();
+    }
+
     // The offset of both selectors must be 1.
     private AsyncIterable<KeyValue> readRange(KeySelector begin, KeySelector end, int limit, boolean reverse, StreamingMode mode) {
         if (limit < 0) {
@@ -106,12 +111,12 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
                     entry -> new KeyValue(unpackKey(entry.getKey()), entry.getValue())
             );
         }
-        return new BranchRange(historyPrefix, tr, version, begin, end, limit, reverse);
+        return new BranchRange(historyPrefix, historySnapshot(), version, begin, end, limit, reverse);
     }
 
     @Override
     public boolean isSnapshot() {
-        return tr.isSnapshot();
+        return !isLatestVersion() || tr.isSnapshot();
     }
 
     @Override
@@ -126,12 +131,12 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
 
     @Override
     public boolean addReadConflictRangeIfNotSnapshot(byte[] keyBegin, byte[] keyEnd) {
-        return tr.addReadConflictRangeIfNotSnapshot(packKey(keyBegin), packKey(keyEnd));
+        return isLatestVersion() && tr.addReadConflictRangeIfNotSnapshot(packKey(keyBegin), packKey(keyEnd));
     }
 
     @Override
     public boolean addReadConflictKeyIfNotSnapshot(byte[] key) {
-        return tr.addReadConflictKeyIfNotSnapshot(packKey(key));
+        return isLatestVersion() && tr.addReadConflictKeyIfNotSnapshot(packKey(key));
     }
 
     @Override
@@ -142,7 +147,7 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
 
         byte[] begin = ByteArrayUtil.join(historyPrefix, key);
         byte[] end = HistoryKey.visibleEnd(historyPrefix, key, version);
-        return tr.getRange(begin, end, 1, true).asList().thenApply(entries -> {
+        return historySnapshot().getRange(begin, end, 1, true).asList().thenApply(entries -> {
             if (entries.isEmpty()) {
                 return null;
             }

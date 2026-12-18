@@ -46,6 +46,7 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -517,6 +518,41 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
             }
 
             tr.set(bytes("another-key"), bytes("value"));
+            assertDoesNotThrow(() -> tr.commit().join());
+        }
+    }
+
+    @Test
+    void shouldReportSnapshotAtVersion() {
+        // Behavior: In a transaction opened at a version, isSnapshot returns true, and adding a read conflict key or a
+        // read conflict range returns false. In a transaction at the latest version, isSnapshot returns false.
+        try (Transaction tr = new BranchTransaction(context, subspace, currentVersion())) {
+            assertTrue(tr.isSnapshot());
+            assertFalse(tr.addReadConflictKeyIfNotSnapshot(KEY));
+            assertFalse(tr.addReadConflictRangeIfNotSnapshot(bytes("a"), bytes("z")));
+        }
+
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertFalse(tr.isSnapshot());
+        }
+    }
+
+    @Test
+    void shouldNotConflictWhenRangeIsReadAtVersion() {
+        // Behavior: A transaction opened at a version reads the range from a to z, which is empty. Another transaction
+        // sets b inside that range and commits. The first transaction then writes a key outside the branch and commits
+        // without a conflict.
+        long version = currentVersion();
+        try (Transaction tr = createTransaction()) {
+            Transaction reader = new BranchTransaction(subspace, tr, version);
+            assertEntries(reader.getRange(bytes("a"), bytes("z")).asList().join());
+
+            try (Transaction other = new BranchTransaction(context, subspace)) {
+                other.set(bytes("b"), bytes("value"));
+                other.commit().join();
+            }
+
+            tr.set(subspace.pack(Tuple.from("outside")), bytes("value"));
             assertDoesNotThrow(() -> tr.commit().join());
         }
     }
