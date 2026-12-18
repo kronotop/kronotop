@@ -26,17 +26,38 @@ import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
+/**
+ * Wraps a FoundationDB transaction and keeps two things in the given subspace: the latest value of each key and
+ * a history of its writes. A transaction opened at a version reads the history as of that version.
+ *
+ * <p>A transaction at the latest version differs from a plain FoundationDB transaction:
+ * <ul>
+ *   <li>The history stores {@code set}, {@code clear}, {@code SET_VERSIONSTAMPED_KEY} and
+ *   {@code SET_VERSIONSTAMPED_VALUE}. Other mutation types change the latest value only, so a transaction opened
+ *   at a version does not see them.</li>
+ *   <li>A range clear reads the range first and writes one history entry per key it removes. Its cost grows with
+ *   the number of keys, and the read adds a conflict range on it.</li>
+ *   <li>Keys must be packed tuples, and keys of the same kind must have the same number of elements. Otherwise
+ *   the history entries of two keys can mix, and a read at a version returns wrong results.</li>
+ *   <li>{@code getMappedRange} runs the mapper on the stored keys, which start with the subspace prefix. It
+ *   returns the mapped entries as FoundationDB stores them.</li>
+ *   <li>History entries are written in the same transaction, so it reaches the FoundationDB size limit
+ *   sooner.</li>
+ * </ul>
+ *
+ * <p>A transaction opened at a version is read-only:
+ * <ul>
+ *   <li>Writes throw {@code IllegalStateException}.</li>
+ *   <li>{@code watch}, {@code getMappedRange}, {@code getEstimatedRangeSizeBytes}, {@code getRangeSplitPoints}
+ *   and {@code getBlobGranuleRanges} throw {@code UnsupportedOperationException}.</li>
+ *   <li>Range reads ignore the {@code StreamingMode}.</li>
+ * </ul>
+ */
 public class BranchTransaction extends BranchReadTransaction<Transaction> implements Transaction {
     public static final long LATEST_VERSION = -1;
     private final static byte[] NULL_BYTES = new byte[]{};
 
-    // FoundationDB writes a 10-byte versionstamp. The user version of a tuple versionstamp is not part of it.
-    private final static int VERSIONSTAMP_LENGTH = 10;
-
     private long nextSequence;
-
-    // The history version of all writes in this transaction. It is 0 until the first write.
-    private long writeVersion;
 
     BranchTransaction(DirectorySubspace subspace, Transaction tr, long version) {
         super(subspace, tr, version);
@@ -56,31 +77,6 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         return ++nextSequence;
     }
 
-    private long getWriteVersion() {
-        // Do not take the version in the constructor. Another transaction could then commit the same key with a higher
-        // version before this one reads and overwrites it, and history reads would return the older value.
-        if (writeVersion == 0) {
-            writeVersion = VersionClock.next();
-        }
-        return writeVersion;
-    }
-
-    private byte[] packMvccKey(byte[] key, long aliveness) {
-        long suffix = (getNextSequence() << 1) | aliveness;
-        return HistoryKey.pack(historyPrefix, key, getWriteVersion(), suffix);
-    }
-
-    private byte[] packWriteKey(byte[] key) {
-        byte[] packedKey = packKey(key);
-        // Concurrent writes to the same key must conflict. Otherwise, the transaction with the lower history version
-        // can commit last, and history reads return a stale value.
-        //
-        // IMPORTANT NOTE: This can still happen if the transaction has not read anything before its first write, because
-        // FoundationDB then takes the read version after the history version.
-        tr.addReadConflictKey(packedKey);
-        return packedKey;
-    }
-
     // FoundationDB reads the offset from the last 4 bytes of the key.
     private static byte[] appendOffset(byte[] packedKey, int offset) {
         return ByteBuffer.allocate(packedKey.length + Integer.BYTES)
@@ -90,23 +86,30 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
                 .array();
     }
 
+    // FoundationDB writes the versionstamp at the given offset of the user key. An offset equal to the key length puts
+    // the versionstamp into the stamp of the history key.
+    private void writeHistory(byte[] key, int stampOffset, long flags, byte[] value) {
+        long suffix = (getNextSequence() << 2) | flags;
+        byte[] historyKey = HistoryKey.pack(historyPrefix, key, stampOffset, suffix);
+        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, appendOffset(historyKey, historyPrefix.length + stampOffset), value);
+    }
+
     private void setVersionstampedKey(byte[] keyWithOffset, byte[] value) {
         int keyLength = keyWithOffset.length - Integer.BYTES;
-        if (keyLength < VERSIONSTAMP_LENGTH) {
+        if (keyLength < HistoryKey.VERSIONSTAMP_LENGTH) {
             throw new IllegalArgumentException("Key is too short for a versionstamp");
         }
         // FoundationDB cannot detect a wrong offset here, because after packing the offset can still point into the
-        // prefix or the version.
+        // prefix or the stamp.
         int offset = ByteBuffer.wrap(keyWithOffset).order(ByteOrder.LITTLE_ENDIAN).getInt(keyLength);
-        if (offset < 0 || offset > keyLength - VERSIONSTAMP_LENGTH) {
+        if (offset < 0 || offset > keyLength - HistoryKey.VERSIONSTAMP_LENGTH) {
             throw new IllegalArgumentException("Invalid versionstamp offset: '" + offset + "'");
         }
 
         byte[] key = Arrays.copyOf(keyWithOffset, keyLength);
         tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY,
                 appendOffset(packKey(key), latestPrefix.length + offset), value);
-        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY,
-                appendOffset(packMvccKey(key, HistoryKey.ALIVE), historyPrefix.length + offset), value);
+        writeHistory(key, offset, HistoryKey.ALIVE, value);
     }
 
     private void checkWritable() {
@@ -143,22 +146,22 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     @Override
     public void set(byte[] key, byte[] value) {
         checkWritable();
-        tr.set(packWriteKey(key), value);
-        tr.set(packMvccKey(key, HistoryKey.ALIVE), value);
+        tr.set(packKey(key), value);
+        writeHistory(key, key.length, HistoryKey.ALIVE, value);
     }
 
     @Override
     public void clear(byte[] key) {
         checkWritable();
-        tr.clear(packWriteKey(key));
-        tr.set(packMvccKey(key, HistoryKey.DEAD), NULL_BYTES);
+        tr.clear(packKey(key));
+        writeHistory(key, key.length, HistoryKey.DEAD, NULL_BYTES);
     }
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
         checkWritable();
         for (KeyValue entry : getRange(beginKey, endKey, ROW_LIMIT_UNLIMITED, true)) {
-            tr.set(packMvccKey(entry.getKey(), HistoryKey.DEAD), NULL_BYTES);
+            writeHistory(entry.getKey(), entry.getKey().length, HistoryKey.DEAD, NULL_BYTES);
         }
         // Must run after the loop. The loop reads the keys that this call removes.
         tr.clear(packKey(beginKey), packKey(endKey));
@@ -182,8 +185,8 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
             return;
         }
         if (optype == MutationType.SET_VERSIONSTAMPED_VALUE) {
-            tr.mutate(optype, packWriteKey(key), param);
-            tr.mutate(optype, packMvccKey(key, HistoryKey.ALIVE), param);
+            tr.mutate(optype, packKey(key), param);
+            writeHistory(key, key.length, HistoryKey.ALIVE | HistoryKey.STAMPED_VALUE, param);
             return;
         }
         // The history does not store the other mutation types, because FoundationDB computes their results after the
@@ -213,7 +216,7 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
 
     @Override
     public CompletableFuture<Transaction> onError(Throwable e) {
-        // The retry needs a new history version, so it gets a new instance.
+        // FoundationDB returns a new transaction object for the retry, so the retry gets a new instance.
         return tr.onError(e).thenApply(retry -> new BranchTransaction(subspace, retry, version));
     }
 

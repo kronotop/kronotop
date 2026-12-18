@@ -75,9 +75,12 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         branch = createOrOpenSubspaceUnderCluster("benchmark-branch");
         writeKeys(versions);
 
-        // Nothing is written during the reads, so the blocks of a new version are safe to cache.
-        BranchRangeCache.setMinVersionAgeMs(0);
-        long hotVersion = VersionClock.next();
+        // All keys are committed at or before this read version, so reads at it see every key and the cache keeps their
+        // blocks.
+        long hotVersion;
+        try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            hotVersion = tr.getReadVersion().join();
+        }
 
         long[] plainLatencies = new long[ROUNDS];
         long[] latestLatencies = new long[ROUNDS];

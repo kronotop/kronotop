@@ -75,7 +75,7 @@ final class BranchRange implements AsyncIterable<KeyValue> {
         return HistoryKey.visibleEnd(prefix, key, version);
     }
 
-    // A block can hold entries of keys outside the range, because the version bytes are part of the sort order.
+    // A block can hold entries of keys outside the range, because the stamp bytes are part of the sort order.
     private boolean isInRange(byte[] key) {
         int toBegin = ByteArrayUtil.compareUnsigned(key, beginKey);
         if (toBegin < 0 || (toBegin == 0 && beginExclusive)) {
@@ -151,8 +151,14 @@ final class BranchRange implements AsyncIterable<KeyValue> {
                 if (!resolved && isVisible(historyKey)) {
                     resolved = true;
                     if (historyKey.isAlive()) {
-                        addLiveEntry(key, entry.getValue());
+                        addLiveEntry(key, historyKey.value(entry.getValue()));
                     }
+                }
+                // An entry with a versionstamp in its key is the oldest entry of that key, so no older entry is left to
+                // check. If it is invisible and the key stays unresolved, the next block can read it again, because it
+                // sorts before the visible end of the key at every version.
+                if (historyKey.isStampedKey()) {
+                    resolved = true;
                 }
             }
             if (!exhausted) {
@@ -179,7 +185,7 @@ final class BranchRange implements AsyncIterable<KeyValue> {
                 }
                 visible = isVisible(historyKey);
                 if (visible) {
-                    value = entry.getValue();
+                    value = historyKey.value(entry.getValue());
                     alive = historyKey.isAlive();
                 }
             }

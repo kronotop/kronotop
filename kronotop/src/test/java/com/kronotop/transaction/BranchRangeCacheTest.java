@@ -21,11 +21,9 @@ import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.BaseStandaloneInstanceTest;
-import com.kronotop.volume.HybridLogicalClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,12 +32,10 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
     private static final byte[] VALUE = new byte[]{1};
 
     private DirectorySubspace subspace;
-    private long oldVersion;
 
     @BeforeEach
     void setUpRange() {
         subspace = createOrOpenSubspaceUnderCluster("branch-range-cache-test");
-        oldVersion = HybridLogicalClock.fromPhysicalTime(System.currentTimeMillis() - Duration.ofMinutes(2).toMillis());
     }
 
     private void set(Transaction tr, String key) {
@@ -56,23 +52,24 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldReturnCachedBlockForOldVersion() {
-        // Behavior: A range that holds key a is read at a two-minute-old version, then key b is written to the range.
-        // The same read at the same version comes from the cache and returns only a.
+        // Behavior: A range that holds key a is read at the read version of the transaction, then key b is written to
+        // the range. The same read at the same version comes from the cache and returns only a.
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            long version = tr.getReadVersion().join();
             set(tr, "a");
-            assertEquals(List.of("a"), readKeys(tr, false, oldVersion));
+            assertEquals(List.of("a"), readKeys(tr, false, version));
 
             set(tr, "b");
-            assertEquals(List.of("a"), readKeys(tr, false, oldVersion));
+            assertEquals(List.of("a"), readKeys(tr, false, version));
         }
     }
 
     @Test
     void shouldNotCacheBlockForRecentVersion() {
-        // Behavior: A range that holds key a is read at a version taken just now, then key b is written to the range.
-        // The same read at the same version goes to FoundationDB and returns a and b.
-        long recentVersion = VersionClock.next();
+        // Behavior: A range that holds key a is read at a version after the read version of the transaction, then key
+        // b is written to the range. The same read at the same version goes to FoundationDB and returns a and b.
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            long recentVersion = tr.getReadVersion().join() + 1;
             set(tr, "a");
             assertEquals(List.of("a"), readKeys(tr, false, recentVersion));
 
@@ -83,27 +80,29 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotShareBlockBetweenVersions() {
-        // Behavior: A range that holds key a is read at an old version, then key b is written to the range. Reading the
-        // range at another old version does not use the cached block and returns a and b.
+        // Behavior: A range that holds key a is read at the read version of the transaction, then key b is written to
+        // the range. Reading the range at an older version does not use the cached block and returns a and b.
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            long version = tr.getReadVersion().join();
             set(tr, "a");
-            assertEquals(List.of("a"), readKeys(tr, false, oldVersion));
+            assertEquals(List.of("a"), readKeys(tr, false, version));
 
             set(tr, "b");
-            assertEquals(List.of("a", "b"), readKeys(tr, false, oldVersion + 1));
+            assertEquals(List.of("a", "b"), readKeys(tr, false, version - 1));
         }
     }
 
     @Test
     void shouldNotShareBlockBetweenDirections() {
-        // Behavior: A range that holds keys a and b is read at an old version, first forward and then in reverse. The
-        // forward read returns a, b and the reverse read returns b, a.
+        // Behavior: A range that holds keys a and b is read at the read version of the transaction, first forward and
+        // then in reverse. The forward read returns a, b and the reverse read returns b, a.
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            long version = tr.getReadVersion().join();
             set(tr, "a");
             set(tr, "b");
 
-            assertEquals(List.of("a", "b"), readKeys(tr, false, oldVersion));
-            assertEquals(List.of("b", "a"), readKeys(tr, true, oldVersion));
+            assertEquals(List.of("a", "b"), readKeys(tr, false, version));
+            assertEquals(List.of("b", "a"), readKeys(tr, true, version));
         }
     }
 }
