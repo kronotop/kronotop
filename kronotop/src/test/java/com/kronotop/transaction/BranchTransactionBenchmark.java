@@ -87,8 +87,8 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         long[] coldLatencies = new long[ROUNDS];
         long[] hotLatencies = new long[ROUNDS];
         for (int i = -WARMUP_ROUNDS; i < ROUNDS; i++) {
-            // Blocks are cached per version, so a new version in each round always misses the cache.
-            long coldVersion = hotVersion + WARMUP_ROUNDS + i + 1;
+            // Blocks are cached per version, so a new commit version in each round always misses the cache.
+            long coldVersion = commitMarker();
             long plainLatency = measure(tr -> tr.getRange(plainKey(0), plainKey(KEYS)));
             long latestLatency = measure(tr -> branchRange(tr, BranchTransaction.LATEST_VERSION));
             long coldLatency = measure(tr -> branchRange(tr, coldVersion));
@@ -106,6 +106,15 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         print("latest", latestLatencies);
         print("history cold", coldLatencies);
         print("history hot", hotLatencies);
+    }
+
+    // Commits a write outside the ranges that the benchmark reads, and returns its commit version.
+    private long commitMarker() {
+        try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            tr.set(plain.pack(Tuple.from("marker")), VALUE);
+            tr.commit().join();
+            return tr.getCommittedVersion();
+        }
     }
 
     private AsyncIterable<KeyValue> branchRange(Transaction tr, long version) {

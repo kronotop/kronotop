@@ -42,6 +42,15 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
         tr.set(subspace.pack(Tuple.from(key)), VALUE);
     }
 
+    // Commits a write outside the range that the tests read, and returns its commit version.
+    private long commitOutsideRange() {
+        try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            set(tr, "z");
+            tr.commit().join();
+            return tr.getCommittedVersion();
+        }
+    }
+
     private List<String> readKeys(Transaction tr, boolean reverse, long version) {
         KeySelector begin = KeySelector.firstGreaterOrEqual(subspace.pack(Tuple.from("a")));
         KeySelector end = KeySelector.firstGreaterOrEqual(subspace.pack(Tuple.from("z")));
@@ -66,10 +75,12 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotCacheBlockForRecentVersion() {
-        // Behavior: A range that holds key a is read at a version after the read version of the transaction, then key
-        // b is written to the range. The same read at the same version goes to FoundationDB and returns a and b.
+        // Behavior: A transaction takes its read version, then another transaction commits. The first transaction
+        // reads a range that holds key a at that commit version, which is after its read version, and then writes key
+        // b to the range. The same read at the same version goes to FoundationDB and returns a and b.
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
-            long recentVersion = tr.getReadVersion().join() + 1;
+            tr.getReadVersion().join();
+            long recentVersion = commitOutsideRange();
             set(tr, "a");
             assertEquals(List.of("a"), readKeys(tr, false, recentVersion));
 
@@ -80,15 +91,17 @@ class BranchRangeCacheTest extends BaseStandaloneInstanceTest {
 
     @Test
     void shouldNotShareBlockBetweenVersions() {
-        // Behavior: A range that holds key a is read at the read version of the transaction, then key b is written to
-        // the range. Reading the range at an older version does not use the cached block and returns a and b.
+        // Behavior: Two transactions commit one after the other. A range that holds key a is read at the second commit
+        // version, then key b is written to the range. Reading the range at the first commit version does not use the
+        // cached block and returns a and b.
+        long olderVersion = commitOutsideRange();
+        long version = commitOutsideRange();
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
-            long version = tr.getReadVersion().join();
             set(tr, "a");
             assertEquals(List.of("a"), readKeys(tr, false, version));
 
             set(tr, "b");
-            assertEquals(List.of("a", "b"), readKeys(tr, false, version - 1));
+            assertEquals(List.of("a", "b"), readKeys(tr, false, olderVersion));
         }
     }
 
