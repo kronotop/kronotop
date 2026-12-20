@@ -23,12 +23,17 @@ import com.apple.foundationdb.async.AsyncIterator;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.BaseStandaloneInstanceTest;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.IntUnaryOperator;
+import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -37,11 +42,19 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     private static final int KEYS_PER_TRANSACTION = 2_000;
     private static final int KEYS_TO_READ = 10_000;
     private static final int WARMUP_ROUNDS = 50;
-    private static final int ROUNDS = 200;
+    private static final int ROUNDS = 2_000;
     private static final byte[] VALUE = new byte[32];
 
     private DirectorySubspace plain;
     private DirectorySubspace branch;
+    private DirectorySubspace parent;
+
+    @BeforeEach
+    void openSubspaces() {
+        plain = createOrOpenSubspaceUnderCluster("benchmark-plain");
+        branch = createOrOpenSubspaceUnderCluster("benchmark-branch");
+        parent = createOrOpenSubspaceUnderCluster("benchmark-parent");
+    }
 
     private static byte[] key(int i) {
         return String.format("key-%08d", i).getBytes(StandardCharsets.UTF_8);
@@ -69,43 +82,92 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         compareGetRange("moderate garbage", i -> i % 20 == 19 ? 0 : i % 5 == 0 ? 2 : 1);
     }
 
+    @Test
+    void shouldCompareGetRangeLatencyWithAncestor() {
+        // Behavior: An ancestor holds 120,000 keys. A branch opened with that ancestor sets 12,000 of them again and
+        // clears another 12,000. A plain subspace holds the 108,000 keys that the branch still sees. The benchmark
+        // reads the first 10,000 of them with a plain read, a read through the ancestor with a cold cache and a read
+        // through the ancestor with a hot cache, and prints the latencies.
+        writeKeys(tr -> new BranchTransaction(parent, tr, BranchTransaction.LATEST_VERSION),
+                (tr, parentTr, i) -> parentTr.set(key(i), VALUE));
+        long hotVersion = currentVersion();
+        writeKeys(tr -> ancestorTransaction(tr, hotVersion), (tr, branchTr, i) -> {
+            if (i % 10 == 5) {
+                branchTr.clear(key(i));
+                return;
+            }
+            tr.set(plainKey(i), VALUE);
+            if (i % 10 == 0) {
+                branchTr.set(key(i), VALUE);
+            }
+        });
+
+        compare("ancestor", coldVersion -> List.of(
+                plainRead(),
+                new Read("ancestor cold", tr -> ancestorTransaction(tr, coldVersion).getRange(key(0), key(KEYS))),
+                new Read("ancestor hot", tr -> ancestorTransaction(tr, hotVersion).getRange(key(0), key(KEYS)))));
+    }
+
     // versions returns the number of versions of a live key, or 0 for a cleared key.
     private void compareGetRange(String scenario, IntUnaryOperator versions) throws InterruptedException {
-        plain = createOrOpenSubspaceUnderCluster("benchmark-plain");
-        branch = createOrOpenSubspaceUnderCluster("benchmark-branch");
-        writeKeys(versions);
+        writeKeys(tr -> new BranchTransaction(branch, tr, BranchTransaction.LATEST_VERSION), (tr, branchTr, i) -> {
+            int versionCount = versions.applyAsInt(i);
+            if (versionCount == 0) {
+                branchTr.set(key(i), VALUE);
+                branchTr.clear(key(i));
+                return;
+            }
+            tr.set(plainKey(i), VALUE);
+            for (int version = 0; version < versionCount; version++) {
+                branchTr.set(key(i), VALUE);
+            }
+        });
+        long hotVersion = currentVersion();
 
-        // All keys are committed at or before this read version, so reads at it see every key and the cache keeps their
-        // blocks.
-        long hotVersion;
+        compare(scenario, coldVersion -> List.of(
+                plainRead(),
+                new Read("latest", tr -> branchRange(tr, BranchTransaction.LATEST_VERSION)),
+                new Read("history cold", tr -> branchRange(tr, coldVersion)),
+                new Read("history hot", tr -> branchRange(tr, hotVersion))));
+    }
+
+    // Returns a read version. All keys are committed at or before it, so reads at it see every key and the cache keeps
+    // their blocks.
+    private long currentVersion() {
         try (Transaction tr = context.getFoundationDB().createTransaction()) {
-            hotVersion = tr.getReadVersion().join();
+            return tr.getReadVersion().join();
         }
+    }
 
-        long[] plainLatencies = new long[ROUNDS];
-        long[] latestLatencies = new long[ROUNDS];
-        long[] coldLatencies = new long[ROUNDS];
-        long[] hotLatencies = new long[ROUNDS];
-        for (int i = -WARMUP_ROUNDS; i < ROUNDS; i++) {
+    // Measures the reads in every round and prints their latencies. readsOf returns the reads of one round for the
+    // cold version of that round. The order of the reads shifts by one in each round, so every read runs first
+    // equally often.
+    private void compare(String scenario, LongFunction<List<Read>> readsOf) {
+        Map<String, long[]> latencies = new LinkedHashMap<>();
+        for (int round = -WARMUP_ROUNDS; round < ROUNDS; round++) {
             // Blocks are cached per version, so a new commit version in each round always misses the cache.
-            long coldVersion = commitMarker();
-            long plainLatency = measure(tr -> tr.getRange(plainKey(0), plainKey(KEYS)));
-            long latestLatency = measure(tr -> branchRange(tr, BranchTransaction.LATEST_VERSION));
-            long coldLatency = measure(tr -> branchRange(tr, coldVersion));
-            long hotLatency = measure(tr -> branchRange(tr, hotVersion));
-            if (i >= 0) {
-                plainLatencies[i] = plainLatency;
-                latestLatencies[i] = latestLatency;
-                coldLatencies[i] = coldLatency;
-                hotLatencies[i] = hotLatency;
+            List<Read> reads = readsOf.apply(commitMarker());
+            for (int i = 0; i < reads.size(); i++) {
+                Read read = reads.get(Math.floorMod(round + i, reads.size()));
+                long latency = measure(read.getRange());
+                if (round >= 0) {
+                    latencies.computeIfAbsent(read.name(), name -> new long[ROUNDS])[round] = latency;
+                }
             }
         }
 
         System.out.printf("Scenario: %s%n", scenario);
-        print("plain", plainLatencies);
-        print("latest", latestLatencies);
-        print("history cold", coldLatencies);
-        print("history hot", hotLatencies);
+        latencies.forEach(this::print);
+    }
+
+    private Read plainRead() {
+        return new Read("plain", tr -> tr.getRange(plainKey(0), plainKey(KEYS)));
+    }
+
+    // Opens the branch at the latest version with the parent as its ancestor.
+    private Transaction ancestorTransaction(Transaction tr, long parentVersion) {
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, parentVersion));
+        return new BranchTransaction(branch, ancestors, tr, BranchTransaction.LATEST_VERSION);
     }
 
     // Commits a write outside the ranges that the benchmark reads, and returns its commit version.
@@ -121,21 +183,14 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         return new BranchTransaction(branch, tr, version).getRange(key(0), key(KEYS));
     }
 
-    private void writeKeys(IntUnaryOperator versions) {
+    // Runs the writer for every key, in transactions of a fixed number of keys. open returns the branch transaction
+    // that the writer gets next to the FoundationDB transaction.
+    private void writeKeys(Function<Transaction, Transaction> open, KeyWriter writer) {
         for (int begin = 0; begin < KEYS; begin += KEYS_PER_TRANSACTION) {
             try (Transaction tr = context.getFoundationDB().createTransaction()) {
-                Transaction branchTr = new BranchTransaction(branch, tr, BranchTransaction.LATEST_VERSION);
+                Transaction branchTr = open.apply(tr);
                 for (int i = begin; i < begin + KEYS_PER_TRANSACTION; i++) {
-                    int versionCount = versions.applyAsInt(i);
-                    if (versionCount == 0) {
-                        branchTr.set(key(i), VALUE);
-                        branchTr.clear(key(i));
-                        continue;
-                    }
-                    tr.set(plainKey(i), VALUE);
-                    for (int version = 0; version < versionCount; version++) {
-                        branchTr.set(key(i), VALUE);
-                    }
+                    writer.write(tr, branchTr, i);
                 }
                 tr.commit().join();
             }
@@ -163,7 +218,14 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
 
     private void print(String name, long[] latencies) {
         Arrays.sort(latencies);
-        System.out.printf("%-12s p50=%.2f ms p99=%.2f ms%n", name,
-                latencies[ROUNDS / 2] / 1e6, latencies[ROUNDS * 99 / 100] / 1e6);
+        System.out.printf("%-13s min=%.2f ms p50=%.2f ms p99=%.2f ms%n", name,
+                latencies[0] / 1e6, latencies[ROUNDS / 2] / 1e6, latencies[ROUNDS * 99 / 100] / 1e6);
+    }
+
+    private record Read(String name, Function<Transaction, AsyncIterable<KeyValue>> getRange) {
+    }
+
+    private interface KeyWriter {
+        void write(Transaction tr, Transaction branchTr, int i);
     }
 }
