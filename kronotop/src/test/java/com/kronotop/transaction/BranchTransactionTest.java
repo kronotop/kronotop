@@ -926,6 +926,204 @@ class BranchTransactionTest extends BaseStandaloneInstanceTest {
         }
     }
 
+    @Test
+    void shouldGetThroughAncestors() {
+        // Behavior: An ancestor holds keys a, b and c. A transaction opened with that ancestor sets b to a new value,
+        // clears c and commits. A new transaction opened with the same ancestor gets the value of the ancestor for a,
+        // the new value for b and null for c.
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long version;
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("parent-a"));
+            writer.set(bytes("b"), bytes("parent-b"));
+            writer.set(bytes("c"), bytes("parent-c"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, version));
+
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.set(bytes("b"), bytes("own-b"));
+            writer.clear(bytes("c"));
+            writer.commit().join();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, ancestors, subspace)) {
+            assertArrayEquals(bytes("parent-a"), reader.get(bytes("a")).join());
+            assertArrayEquals(bytes("own-b"), reader.get(bytes("b")).join());
+            assertNull(reader.get(bytes("c")).join());
+        }
+    }
+
+    @Test
+    void shouldGetRangeThroughAncestors() {
+        // Behavior: The oldest ancestor sets keys a, b, c, d and e. The nearest ancestor sets b again and clears c.
+        // The subspace of the transaction sets d again, clears e and sets f. A range read returns a from the oldest
+        // ancestor, b from the nearest one, and d and f from the subspace of the transaction, in both directions.
+        // With limit 2, a forward read returns a and b, and a reverse read returns f and d.
+        DirectorySubspace grandparent = createOrOpenSubspaceUnderCluster("branch-transaction-test-grandparent");
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long grandparentVersion;
+        try (Transaction writer = new BranchTransaction(context, grandparent)) {
+            for (String key : List.of("a", "b", "c", "d", "e")) {
+                writer.set(bytes(key), bytes("grandparent"));
+            }
+            writer.commit().join();
+            grandparentVersion = writer.getCommittedVersion();
+        }
+        BranchTransaction.Ancestor oldest = new BranchTransaction.Ancestor(grandparent, grandparentVersion);
+
+        long parentVersion;
+        try (Transaction writer = new BranchTransaction(context, List.of(oldest), parent)) {
+            writer.set(bytes("b"), bytes("parent"));
+            writer.clear(bytes("c"));
+            writer.commit().join();
+            parentVersion = writer.getCommittedVersion();
+        }
+        List<BranchTransaction.Ancestor> ancestors = List.of(oldest, new BranchTransaction.Ancestor(parent, parentVersion));
+
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.set(bytes("d"), bytes("own"));
+            writer.clear(bytes("e"));
+            writer.set(bytes("f"), bytes("own"));
+            writer.commit().join();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, ancestors, subspace)) {
+            assertEntriesInBothDirections(reader, "a=grandparent", "b=parent", "d=own", "f=own");
+            assertEntries(reader.getRange(bytes("a"), bytes("z"), 2, false).asList().join(), "a=grandparent", "b=parent");
+            assertEntries(reader.getRange(bytes("a"), bytes("z"), 2, true).asList().join(), "f=own", "d=own");
+        }
+    }
+
+    @Test
+    void shouldReadAncestorAtBranchVersion() {
+        // Behavior: An ancestor sets key a and commits, and its commit version is taken. The ancestor then sets a
+        // again and sets a new key b. A transaction opened with the ancestor at the taken version gets the first value
+        // of a and null for b, and a range read returns only a with its first value.
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long version;
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("old"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("new"));
+            writer.set(bytes("b"), bytes("new"));
+            writer.commit().join();
+        }
+
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, version));
+        try (Transaction reader = new BranchTransaction(context, ancestors, subspace)) {
+            assertArrayEquals(bytes("old"), reader.get(bytes("a")).join());
+            assertNull(reader.get(bytes("b")).join());
+            assertEntries(reader.getRange(bytes("a"), bytes("z")).asList().join(), "a=old");
+        }
+    }
+
+    @Test
+    void shouldReadOwnWritesWithAncestorsBeforeCommit() {
+        // Behavior: An ancestor holds keys a and b. A transaction opened with that ancestor sets c, clears a and does
+        // not commit. In the same transaction, reading a returns null, reading c returns its value, and a range read
+        // returns b and c.
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long version;
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("parent-a"));
+            writer.set(bytes("b"), bytes("parent-b"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, version));
+        try (Transaction tr = new BranchTransaction(context, ancestors, subspace)) {
+            tr.set(bytes("c"), bytes("own-c"));
+            tr.clear(bytes("a"));
+
+            assertNull(tr.get(bytes("a")).join());
+            assertArrayEquals(bytes("own-c"), tr.get(bytes("c")).join());
+            assertEntries(tr.getRange(bytes("a"), bytes("z")).asList().join(), "b=parent-b", "c=own-c");
+        }
+    }
+
+    @Test
+    void shouldClearRangeThroughAncestors() {
+        // Behavior: An ancestor holds keys a and b, and the subspace of the transaction holds c. A transaction opened
+        // with that ancestor clears the range from a to z and commits. A new transaction opened with the same ancestor
+        // reads an empty range in both directions.
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long version;
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("parent-a"));
+            writer.set(bytes("b"), bytes("parent-b"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, version));
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.set(bytes("c"), bytes("own-c"));
+            writer.commit().join();
+        }
+
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.clear(bytes("a"), bytes("z"));
+            writer.commit().join();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, ancestors, subspace)) {
+            assertEntriesInBothDirections(reader);
+        }
+    }
+
+    @Test
+    void shouldReadSelfAtVersionWithAncestors() {
+        // Behavior: An ancestor holds key a. The subspace of the transaction sets b and commits, and the commit
+        // version is taken. Then b is set again. A transaction opened with the ancestor and at the taken version reads
+        // a and the first value of b.
+        DirectorySubspace parent = createOrOpenSubspaceUnderCluster("branch-transaction-test-parent");
+        long parentVersion;
+        try (Transaction writer = new BranchTransaction(context, parent)) {
+            writer.set(bytes("a"), bytes("parent-a"));
+            writer.commit().join();
+            parentVersion = writer.getCommittedVersion();
+        }
+        List<BranchTransaction.Ancestor> ancestors = List.of(new BranchTransaction.Ancestor(parent, parentVersion));
+
+        long version;
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.set(bytes("b"), bytes("old"));
+            writer.commit().join();
+            version = writer.getCommittedVersion();
+        }
+        try (Transaction writer = new BranchTransaction(context, ancestors, subspace)) {
+            writer.set(bytes("b"), bytes("new"));
+            writer.commit().join();
+        }
+
+        try (Transaction reader = new BranchTransaction(context, ancestors, subspace, version)) {
+            assertEntries(reader.getRange(bytes("a"), bytes("z")).asList().join(), "a=parent-a", "b=old");
+        }
+    }
+
+    @Test
+    void shouldRejectAtomicMutations() {
+        // Behavior: Key a is set and committed. In a new transaction at the latest version, adding to a and
+        // compare-and-clear on a both throw UnsupportedOperationException, and reading a still returns its value.
+        try (Transaction writer = new BranchTransaction(context, subspace)) {
+            writer.set(bytes("a"), bytes("value"));
+            writer.commit().join();
+        }
+
+        try (Transaction tr = new BranchTransaction(context, subspace)) {
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.mutate(MutationType.ADD, bytes("a"), new byte[]{1}));
+            assertThrows(UnsupportedOperationException.class,
+                    () -> tr.mutate(MutationType.COMPARE_AND_CLEAR, bytes("a"), bytes("value")));
+            assertArrayEquals(bytes("value"), tr.get(bytes("a")).join());
+        }
+    }
+
     // Runs the test twice: once with the latest read and once with the history read.
     @Target(ElementType.METHOD)
     @Retention(RetentionPolicy.RUNTIME)
