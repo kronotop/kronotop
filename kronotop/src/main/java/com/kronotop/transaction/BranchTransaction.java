@@ -23,36 +23,14 @@ import com.kronotop.Context;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 
 /**
- * Wraps a FoundationDB transaction and keeps two things in the given subspace: the latest value of each key and
- * a history of its writes. A transaction opened at a version reads the history as of that version.
- *
- * <p>A transaction at the latest version differs from a plain FoundationDB transaction:
- * <ul>
- *   <li>The history stores {@code set}, {@code clear}, {@code SET_VERSIONSTAMPED_KEY} and
- *   {@code SET_VERSIONSTAMPED_VALUE}. Other mutation types change the latest value only, so a transaction opened
- *   at a version does not see them.</li>
- *   <li>A range clear reads the range first and writes one history entry per key it removes. Its cost grows with
- *   the number of keys, and the read adds a conflict range on it.</li>
- *   <li>Keys must be packed tuples, and keys of the same kind must have the same number of elements. Otherwise
- *   the history entries of two keys can mix, and a read at a version returns wrong results.</li>
- *   <li>{@code getMappedRange} runs the mapper on the stored keys, which start with the subspace prefix. It
- *   returns the mapped entries as FoundationDB stores them.</li>
- *   <li>History entries are written in the same transaction, so it reaches the FoundationDB size limit
- *   sooner.</li>
- * </ul>
- *
- * <p>A transaction opened at a version is read-only:
- * <ul>
- *   <li>Writes throw {@code IllegalStateException}.</li>
- *   <li>{@code watch}, {@code getMappedRange}, {@code getEstimatedRangeSizeBytes}, {@code getRangeSplitPoints}
- *   and {@code getBlobGranuleRanges} throw {@code UnsupportedOperationException}.</li>
- *   <li>Range reads ignore the {@code StreamingMode}.</li>
- *   <li>Reads are snapshot reads and add no read conflict ranges. {@code isSnapshot} returns {@code true}.</li>
- * </ul>
+ * Wraps a FoundationDB transaction and keeps the latest value of each key and a history of its writes in the given
+ * subspace. A transaction opened at a version reads the subspace as of that version and is read-only. A transaction
+ * opened with ancestors reads a key from its own subspace first, then from the nearest ancestor up to the oldest one.
  */
 public class BranchTransaction extends BranchReadTransaction<Transaction> implements Transaction {
     public static final long LATEST_VERSION = -1;
@@ -60,18 +38,58 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
 
     private long nextSequence;
 
+    BranchTransaction(DirectorySubspace subspace, List<Ancestor> ancestors, Transaction tr, long version) {
+        super(subspace, ancestors, tr, version);
+    }
+
     BranchTransaction(DirectorySubspace subspace, Transaction tr, long version) {
-        super(subspace, tr, version);
+        this(subspace, List.of(), tr, version);
     }
 
     public BranchTransaction(Context context, DirectorySubspace subspace, long version) {
-        Transaction tr = context.getTransactionManager().create();
-        this(subspace, tr, version);
+        this(context, List.of(), subspace, version);
     }
 
     public BranchTransaction(Context context, DirectorySubspace subspace) {
+        this(context, subspace, LATEST_VERSION);
+    }
+
+    /**
+     * Creates a transaction that reads the keys missing from its subspace from the ancestors.
+     *
+     * @param context   context that creates the FoundationDB transaction
+     * @param ancestors ancestors of the subspace, from the oldest one to the nearest one
+     * @param subspace  subspace that the transaction reads first and writes to
+     * @param version   version to read the subspace at, or {@link #LATEST_VERSION}
+     */
+    public BranchTransaction(Context context, List<Ancestor> ancestors, DirectorySubspace subspace, long version) {
         Transaction tr = context.getTransactionManager().create();
-        this(subspace, tr, LATEST_VERSION);
+        this(subspace, ancestors, tr, version);
+    }
+
+    /**
+     * Creates a transaction at the latest version that reads the keys missing from its subspace from the ancestors.
+     *
+     * @param context   context that creates the FoundationDB transaction
+     * @param ancestors ancestors of the subspace, from the oldest one to the nearest one
+     * @param subspace  subspace that the transaction reads first and writes to
+     */
+    public BranchTransaction(Context context, List<Ancestor> ancestors, DirectorySubspace subspace) {
+        this(context, ancestors, subspace, LATEST_VERSION);
+    }
+
+    // A tombstone hides the key in the ancestors. Without ancestors there is nothing to hide, so none is kept.
+    private void addTombstone(byte[] key) {
+        if (hasAncestors()) {
+            // The DEAD history record cannot be read before the commit, so this transaction reads the tombstone.
+            tr.set(packTombstone(key), NULL_BYTES);
+        }
+    }
+
+    private void removeTombstone(byte[] key) {
+        if (hasAncestors()) {
+            tr.clear(packTombstone(key));
+        }
     }
 
     private long getNextSequence() {
@@ -121,7 +139,7 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
 
     @Override
     public ReadTransaction snapshot() {
-        return new BranchSnapshot(subspace, tr.snapshot(), version);
+        return new BranchSnapshot(subspace, ancestors, tr.snapshot(), version);
     }
 
     @Override
@@ -148,21 +166,27 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     public void set(byte[] key, byte[] value) {
         checkWritable();
         tr.set(packKey(key), value);
+        removeTombstone(key);
         writeHistory(key, key.length, HistoryKey.ALIVE, value);
+    }
+
+    private void writeClear(byte[] key) {
+        addTombstone(key);
+        writeHistory(key, key.length, HistoryKey.DEAD, NULL_BYTES);
     }
 
     @Override
     public void clear(byte[] key) {
         checkWritable();
         tr.clear(packKey(key));
-        writeHistory(key, key.length, HistoryKey.DEAD, NULL_BYTES);
+        writeClear(key);
     }
 
     @Override
     public void clear(byte[] beginKey, byte[] endKey) {
         checkWritable();
         for (KeyValue entry : getRange(beginKey, endKey, ROW_LIMIT_UNLIMITED, true)) {
-            writeHistory(entry.getKey(), entry.getKey().length, HistoryKey.DEAD, NULL_BYTES);
+            writeClear(entry.getKey());
         }
         // Must run after the loop. The loop reads the keys that this call removes.
         tr.clear(packKey(beginKey), packKey(endKey));
@@ -187,12 +211,13 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         }
         if (optype == MutationType.SET_VERSIONSTAMPED_VALUE) {
             tr.mutate(optype, packKey(key), param);
+            removeTombstone(key);
             writeHistory(key, key.length, HistoryKey.ALIVE | HistoryKey.STAMPED_VALUE, param);
             return;
         }
-        // The history does not store the other mutation types, because FoundationDB computes their results after the
-        // commit. A read at a version does not see them.
-        tr.mutate(optype, packKey(key), param);
+        // FoundationDB computes the other mutation types after the commit, so the history cannot store their results.
+        // A read at a version and a read through an ancestor would not see them.
+        throw new UnsupportedOperationException("Unsupported mutation type: '" + optype + "'");
     }
 
     @Override
@@ -218,7 +243,7 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
     @Override
     public CompletableFuture<Transaction> onError(Throwable e) {
         // FoundationDB returns a new transaction object for the retry, so the retry gets a new instance.
-        return tr.onError(e).thenApply(retry -> new BranchTransaction(subspace, retry, version));
+        return tr.onError(e).thenApply(retry -> new BranchTransaction(subspace, ancestors, retry, version));
     }
 
     @Override
@@ -253,9 +278,18 @@ public class BranchTransaction extends BranchReadTransaction<Transaction> implem
         tr.close();
     }
 
+    /**
+     * Identifies a subspace that a transaction reads below its own.
+     *
+     * @param subspace subspace of the ancestor
+     * @param version  version to read the ancestor at
+     */
+    public record Ancestor(DirectorySubspace subspace, long version) {
+    }
+
     private static final class BranchSnapshot extends BranchReadTransaction<ReadTransaction> {
-        private BranchSnapshot(DirectorySubspace subspace, ReadTransaction tr, long version) {
-            super(subspace, tr, version);
+        private BranchSnapshot(DirectorySubspace subspace, List<Ancestor> ancestors, ReadTransaction tr, long version) {
+            super(subspace, ancestors, tr, version);
         }
 
         @Override

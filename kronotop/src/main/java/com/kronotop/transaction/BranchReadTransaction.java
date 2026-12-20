@@ -22,7 +22,9 @@ import com.apple.foundationdb.async.AsyncUtil;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
 import com.apple.foundationdb.tuple.Tuple;
+import com.kronotop.transaction.MergedBranchRange.Entry;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -33,27 +35,54 @@ import java.util.function.Function;
 abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadTransaction {
     private static final byte LATEST_PREFIX = 0x4C;
     private static final byte HISTORY_PREFIX = 0x58;
+    private static final byte TOMBSTONE_PREFIX = 0x54;
 
     // Like FoundationDB, a key selector resolves to one of these when it moves past the first or the last key.
     private static final byte[] KEYSPACE_BEGIN = new byte[]{};
     private static final byte[] KEYSPACE_END = new byte[]{(byte) 0xFF};
 
     protected final DirectorySubspace subspace;
+    protected final List<BranchTransaction.Ancestor> ancestors;
     protected final byte[] latestPrefix;
     protected final byte[] historyPrefix;
+    protected final byte[] tombstonePrefix;
     protected final T tr;
     protected final long version;
 
-    BranchReadTransaction(DirectorySubspace subspace, T tr, long version) {
+    // The layers that are read from the history, from the top one to the oldest ancestor. At the latest version the
+    // subspace of the transaction is not one of them, because it is read from its latest keys and its tombstones.
+    private final List<Layer> historyLayers;
+
+    // The ancestors are ordered from the oldest one to the nearest one.
+    BranchReadTransaction(DirectorySubspace subspace, List<BranchTransaction.Ancestor> ancestors, T tr, long version) {
         this.subspace = subspace;
-        this.latestPrefix = subspace.pack(Tuple.from(LATEST_PREFIX));
-        this.historyPrefix = subspace.pack(Tuple.from(HISTORY_PREFIX));
+        this.ancestors = List.copyOf(ancestors);
+        this.latestPrefix = prefixOf(subspace, LATEST_PREFIX);
+        this.historyPrefix = prefixOf(subspace, HISTORY_PREFIX);
+        this.tombstonePrefix = prefixOf(subspace, TOMBSTONE_PREFIX);
         this.tr = tr;
         this.version = version;
+
+        List<Layer> layers = new ArrayList<>();
+        if (!isLatestVersion()) {
+            layers.add(new Layer(historyPrefix, version));
+        }
+        for (BranchTransaction.Ancestor ancestor : this.ancestors.reversed()) {
+            layers.add(new Layer(prefixOf(ancestor.subspace(), HISTORY_PREFIX), ancestor.version()));
+        }
+        this.historyLayers = List.copyOf(layers);
+    }
+
+    private static byte[] prefixOf(DirectorySubspace subspace, byte prefix) {
+        return subspace.pack(Tuple.from(prefix));
     }
 
     protected boolean isLatestVersion() {
         return version == BranchTransaction.LATEST_VERSION;
+    }
+
+    protected boolean hasAncestors() {
+        return !ancestors.isEmpty();
     }
 
     protected void checkSupportedAtVersion() {
@@ -67,19 +96,23 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
         return ByteArrayUtil.join(latestPrefix, key);
     }
 
-    private byte[] unpackKey(byte[] packedKey) {
-        return Arrays.copyOfRange(packedKey, latestPrefix.length, packedKey.length);
+    protected byte[] packTombstone(byte[] key) {
+        return ByteArrayUtil.join(tombstonePrefix, key);
     }
 
-    private KeySelector packSelector(KeySelector selector) {
-        return new KeySelector(packKey(selector.getKey()), selector.orEqual(), selector.getOffset());
+    private static byte[] unpackKey(byte[] prefix, byte[] packedKey) {
+        return Arrays.copyOfRange(packedKey, prefix.length, packedKey.length);
+    }
+
+    private static KeySelector packSelector(byte[] prefix, KeySelector selector) {
+        return new KeySelector(ByteArrayUtil.join(prefix, selector.getKey()), selector.orEqual(), selector.getOffset());
     }
 
     // FoundationDB can return a boundary outside the latest keys of the branch. Such a boundary becomes the start or
     // the end of the keyspace, so the order of the boundaries stays the same.
     private byte[] unpackBoundary(byte[] boundary) {
         if (ByteArrayUtil.startsWith(boundary, latestPrefix)) {
-            return unpackKey(boundary);
+            return unpackKey(latestPrefix, boundary);
         }
         return ByteArrayUtil.compareUnsigned(boundary, latestPrefix) < 0 ? KEYSPACE_BEGIN : KEYSPACE_END;
     }
@@ -105,13 +138,31 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
             throw new IllegalArgumentException("Limit cannot be negative");
         }
 
-        if (isLatestVersion()) {
-            AsyncIterable<KeyValue> entries = tr.getRange(packSelector(begin), packSelector(end), limit, reverse, mode);
-            return AsyncUtil.mapIterable(entries,
-                    entry -> new KeyValue(unpackKey(entry.getKey()), entry.getValue())
-            );
+        if (isLatestVersion() && !hasAncestors()) {
+            return readPrefix(latestPrefix, begin, end, limit, reverse, mode, KeyValue::new);
         }
-        return new BranchRange(historyPrefix, historySnapshot(), version, begin, end, limit, reverse);
+
+        List<AsyncIterable<Entry>> sources = new ArrayList<>();
+        if (isLatestVersion()) {
+            // Every latest key is returned, so the limit of the read is enough for them. A tombstone returns nothing,
+            // so the tombstones have no limit. Without a limit, they cannot use a mode that needs one.
+            sources.add(readPrefix(latestPrefix, begin, end, limit, reverse, mode,
+                    (key, value) -> new Entry(key, value, true)));
+            sources.add(readPrefix(tombstonePrefix, begin, end, ROW_LIMIT_UNLIMITED, reverse, StreamingMode.ITERATOR,
+                    (key, _) -> new Entry(key, null, false)));
+        }
+        for (Layer layer : historyLayers) {
+            sources.add(new BranchRange(layer.historyPrefix(), historySnapshot(), layer.version(), begin, end, reverse));
+        }
+        return new MergedBranchRange(sources, limit, reverse, tr.getExecutor());
+    }
+
+    // Reads the keys under the prefix and returns them without it.
+    private <E> AsyncIterable<E> readPrefix(byte[] prefix, KeySelector begin, KeySelector end, int limit, boolean reverse,
+                                            StreamingMode mode, BiFunction<byte[], byte[], E> toEntry) {
+        AsyncIterable<KeyValue> entries = tr.getRange(packSelector(prefix, begin), packSelector(prefix, end),
+                limit, reverse, mode);
+        return AsyncUtil.mapIterable(entries, entry -> toEntry.apply(unpackKey(prefix, entry.getKey()), entry.getValue()));
     }
 
     @Override
@@ -141,24 +192,48 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
 
     @Override
     public CompletableFuture<byte[]> get(byte[] key) {
-        if (isLatestVersion()) {
-            return tr.get(packKey(key));
+        if (!isLatestVersion()) {
+            return getFromHistory(0, key);
         }
 
-        byte[] begin = ByteArrayUtil.join(historyPrefix, key);
-        byte[] end = HistoryKey.visibleEnd(historyPrefix, key, version);
-        return historySnapshot().getRange(begin, end, 1, true).asList().thenApply(entries -> {
+        CompletableFuture<byte[]> latest = tr.get(packKey(key));
+        if (!hasAncestors()) {
+            return latest;
+        }
+        // Both reads start now, so the tombstone does not cost another round trip.
+        CompletableFuture<byte[]> tombstone = tr.get(packTombstone(key));
+        return latest.thenCompose(value -> {
+            if (value != null) {
+                return CompletableFuture.completedFuture(value);
+            }
+            return tombstone.thenCompose(found -> found == null
+                    ? getFromHistory(0, key)
+                    : CompletableFuture.completedFuture(null));
+        });
+    }
+
+    // Reads the key from the history layers, starting from the given one. A layer with no visible entry of the key
+    // passes the read to the layer below it.
+    private CompletableFuture<byte[]> getFromHistory(int index, byte[] key) {
+        if (index == historyLayers.size()) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        Layer layer = historyLayers.get(index);
+        byte[] begin = ByteArrayUtil.join(layer.historyPrefix(), key);
+        byte[] end = HistoryKey.visibleEnd(layer.historyPrefix(), key, layer.version());
+        return historySnapshot().getRange(begin, end, 1, true).asList().thenCompose(entries -> {
             if (entries.isEmpty()) {
-                return null;
+                return getFromHistory(index + 1, key);
             }
             KeyValue entry = entries.getFirst();
-            HistoryKey historyKey = HistoryKey.unpack(historyPrefix, entry.getKey());
+            HistoryKey historyKey = HistoryKey.unpack(layer.historyPrefix(), entry.getKey());
             // The entry can belong to a longer key that starts with the given key. An entry with a versionstamp in its
             // key sorts before the visible end at every version, so its version is checked too.
-            if (!historyKey.isAlive() || !Arrays.equals(historyKey.key(), key) || historyKey.version() > version) {
-                return null;
+            if (!Arrays.equals(historyKey.key(), key) || historyKey.version() > layer.version()) {
+                return getFromHistory(index + 1, key);
             }
-            return historyKey.value(entry.getValue());
+            return CompletableFuture.completedFuture(historyKey.isAlive() ? historyKey.value(entry.getValue()) : null);
         });
     }
 
@@ -249,9 +324,9 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
         // A past read has no meaningful result. FoundationDB would return all versions of the keys.
         checkSupportedAtVersion();
         return readBetween(begin, end, (from, to) -> {
-            AsyncIterable<MappedKeyValue> entries = tr.getMappedRange(packSelector(from), packSelector(to),
-                    mapper, limit, reverse, mode);
-            return AsyncUtil.mapIterable(entries, entry -> new MappedKeyValue(unpackKey(entry.getKey()),
+            AsyncIterable<MappedKeyValue> entries = tr.getMappedRange(packSelector(latestPrefix, from),
+                    packSelector(latestPrefix, to), mapper, limit, reverse, mode);
+            return AsyncUtil.mapIterable(entries, entry -> new MappedKeyValue(unpackKey(latestPrefix, entry.getKey()),
                     entry.getValue(), entry.getRangeBegin(), entry.getRangeEnd(), entry.getRangeResult()));
         });
     }
@@ -312,5 +387,8 @@ abstract class BranchReadTransaction<T extends ReadTransaction> implements ReadT
     @Override
     public Executor getExecutor() {
         return tr.getExecutor();
+    }
+
+    private record Layer(byte[] historyPrefix, long version) {
     }
 }

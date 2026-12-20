@@ -23,6 +23,7 @@ import com.apple.foundationdb.async.AsyncIterable;
 import com.apple.foundationdb.async.AsyncIterator;
 import com.apple.foundationdb.async.AsyncUtil;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
+import com.kronotop.transaction.MergedBranchRange.Entry;
 import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
@@ -32,7 +33,9 @@ import java.util.NoSuchElementException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 
-final class BranchRange implements AsyncIterable<KeyValue> {
+// Reads the history of one layer at a version. It returns every key that has a visible entry, with its latest visible
+// one. A cleared key is returned too, because it hides the same key in the layers below.
+final class BranchRange implements AsyncIterable<Entry> {
     // Must be at least 2. A block can start with the last entry of the previous block.
     static final int BLOCK_SIZE = 1000;
 
@@ -43,11 +46,10 @@ final class BranchRange implements AsyncIterable<KeyValue> {
     private final boolean beginExclusive;
     private final byte[] endKey;
     private final boolean endInclusive;
-    private final int limit;
     private final boolean reverse;
 
     // The offset of both selectors must be 1.
-    BranchRange(byte[] prefix, ReadTransaction tr, long version, KeySelector begin, KeySelector end, int limit, boolean reverse) {
+    BranchRange(byte[] prefix, ReadTransaction tr, long version, KeySelector begin, KeySelector end, boolean reverse) {
         this.prefix = prefix;
         this.tr = tr;
         this.version = version;
@@ -55,7 +57,6 @@ final class BranchRange implements AsyncIterable<KeyValue> {
         this.beginExclusive = begin.orEqual();
         this.endKey = end.getKey();
         this.endInclusive = end.orEqual();
-        this.limit = limit;
         this.reverse = reverse;
     }
 
@@ -86,19 +87,18 @@ final class BranchRange implements AsyncIterable<KeyValue> {
     }
 
     @Override
-    public @NonNull AsyncIterator<KeyValue> iterator() {
+    public @NonNull AsyncIterator<Entry> iterator() {
         return new BlockIterator();
     }
 
     @Override
-    public CompletableFuture<List<KeyValue>> asList() {
+    public CompletableFuture<List<Entry>> asList() {
         return AsyncUtil.collect(this, tr.getExecutor());
     }
 
-    private final class BlockIterator implements AsyncIterator<KeyValue> {
-        private final List<KeyValue> liveEntries = new ArrayList<>();
+    private final class BlockIterator implements AsyncIterator<Entry> {
+        private final List<Entry> keyEntries = new ArrayList<>();
         private int index;
-        private int liveCount;
         private KeySelector blockBegin = firstEntryOf(beginKey);
         private KeySelector blockEnd = endInclusive ? afterLastEntryOf(endKey) : firstEntryOf(endKey);
         private boolean exhausted;
@@ -110,9 +110,9 @@ final class BranchRange implements AsyncIterable<KeyValue> {
                     .thenApply(this::processBlock);
         }
 
-        // Returns true if another block must be read to find a live entry.
+        // Returns true if another block must be read to find a key with a visible entry.
         private synchronized boolean processBlock(List<KeyValue> entries) {
-            liveEntries.clear();
+            keyEntries.clear();
             index = 0;
             exhausted = entries.size() < BLOCK_SIZE;
             if (reverse) {
@@ -120,20 +120,12 @@ final class BranchRange implements AsyncIterable<KeyValue> {
             } else {
                 processForward(entries);
             }
-            return liveEntries.isEmpty() && !exhausted && !cancelled;
+            return keyEntries.isEmpty() && !exhausted && !cancelled;
         }
 
-        private void addLiveEntry(byte[] key, byte[] value) {
-            if (limit != ReadTransaction.ROW_LIMIT_UNLIMITED && liveCount == limit) {
-                return;
-            }
-            if (!isInRange(key)) {
-                return;
-            }
-            liveEntries.add(new KeyValue(key, value));
-            liveCount++;
-            if (liveCount == limit) {
-                exhausted = true;
+        private void addEntry(byte[] key, byte[] value, boolean alive) {
+            if (isInRange(key)) {
+                keyEntries.add(new Entry(key, alive ? value : null, alive));
             }
         }
 
@@ -150,9 +142,7 @@ final class BranchRange implements AsyncIterable<KeyValue> {
                 // In reverse order, the first visible entry of a key is its latest visible one.
                 if (!resolved && isVisible(historyKey)) {
                     resolved = true;
-                    if (historyKey.isAlive()) {
-                        addLiveEntry(key, historyKey.value(entry.getValue()));
-                    }
+                    addEntry(key, historyKey.value(entry.getValue()), historyKey.isAlive());
                 }
                 // An entry with a versionstamp in its key is the oldest entry of that key, so no older entry is left to
                 // check. If it is invisible and the key stays unresolved, the next block can read it again, because it
@@ -172,21 +162,24 @@ final class BranchRange implements AsyncIterable<KeyValue> {
             byte[] key = null;
             byte[] value = null;
             boolean alive = false;
+            // True if the current key has a visible entry.
+            boolean seen = false;
             boolean visible = false;
             for (KeyValue entry : entries) {
                 HistoryKey historyKey = HistoryKey.unpack(prefix, entry.getKey());
                 byte[] currentKey = historyKey.key();
                 if (!Arrays.equals(key, currentKey)) {
-                    if (alive) {
-                        addLiveEntry(key, value);
+                    if (seen) {
+                        addEntry(key, value, alive);
                     }
                     key = currentKey;
-                    alive = false;
+                    seen = false;
                 }
                 visible = isVisible(historyKey);
                 if (visible) {
                     value = historyKey.value(entry.getValue());
                     alive = historyKey.isAlive();
+                    seen = true;
                 }
             }
 
@@ -196,8 +189,8 @@ final class BranchRange implements AsyncIterable<KeyValue> {
                 blockBegin = KeySelector.lastLessThan(visibleEnd(key));
                 return;
             }
-            if (alive) {
-                addLiveEntry(key, value);
+            if (seen) {
+                addEntry(key, value, alive);
             }
             if (!exhausted) {
                 // The rest of the last key is invisible. The next block starts from the next key.
@@ -205,8 +198,8 @@ final class BranchRange implements AsyncIterable<KeyValue> {
             }
         }
 
-        private synchronized boolean hasLiveEntry() {
-            return index < liveEntries.size();
+        private synchronized boolean hasEntry() {
+            return index < keyEntries.size();
         }
 
         @Override
@@ -214,14 +207,14 @@ final class BranchRange implements AsyncIterable<KeyValue> {
             if (cancelled) {
                 throw new CancellationException();
             }
-            if (hasLiveEntry()) {
+            if (hasEntry()) {
                 return AsyncUtil.READY_TRUE;
             }
             if (exhausted) {
                 return AsyncUtil.READY_FALSE;
             }
             if (nextFuture == null || nextFuture.isDone()) {
-                nextFuture = AsyncUtil.whileTrue(this::readBlock, tr.getExecutor()).thenApply(ignored -> hasLiveEntry());
+                nextFuture = AsyncUtil.whileTrue(this::readBlock, tr.getExecutor()).thenApply(ignored -> hasEntry());
             }
             return nextFuture;
         }
@@ -232,12 +225,12 @@ final class BranchRange implements AsyncIterable<KeyValue> {
         }
 
         @Override
-        public KeyValue next() {
+        public Entry next() {
             if (!hasNext()) {
                 throw new NoSuchElementException();
             }
             synchronized (this) {
-                return liveEntries.get(index++);
+                return keyEntries.get(index++);
             }
         }
 
