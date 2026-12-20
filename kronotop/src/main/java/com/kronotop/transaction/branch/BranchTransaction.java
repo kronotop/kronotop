@@ -14,7 +14,7 @@
  *  limitations under the License.
  */
 
-package com.kronotop.transaction;
+package com.kronotop.transaction.branch;
 
 import com.apple.foundationdb.*;
 import com.apple.foundationdb.directory.DirectorySubspace;

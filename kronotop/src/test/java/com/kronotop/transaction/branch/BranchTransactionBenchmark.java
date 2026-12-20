@@ -1,20 +1,20 @@
 /*
  * Copyright (c) 2023-2026 Burak Sezer
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
  *
- * http://www.apache.org/licenses/LICENSE-2.0
+ *  http://www.apache.org/licenses/LICENSE-2.0
  *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
  */
 
-package com.kronotop.transaction;
+package com.kronotop.transaction.branch;
 
 import com.apple.foundationdb.KeyValue;
 import com.apple.foundationdb.Transaction;
@@ -25,6 +25,7 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.kronotop.BaseStandaloneInstanceTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -37,6 +38,7 @@ import java.util.function.LongFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+@EnabledIfSystemProperty(named = "benchmark", matches = "true")
 class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     private static final int KEYS = 120_000;
     private static final int KEYS_PER_TRANSACTION = 2_000;
@@ -65,7 +67,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     }
 
     @Test
-    void shouldCompareGetRangeLatencyWithHeavyGarbage() throws InterruptedException {
+    void shouldCompareGetRangeLatencyWithHeavyGarbage() {
         // Behavior: A plain subspace and a branch hold the same 100,000 live keys. The history of the branch has
         // three entries for each live key and 20,000 cleared keys between them. The benchmark reads the first 10,000
         // live keys with a plain read, a latest read, a history read with a cold cache and a history read with a hot
@@ -74,7 +76,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     }
 
     @Test
-    void shouldCompareGetRangeLatencyWithModerateGarbage() throws InterruptedException {
+    void shouldCompareGetRangeLatencyWithModerateGarbage() {
         // Behavior: A plain subspace and a branch hold the same 114,000 live keys. In the history of the branch,
         // 24,000 of them have two entries, the rest have one, and there are 6,000 cleared keys between them. The
         // benchmark reads the first 10,000 live keys with a plain read, a latest read, a history read with a cold
@@ -89,7 +91,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
         // reads the first 10,000 of them with a plain read, a read through the ancestor with a cold cache and a read
         // through the ancestor with a hot cache, and prints the latencies.
         writeKeys(tr -> new BranchTransaction(parent, tr, BranchTransaction.LATEST_VERSION),
-                (tr, parentTr, i) -> parentTr.set(key(i), VALUE));
+                (_, parentTr, i) -> parentTr.set(key(i), VALUE));
         long hotVersion = currentVersion();
         writeKeys(tr -> ancestorTransaction(tr, hotVersion), (tr, branchTr, i) -> {
             if (i % 10 == 5) {
@@ -109,7 +111,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
     }
 
     // versions returns the number of versions of a live key, or 0 for a cleared key.
-    private void compareGetRange(String scenario, IntUnaryOperator versions) throws InterruptedException {
+    private void compareGetRange(String scenario, IntUnaryOperator versions) {
         writeKeys(tr -> new BranchTransaction(branch, tr, BranchTransaction.LATEST_VERSION), (tr, branchTr, i) -> {
             int versionCount = versions.applyAsInt(i);
             if (versionCount == 0) {
@@ -151,7 +153,7 @@ class BranchTransactionBenchmark extends BaseStandaloneInstanceTest {
                 Read read = reads.get(Math.floorMod(round + i, reads.size()));
                 long latency = measure(read.getRange());
                 if (round >= 0) {
-                    latencies.computeIfAbsent(read.name(), name -> new long[ROUNDS])[round] = latency;
+                    latencies.computeIfAbsent(read.name(), _ -> new long[ROUNDS])[round] = latency;
                 }
             }
         }

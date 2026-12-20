@@ -14,7 +14,7 @@
  *  limitations under the License.
  */
 
-package com.kronotop.transaction;
+package com.kronotop.transaction.branch;
 
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
@@ -23,7 +23,7 @@ import com.apple.foundationdb.async.AsyncIterable;
 import com.apple.foundationdb.async.AsyncIterator;
 import com.apple.foundationdb.async.AsyncUtil;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
-import com.kronotop.transaction.MergedBranchRange.Entry;
+import com.kronotop.transaction.branch.MergedBranchRange.Entry;
 import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
