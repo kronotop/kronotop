@@ -68,21 +68,15 @@ public class PipelineExecutor {
                     saveChildCheckpoints(ctx, logicalNode);
                 }
 
-                if (logicalNode instanceof OrderedConcatNode concat) {
-                    for (PipelineNode child : concat.getOrderedChildren(ctx)) {
-                        ExecutionState state = ctx.getOrCreateExecutionState(child.id());
-                        if (!state.isExhausted()) {
-                            executePipelineNode(tr, ctx, child);
-                            break;
-                        }
+                for (PipelineNode child : logicalNode.children(ctx)) {
+                    ExecutionState state = ctx.getOrCreateExecutionState(child.id());
+                    if (state.isExhausted()) {
+                        continue;
                     }
-                } else {
-                    for (PipelineNode child : logicalNode.children()) {
-                        ExecutionState state = ctx.getOrCreateExecutionState(child.id());
-                        if (state.isExhausted()) {
-                            continue;
-                        }
-                        executePipelineNode(tr, ctx, child);
+                    executePipelineNode(tr, ctx, child);
+                    // An ordered concat runs one child at a time
+                    if (logicalNode instanceof OrderedConcatNode) {
+                        break;
                     }
                 }
                 logicalNode.execute(ctx);
@@ -241,7 +235,7 @@ public class PipelineExecutor {
         ExecutionState state = ctx.getOrCreateExecutionState(node.id());
         Map<Integer, ExecutionState.SavedCursorCheckpoint> checkpoints = new HashMap<>();
 
-        for (PipelineNode child : node.children()) {
+        for (PipelineNode child : node.children(ctx)) {
             ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
             checkpoints.put(child.id(), new ExecutionState.SavedCursorCheckpoint(
                     childState.getSelector(),
@@ -284,7 +278,7 @@ public class PipelineExecutor {
     }
 
     private ScanNode findActiveScanChild(QueryContext ctx, OrderedConcatNode node) {
-        for (PipelineNode child : node.getOrderedChildren(ctx)) {
+        for (PipelineNode child : node.children(ctx)) {
             ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
             if (!childState.isExhausted() && child instanceof ScanNode scanNode) {
                 return scanNode;

@@ -185,7 +185,7 @@ public class PipelineRewriter {
             return new OrderedConcatNode(ctx.nextId(), branches, valueField);
         }
         if (CompoundSortOrder.resolveMerged(firstBranch.indexDefinition(), eqSelectors, valueField, sortBy) != ScanDirection.NONE) {
-            return new OrderedMergeNode(ctx.nextId(), branches);
+            return new OrderedMergeNode(ctx.nextId(), branches, valueField);
         }
         return null;
     }

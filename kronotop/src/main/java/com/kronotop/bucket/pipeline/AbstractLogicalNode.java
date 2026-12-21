@@ -32,6 +32,11 @@ public abstract class AbstractLogicalNode extends AbstractPipelineNode implement
         return children;
     }
 
+    @Override
+    public List<PipelineNode> children(QueryContext ctx) {
+        return children;
+    }
+
     /**
      * Walks the {@code next()} chain from the given node and returns the last node,
      * the one whose {@code next()} is {@code null}.

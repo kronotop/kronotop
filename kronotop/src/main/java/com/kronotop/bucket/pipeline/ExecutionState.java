@@ -31,9 +31,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * survives between ADVANCE calls. The state holds where a scan left off (the scan range and the
  * last read index key), how many results the node may still produce (limit), whether the
  * underlying data source is fully consumed (exhausted flag), and which documents were already
- * returned (for deduplication across pages). A union node also saves the checkpoints of its
- * children before execution, so it can rewind a child that produced too many entries. An ordered
- * concat node keeps the order of its children for the query.
+ * returned (for deduplication across pages). Union and ordered merge nodes also save the
+ * checkpoints of their children before execution, so they can rewind a child that read too many
+ * entries. Ordered concat and ordered merge nodes keep the list of children that run for the
+ * query, in run order.
  *
  * @see QueryContext#getOrCreateExecutionState(int)
  */
@@ -121,8 +122,9 @@ public class ExecutionState {
     }
 
     /**
-     * Cursor position of a child node, saved before a union execution round. The union restores
-     * it to rewind the child when the child produces more entries than the union budget allows.
+     * Holds the cursor position of a child node, saved before an execution round of a union or
+     * ordered merge node. The parent node restores it to move the child back to where it was
+     * before the round.
      */
     public record SavedCursorCheckpoint(SelectorPair selector, byte[] resumeKey) {
     }

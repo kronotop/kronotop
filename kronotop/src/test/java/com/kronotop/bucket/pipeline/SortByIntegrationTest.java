@@ -1591,6 +1591,33 @@ class SortByIntegrationTest extends BasePipelineTest {
     }
 
     @Test
+    void shouldReturnEachDocumentOnceForRepeatedInValuesWithSortByNextField() {
+        // Behavior: Compound index (status, age). The query status $in [a, a, b, c] with
+        // SORTBY age ASC repeats the value a and plans an ordered merge. Read in batches of 2,
+        // it returns each document of a, b and c once, in age order.
+        final String BUCKET = "test-sortby-next-field-in-repeated-values";
+
+        BucketMetadata metadata = createIndexesAndLoadBucketMetadata(BUCKET,
+                new SingleFieldIndexDefinition[]{}, new CompoundIndexDefinition[]{statusAgeIndex()});
+        insertStatusAgeDocuments(BUCKET);
+
+        String query = "{'status': {'$in': ['a', 'a', 'b', 'c']}}";
+        List<SortField> ageAsc = List.of(new SortField("age", SortDirection.ASC));
+        assertInstanceOf(OrderedMergeNode.class, createPlanWithSortBy(metadata, query, ageAsc).plan());
+
+        List<String> actualResult = queryWithSortBy(metadata, query, ageAsc, 2);
+
+        assertEquals(List.of(
+                "{\"status\": \"c\", \"age\": 1}",
+                "{\"status\": \"b\", \"age\": 5}",
+                "{\"status\": \"a\", \"age\": 10}",
+                "{\"status\": \"b\", \"age\": 15}",
+                "{\"status\": \"a\", \"age\": 20}",
+                "{\"status\": \"a\", \"age\": 30}"
+        ), actualResult);
+    }
+
+    @Test
     void shouldSortLargeBucketByNextFieldAscendingWithInAndUnindexedFilter() {
         // Behavior: Compound index (status, age) and no index on city. The bucket has 2500
         // documents with status a, 250 with b, 25 with c and 10 with d. Ages are random between

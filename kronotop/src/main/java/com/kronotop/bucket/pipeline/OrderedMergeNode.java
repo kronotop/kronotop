@@ -33,11 +33,12 @@ import java.util.function.Consumer;
 /**
  * Merges its child scans into one result in the SORTBY order.
  * <p>
- * A query with an $in filter and SORTBY on a later index field uses this node. Each child scans
- * the same compound index for one value of the $in list and returns its entries in the SORTBY
- * order. In a round, every child reads one page, and the node takes the entry that comes first
- * among the pages until it reaches its limit. It then moves each child back to the last entry it
- * took from that child, so the next round reads the entries it did not take.
+ * A query uses this node when its OR branches scan the same compound index for different values
+ * of one field, and SORTBY names a later index field. An $in filter gives such branches. Each
+ * child returns its entries in the SORTBY order. In a round, every child reads one page, and the
+ * node takes the entry that comes first among the pages until it reaches its limit. It then moves
+ * each child back to the last entry it took from that child, so the next round reads the entries
+ * it did not take.
  * <pre>
  * Index on (a, b), a $in [1, 2], SORTBY b ASC:
  * scan a = 1    (1, 5) (1, 9)
@@ -45,18 +46,19 @@ import java.util.function.Consumer;
  * result        (2, 3) (1, 5) (2, 7) (1, 9)
  * </pre>
  */
-public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode {
+public class OrderedMergeNode extends AbstractOrderedNode {
     private final CompoundIndexDefinition index;
     private final int eqFieldCount;
 
     /**
      * Creates a node that merges the given scans.
      *
-     * @param id       the node ID
-     * @param children the scans to merge, one for each value of the $in list
+     * @param id         the node ID
+     * @param children   the scans to merge, one for each value of the value field
+     * @param valueField the field whose EQ value is the only difference between the children
      */
-    public OrderedMergeNode(int id, List<PipelineNode> children) {
-        super(id, children);
+    public OrderedMergeNode(int id, List<PipelineNode> children, String valueField) {
+        super(id, children, valueField);
         CompoundIndexScanNode first = (CompoundIndexScanNode) children.getFirst();
         this.index = first.indexDefinition();
         // Every child has EQ filters on the same leading index fields
@@ -67,7 +69,7 @@ public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode
     // child gets the whole limit, because all the entries of a round can come from one child.
     void prepareRound(QueryContext ctx) {
         int limit = ctx.getOrCreateExecutionState(id()).getLimit();
-        for (PipelineNode child : children()) {
+        for (PipelineNode child : children(ctx)) {
             DocumentLocationSink page = ctx.sinks().loadDocumentLocationSink(child.id());
             if (page != null) {
                 page.clear();
@@ -93,13 +95,12 @@ public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode
         settleCursors(ctx, pages);
     }
 
-    // Returns the pages that the children read in this round. A child that scans the same value
-    // as a child before it is skipped and marked exhausted, so a repeated value such as
-    // $in: [5, 5] does not return its documents twice.
+    // Returns the pages that the children read in this round.
     private List<Page> loadPages(QueryContext ctx) {
-        List<Page> pages = new ArrayList<>(children().size());
+        List<PipelineNode> children = children(ctx);
+        List<Page> pages = new ArrayList<>(children.size());
         DirectorySubspace subspace = null;
-        for (PipelineNode child : children()) {
+        for (PipelineNode child : children) {
             DocumentLocationSink childSink = ctx.sinks().loadDocumentLocationSink(child.id());
             if (childSink == null || childSink.size() == 0) {
                 continue;
@@ -109,11 +110,6 @@ public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode
             }
             ExecutionState childState = ctx.getOrCreateExecutionState(child.id());
             byte[] eqPrefix = eqPrefix(subspace, childSink.entries().getFirst().indexKey());
-            if (hasPageWithPrefix(pages, eqPrefix)) {
-                childSink.clear();
-                childState.setExhausted(true);
-                continue;
-            }
             // A scan returns fewer entries than its limit only when its range has no more entries
             boolean rangeEnded = childSink.size() < childState.getLimit();
             pages.add(new Page(child.id(), childState, childSink.entries(), eqPrefix, rangeEnded));
@@ -127,15 +123,6 @@ public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode
         // Key layout: (ENTRIES, val1, ..., valN, ObjectId)
         Tuple key = subspace.unpack(indexKey);
         return CompoundIndexKeys.entryPrefix(subspace, key.getItems().subList(1, 1 + eqFieldCount));
-    }
-
-    private static boolean hasPageWithPrefix(List<Page> pages, byte[] eqPrefix) {
-        for (Page page : pages) {
-            if (Arrays.equals(page.eqPrefix, eqPrefix)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     // Takes entries from the pages in the SORTBY order and passes each one to the consumer. It
@@ -188,7 +175,7 @@ public class OrderedMergeNode extends AbstractLogicalNode implements LogicalNode
         }
 
         boolean exhausted = true;
-        for (PipelineNode child : children()) {
+        for (PipelineNode child : children(ctx)) {
             if (!ctx.getOrCreateExecutionState(child.id()).isExhausted()) {
                 exhausted = false;
                 break;

@@ -21,5 +21,13 @@ import java.util.List;
 public interface LogicalNode extends PipelineNode {
     List<PipelineNode> children();
 
+    /**
+     * Returns the children that run for this query.
+     *
+     * @param ctx the query context
+     * @return the children to run, in the order they run
+     */
+    List<PipelineNode> children(QueryContext ctx);
+
     void execute(QueryContext ctx);
 }

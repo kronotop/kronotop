@@ -84,10 +84,11 @@ public final class CompoundSortOrder {
     }
 
     /**
-     * Returns the scan direction for a query with an $in filter on one index field.
+     * Returns the scan direction for scans that differ only in the EQ value of one index field, such
+     * as the scans of an $in filter.
      * <p>
-     * The engine runs one scan for each value in the $in list and reads the scans in the order of the
-     * values. With an $in [1, 2] on the index from the class comment:
+     * The engine runs the scans in the order of the values. With the values 1 and 2 on the index
+     * from the class comment:
      * <pre>
      * scan a = 1    (1, 5) (1, 9)
      * scan a = 2    (2, 3) (2, 7)
@@ -103,7 +104,7 @@ public final class CompoundSortOrder {
      *
      * @param index       the compound index
      * @param eqSelectors the index fields that have an EQ filter in the query
-     * @param valueField  the index field that has the $in filter
+     * @param valueField  the index field whose EQ value differs between the scans
      * @param sortBy      the SORTBY fields, in the order the query names them
      * @return the direction of every scan, or {@link ScanDirection#NONE} if the scans cannot return the SORTBY order
      */
@@ -116,19 +117,19 @@ public final class CompoundSortOrder {
     }
 
     /**
-     * Returns the scan direction for a query with an $in filter on one index field, when the
-     * engine merges the scans of the $in values into one result.
+     * Returns the scan direction for scans that differ only in the EQ value of one index field, when
+     * the engine merges the scans into one result.
      *
      * @param index       the compound index
      * @param eqSelectors the index fields that have an EQ filter in the query
-     * @param valueField  the index field that has the $in filter
+     * @param valueField  the index field whose EQ value differs between the scans
      * @param sortBy      the SORTBY fields, in the order the query names them
      * @return the direction of every scan, or {@link ScanDirection#NONE} if the merged result cannot follow the SORTBY order
      */
     public static ScanDirection resolveMerged(CompoundIndexDefinition index, Set<String> eqSelectors,
                                               String valueField, List<SortField> sortBy) {
         // The merge orders entries by the remaining index fields, then by ObjectId. It never
-        // orders them by the $in field.
+        // orders them by the value field.
         //   Index on (a, b), scan a = 1: (1, 5) (1, 9), scan a = 2: (2, 5) (2, 7)
         //   - SORTBY b: works, b comes out as 5, 5, 7, 9.
         //   - SORTBY b, a: fails, the two entries with b = 5 come out in ObjectId order, not in
@@ -141,7 +142,7 @@ public final class CompoundSortOrder {
         return resolveOneValue(index, eqSelectors, valueField, sortBy);
     }
 
-    // Returns the scan direction for one $in value. Its scan has an EQ filter on the $in field.
+    // Returns the scan direction of one scan, which has an EQ filter on the value field.
     private static ScanDirection resolveOneValue(CompoundIndexDefinition index, Set<String> eqSelectors,
                                                  String valueField, List<SortField> sortBy) {
         // A document with a = [1, 2] is in the scan of a = 1 and in the scan of a = 2.
@@ -154,7 +155,7 @@ public final class CompoundSortOrder {
     }
 
     /**
-     * Returns true if the $in field is the first SORTBY field, not counting the fields with an EQ
+     * Returns true if the value field is the first SORTBY field, not counting the fields with an EQ
      * filter. Also returns true if SORTBY names only fields with an EQ filter.
      * <pre>
      * Filters a = 1 and b $in [5, 9]. The scans run in the order of b:
