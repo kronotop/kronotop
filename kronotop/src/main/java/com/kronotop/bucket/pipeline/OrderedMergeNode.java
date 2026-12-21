@@ -65,11 +65,20 @@ public class OrderedMergeNode extends AbstractOrderedNode {
         this.eqFieldCount = first.eqSelectors().size();
     }
 
-    // Clears the pages of the previous round and gives every child the limit of this node. A
-    // child gets the whole limit, because all the entries of a round can come from one child.
+    // Clears the pages of the previous round and splits the limit of this node among the children
+    // that are not exhausted, so a round reads about the limit in total. The merge stops when a
+    // page runs out before its scan ends, so small pages keep the SORTBY order and only need more
+    // rounds.
     void prepareRound(QueryContext ctx) {
-        int limit = ctx.getOrCreateExecutionState(id()).getLimit();
-        for (PipelineNode child : children(ctx)) {
+        List<PipelineNode> children = children(ctx);
+        int nonExhaustedChildren = 0;
+        for (PipelineNode child : children) {
+            if (!ctx.getOrCreateExecutionState(child.id()).isExhausted()) {
+                nonExhaustedChildren++;
+            }
+        }
+        int limit = (int) Math.ceil((double) ctx.getOrCreateExecutionState(id()).getLimit() / nonExhaustedChildren);
+        for (PipelineNode child : children) {
             DocumentLocationSink page = ctx.sinks().loadDocumentLocationSink(child.id());
             if (page != null) {
                 page.clear();
