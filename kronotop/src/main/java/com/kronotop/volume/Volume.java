@@ -167,6 +167,26 @@ public class Volume {
         }
     }
 
+    private static void rejectDuplicateKeys(VolumeEntryUpdate[] entryUpdates) {
+        if (entryUpdates.length < 2) {
+            return;
+        }
+        ObjectOpenHashSet<Versionstamp> keys = new ObjectOpenHashSet<>(entryUpdates.length);
+        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
+            if (!keys.add(entryUpdate.key())) {
+                throw new IllegalArgumentException("Duplicate key: " + entryUpdate.key());
+            }
+        }
+    }
+
+    private static Versionstamp[] keysOf(VersionstampedEntry[] pairs) {
+        Versionstamp[] keys = new Versionstamp[pairs.length];
+        for (int i = 0; i < pairs.length; i++) {
+            keys[i] = pairs[i].key();
+        }
+        return keys;
+    }
+
     private void checkAndCreateDataDir(String dataDir) {
         try {
             Files.createDirectories(Paths.get(dataDir));
@@ -851,26 +871,6 @@ public class Volume {
         EntryMetadata[] entryMetadataList = appendEntries(prefix, entries);
         flushWritableSegment();
         return entryMetadataList;
-    }
-
-    private static void rejectDuplicateKeys(VolumeEntryUpdate[] entryUpdates) {
-        if (entryUpdates.length < 2) {
-            return;
-        }
-        ObjectOpenHashSet<Versionstamp> keys = new ObjectOpenHashSet<>(entryUpdates.length);
-        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
-            if (!keys.add(entryUpdate.key())) {
-                throw new IllegalArgumentException("Duplicate key: " + entryUpdate.key());
-            }
-        }
-    }
-
-    private static Versionstamp[] keysOf(VersionstampedEntry[] pairs) {
-        Versionstamp[] keys = new Versionstamp[pairs.length];
-        for (int i = 0; i < pairs.length; i++) {
-            keys[i] = pairs[i].key();
-        }
-        return keys;
     }
 
     private byte[][] readEncodedMetadata(VolumeSession session, Versionstamp[] keys) {

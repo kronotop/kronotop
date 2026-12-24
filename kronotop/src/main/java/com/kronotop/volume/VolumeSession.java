@@ -30,7 +30,7 @@ import java.util.function.IntSupplier;
  * transaction. It also keeps the uncommitted entries of the transaction with their user versions. A session
  * without a transaction is read-only. The caller commits the transaction. This class is not thread-safe.
  */
-    public class VolumeSession {
+public class VolumeSession {
     private final UserVersion userVersion = new UserVersion();
     private final Transaction transaction;
     private final Prefix prefix;
