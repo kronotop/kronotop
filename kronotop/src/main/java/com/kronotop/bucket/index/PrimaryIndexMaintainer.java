@@ -26,13 +26,15 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.bucket.BucketMetadata;
 import org.bson.types.ObjectId;
 
-import java.util.List;
+import java.util.Arrays;
 
 /**
  * Maintains the primary (_id) index that maps each document's ObjectId to its {@link IndexEntry},
  * and manages versionstamped volume pointers used by the background index builder to track write progress.
  */
 public final class PrimaryIndexMaintainer extends IndexMaintainer {
+    // A volume pointer key holds this value when its document was inserted and deleted in the same transaction.
+    private static final byte[] TOMBSTONE = new byte[0];
 
     /**
      * Inserts a primary index entry for a new document. Writes the ObjectId-to-IndexEntry mapping
@@ -61,6 +63,12 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
         byte[] key = indexSubspace.pack(tuple);
         tr.set(key, indexEntry);
 
+        setVolumePointers(tr, indexSubspace, objectId, userVersion, NULL_VALUE);
+
+        IndexUtil.mutateCardinality(tr, metadata.subspace(), index.definition().id(), 1);
+    }
+
+    private static void setVolumePointers(Transaction tr, DirectorySubspace indexSubspace, byte[] objectId, int userVersion, byte[] value) {
         // Volume Pointer: (VOLUME_POINTER, Versionstamp, ObjectId)
         Tuple volumePointerTuple = Tuple.from(
                 IndexSubspaceMagic.VOLUME_POINTER.getValue(),
@@ -68,7 +76,7 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
                 objectId
         );
         byte[] volumePointer = indexSubspace.packWithVersionstamp(volumePointerTuple);
-        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, volumePointer, NULL_VALUE);
+        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, volumePointer, value);
 
         // Volume Pointer Back Reference: (VOLUME_POINTER_BACK_REF, ObjectId, Versionstamp)
         Tuple volumePointerBackRefTuple = Tuple.from(
@@ -77,14 +85,13 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
                 Versionstamp.incomplete(userVersion)
         );
         byte[] volumePointerBackRef = indexSubspace.packWithVersionstamp(volumePointerBackRefTuple);
-        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, volumePointerBackRef, NULL_VALUE);
-
-        IndexUtil.mutateCardinality(tr, metadata.subspace(), index.definition().id(), 1);
+        tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, volumePointerBackRef, value);
     }
 
     /**
      * Resolves the Versionstamp associated with a document's ObjectId, returning a cached
      * result when available or reading from the VOLUME_POINTER_BACK_REF subspace on a miss.
+     * It skips tombstoned volume pointers.
      *
      * @param tr       the transaction to read from
      * @param index    the resolved primary index
@@ -106,23 +113,26 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
                         objectId
                 )
         );
-        List<KeyValue> results = tr.getRange(Range.startsWith(prefix), 1).asList().join();
-        if (results.isEmpty()) {
-            return null;
+        for (KeyValue keyValue : tr.getRange(Range.startsWith(prefix))) {
+            if (Arrays.equals(keyValue.getValue(), TOMBSTONE)) {
+                continue;
+            }
+            Versionstamp versionstamp = indexSubspace.unpack(keyValue.getKey()).getVersionstamp(2);
+            metadata.volumePointerCache().put(key, versionstamp);
+            return versionstamp;
         }
-        Tuple unpacked = indexSubspace.unpack(results.getFirst().getKey());
-        Versionstamp versionstamp = unpacked.getVersionstamp(2);
-        metadata.volumePointerCache().put(key, versionstamp);
-        return versionstamp;
+        return null;
     }
 
     /**
      * Removes a document's primary index entry from ENTRIES, clears its volume pointer,
-     * and decrements the index cardinality.
+     * and decrements the index cardinality. The volume pointer of a document inserted in the same
+     * transaction gets a tombstone, because its key cannot be cleared before the commit.
      *
      * @param tr           the transaction to mutate
      * @param objectId     the ObjectId bytes of the document being deleted
-     * @param versionstamp the document's versionstamp, used to locate its volume pointer key
+     * @param versionstamp the document's versionstamp, used to locate its volume pointer key. An incomplete
+     *                     versionstamp carries the user version of a document inserted in the same transaction.
      * @param index        the resolved primary index
      * @param metadata     bucket metadata for cardinality updates
      */
@@ -135,25 +145,31 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
     ) {
         DirectorySubspace indexSubspace = index.subspace();
 
-        // Volume Pointer: (VOLUME_POINTER, Versionstamp, ObjectId)
-        byte[] volumePointerKey = indexSubspace.pack(
-                Tuple.from(
-                        IndexSubspaceMagic.VOLUME_POINTER.getValue(),
-                        versionstamp,
-                        objectId
-                )
-        );
-        tr.clear(volumePointerKey);
+        if (versionstamp.isComplete()) {
+            // Volume Pointer: (VOLUME_POINTER, Versionstamp, ObjectId)
+            byte[] volumePointerKey = indexSubspace.pack(
+                    Tuple.from(
+                            IndexSubspaceMagic.VOLUME_POINTER.getValue(),
+                            versionstamp,
+                            objectId
+                    )
+            );
+            tr.clear(volumePointerKey);
 
-        // Volume Pointer Back Reference: (VOLUME_POINTER_BACK_REF, ObjectId, Versionstamp)
-        byte[] volumePointerBackRefKey = indexSubspace.pack(
-                Tuple.from(
-                        IndexSubspaceMagic.VOLUME_POINTER_BACK_REF.getValue(),
-                        objectId,
-                        versionstamp
-                )
-        );
-        tr.clear(volumePointerBackRefKey);
+            // Volume Pointer Back Reference: (VOLUME_POINTER_BACK_REF, ObjectId, Versionstamp)
+            byte[] volumePointerBackRefKey = indexSubspace.pack(
+                    Tuple.from(
+                            IndexSubspaceMagic.VOLUME_POINTER_BACK_REF.getValue(),
+                            objectId,
+                            versionstamp
+                    )
+            );
+            tr.clear(volumePointerBackRefKey);
+        } else {
+            // The document was inserted in this transaction. Its volume pointer keys stay incomplete until
+            // the commit and cannot be cleared, so a tombstone replaces their values.
+            setVolumePointers(tr, indexSubspace, objectId, versionstamp.getUserVersion(), TOMBSTONE);
+        }
 
         // Primary index itself.
         Tuple tuple = Tuple.from(IndexSubspaceMagic.ENTRIES.getValue(), objectId);

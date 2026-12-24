@@ -16,11 +16,25 @@
 
 package com.kronotop.bucket.pipeline;
 
+import com.apple.foundationdb.Transaction;
+import com.apple.foundationdb.tuple.Versionstamp;
+import com.kronotop.bucket.index.PrimaryIndexMaintainer;
+import com.kronotop.bucket.index.SingleFieldIndex;
 import com.kronotop.cluster.Route;
+import com.kronotop.volume.VolumeSession;
 
 import java.util.*;
 
 public class BaseExecutor {
+
+    Versionstamp resolveVolumePointer(Transaction tr, QueryContext ctx, VolumeSession session, SingleFieldIndex primaryIndex, DocumentRef docRef) {
+        Integer uncommittedUserVersion = session.getUncommittedEntry(docRef.entryMetadata());
+        if (uncommittedUserVersion != null) {
+            // The document was inserted in this transaction, so its volume pointer cannot be read before the commit.
+            return Versionstamp.incomplete(uncommittedUserVersion);
+        }
+        return PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
+    }
 
     boolean isPrimary(QueryContext ctx, int shardId) {
         Route route = ctx.env().bucketService().findRoute(shardId);

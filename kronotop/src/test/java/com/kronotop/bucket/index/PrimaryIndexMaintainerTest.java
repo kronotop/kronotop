@@ -514,4 +514,60 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         }
         assertEquals(0, metadata.volumePointerCache().size(), "Cache should remain empty after null result");
     }
+
+    private void setAndDropEntryInSameTransaction(BucketMetadata metadata, SingleFieldIndex primaryIndex, ObjectId objectId, AppendedEntry entry) {
+        try (Transaction tr = context.getTransactionManager().create()) {
+            PrimaryIndexMaintainer.setEntry(
+                    tr, primaryIndex, metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+            );
+            PrimaryIndexMaintainer.dropEntry(
+                    tr, objectId.toByteArray(), Versionstamp.incomplete(entry.userVersion()), primaryIndex, metadata
+            );
+            tr.commit().join();
+        }
+    }
+
+    @Test
+    void shouldReturnNullVolumePointerForEntryDroppedInSameTransaction() {
+        // Behavior: One transaction sets the primary index entry of a document and drops it. After the
+        // commit the document has no volume pointer.
+        BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
+        SingleFieldIndex primaryIndex = metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
+        ObjectId objectId = new ObjectId();
+
+        setAndDropEntryInSameTransaction(metadata, primaryIndex, objectId, getAppendedEntries()[0]);
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            assertNull(PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, objectId.toByteArray(), metadata));
+        }
+    }
+
+    @Test
+    void shouldSkipTombstoneWhenObjectIdIsInsertedAgain() {
+        // Behavior: One transaction sets the primary index entry of a document and drops it. A second
+        // transaction sets an entry for the same ObjectId. The volume pointer of the document is the
+        // versionstamp of the second transaction.
+        BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
+        SingleFieldIndex primaryIndex = metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
+        AppendedEntry entry = getAppendedEntries()[0];
+        ObjectId objectId = new ObjectId();
+
+        setAndDropEntryInSameTransaction(metadata, primaryIndex, objectId, entry);
+
+        CompletableFuture<byte[]> future;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            PrimaryIndexMaintainer.setEntry(
+                    tr, primaryIndex, metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+            );
+            future = tr.getVersionstamp();
+            tr.commit().join();
+        }
+        Versionstamp expected = Versionstamp.complete(future.join(), entry.userVersion());
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            assertEquals(expected, PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, objectId.toByteArray(), metadata));
+        }
+    }
 }

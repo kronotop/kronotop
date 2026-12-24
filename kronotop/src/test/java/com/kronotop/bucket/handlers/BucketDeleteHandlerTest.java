@@ -39,6 +39,7 @@ import com.kronotop.commands.KronotopCommandBuilder;
 import com.kronotop.server.RESPVersion;
 import com.kronotop.server.Response;
 import com.kronotop.server.resp3.*;
+import com.kronotop.volume.VolumeSession;
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.StringCodec;
 import io.netty.buffer.ByteBuf;
@@ -1471,5 +1472,73 @@ class BucketDeleteHandlerTest extends BaseBucketHandlerTest {
         assertInstanceOf(ErrorRedisMessage.class, response);
         String content = ((ErrorRedisMessage) response).content();
         assertEquals("REJECT " + TEST_SHARD_ID + " " + primary.getExternalAddress(), content);
+    }
+
+    @Test
+    void shouldDeleteDocumentInsertedInSameTransaction() {
+        // Behavior: One transaction inserts Alice and then deletes her. After the commit a query returns
+        // no document.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object deleted = run(bucketCmd.delete(TEST_BUCKET, "{\"name\": \"Alice\"}"));
+        if (deleted instanceof ErrorRedisMessage error) {
+            fail(error.content());
+        }
+        assertEquals(1, extractObjectIds(deleted).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        assertEquals(0, extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}"))).size());
+    }
+
+    @Test
+    void shouldDeleteCommittedAndUncommittedDocumentsInSameTransaction() {
+        // Behavior: Bob is already committed. One transaction inserts Alice and then deletes every
+        // document. After the commit a query returns no document.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Bob\"}"));
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object deleted = run(bucketCmd.delete(TEST_BUCKET, "{}"));
+        assertEquals(2, extractObjectIds(deleted).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        assertEquals(0, extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}"))).size());
+    }
+
+    @Test
+    void shouldLeaveNoDocumentAfterInsertUpdateAndDeleteInSameTransaction() {
+        // Behavior: One transaction inserts Alice, sets her age and then deletes her. After the commit a
+        // query returns no document and the volume of the shard holds no entry of the bucket.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object updated = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 30}}"));
+        assertEquals(1, extractObjectIds(updated).size());
+
+        Object deleted = run(bucketCmd.delete(TEST_BUCKET, "{\"name\": \"Alice\"}"));
+        assertEquals(1, extractObjectIds(deleted).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        assertEquals(0, extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}"))).size());
+
+        BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
+        try (Transaction tr = context.getFoundationDB().createTransaction()) {
+            VolumeSession session = new VolumeSession(tr, metadata.prefix());
+            assertFalse(getShard(TEST_SHARD_ID).volume().getRange(session).iterator().hasNext());
+        }
     }
 }
