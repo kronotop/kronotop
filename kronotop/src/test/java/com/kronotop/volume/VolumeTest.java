@@ -220,6 +220,49 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldThrowIllegalArgumentExceptionWhenUpdatingSameKeyTwice() throws IOException {
+        // Behavior: One call updates the same key twice. It fails with IllegalArgumentException.
+        Versionstamp key;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            tr.commit().join();
+            key = result.getVersionstampedKeys()[0];
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntry first = new VersionstampedEntry(key, getEntry());
+            VersionstampedEntry second = new VersionstampedEntry(key, getEntry());
+            assertThrows(IllegalArgumentException.class, () -> volume.update(session, first, second));
+        }
+    }
+
+    @Test
+    void shouldThrowKeyNotFoundExceptionWhenUpdatingMissingKey() throws IOException {
+        // Behavior: The key was appended and then deleted. Updating it fails with KeyNotFoundException.
+        Versionstamp key;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            tr.commit().join();
+            key = result.getVersionstampedKeys()[0];
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntry pair = new VersionstampedEntry(key, getEntry());
+            assertThrows(KeyNotFoundException.class, () -> volume.update(session, pair));
+        }
+    }
+
+    @Test
     void shouldFlushWithoutError() {
         ByteBuffer[] entries = getEntries(2);
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -1980,6 +2023,32 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             assertThrows(EntrySizeExceedsLimitException.class, () -> volume.updateByVersionstampedEntryUpdate(session, update));
+        }
+    }
+
+    @Test
+    void shouldThrowIllegalArgumentExceptionWhenUpdatingByVersionstampedEntryUpdateWithSameKeyTwice() throws IOException {
+        // Behavior: One call carries two updates for the same key. It fails with IllegalArgumentException.
+        Versionstamp key;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            tr.commit().join();
+            key = result.getVersionstampedKeys()[0];
+        }
+
+        EntryMetadata metadata;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VolumeEntry volumeEntry = volume.getRange(session).iterator().next();
+            metadata = EntryMetadata.decode(volumeEntry.metadata());
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntryUpdate first = new VersionstampedEntryUpdate(key, metadata, getEntry());
+            VersionstampedEntryUpdate second = new VersionstampedEntryUpdate(key, metadata, getEntry());
+            assertThrows(IllegalArgumentException.class, () -> volume.updateByVersionstampedEntryUpdate(session, first, second));
         }
     }
 

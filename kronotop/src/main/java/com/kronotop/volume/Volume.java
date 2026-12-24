@@ -34,6 +34,7 @@ import io.github.resilience4j.retry.Retry;
 import io.netty.util.AttributeKey;
 import io.netty.util.AttributeMap;
 import io.netty.util.DefaultAttributeMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -799,14 +800,7 @@ public class Volume {
      * Applies a single update. It adjusts segment cardinality and used bytes,
      * clears the old reverse index entry, writes the new metadata, and writes to the changelog.
      */
-    private UpdatedEntry applyUpdate(
-            VolumeSession session,
-            Versionstamp key,
-            byte[] packedKey,
-            EntryMetadata prevMetadata,
-            byte[] encodedPrevMetadata,
-            EntryMetadata newMetadata
-    ) {
+    private UpdatedEntry applyUpdate(VolumeSession session, Versionstamp key, EntryMetadata prevMetadata, EntryMetadata newMetadata) {
         Transaction tr = session.transaction();
 
         SegmentMetadata prev = getSegmentMetadata(prevMetadata.segmentId());
@@ -827,10 +821,10 @@ public class Volume {
 
         // Update ENTRY_SUBSPACE (forward index)
         byte[] encodedNewMetadata = newMetadata.encode();
-        tr.set(packedKey, encodedNewMetadata);
+        tr.set(subspace.packEntryKey(session.prefix(), key), encodedNewMetadata);
 
         // Update ENTRY_METADATA_SUBSPACE (reverse index)
-        tr.clear(subspace.packEntryMetadataKey(encodedPrevMetadata));
+        tr.clear(subspace.packEntryMetadataKey(prevMetadata.encode()));
         byte[] encodedKey = VersionstampUtil.encodeVersionstampedValue(key);
         tr.set(subspace.packEntryMetadataKey(encodedNewMetadata), encodedKey);
 
@@ -865,35 +859,43 @@ public class Volume {
         return entryMetadataList;
     }
 
-    public UpdateResult update(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, KeyNotFoundException {
-        EntryMetadata[] entryMetadataList = validateAndAppendEntries(session.prefix(), pairs);
+    private static void rejectDuplicateKeys(VersionstampedEntryUpdate[] entries) {
+        if (entries.length < 2) {
+            return;
+        }
+        ObjectOpenHashSet<Versionstamp> keys = new ObjectOpenHashSet<>(entries.length);
+        for (VersionstampedEntryUpdate entry : entries) {
+            if (!keys.add(entry.key())) {
+                throw new IllegalArgumentException("Duplicate key: " + entry.key());
+            }
+        }
+    }
 
-        UpdatedEntry[] updatedEntries = new UpdatedEntry[pairs.length];
+    /**
+     * Replaces the entries stored under the given keys with new ones. The current metadata of each
+     * key is read from FoundationDB.
+     *
+     * @param session the volume session that provides the transaction and prefix
+     * @param pairs   the keys to update and their new entries, must not be empty or repeat a key
+     * @return the update result with the new metadata of all updated entries
+     * @throws KeyNotFoundException     if any key does not exist in this volume
+     * @throws IllegalArgumentException if the pairs array is empty or holds the same key twice
+     * @throws IOException              if a segment write fails
+     */
+    public UpdateResult update(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, KeyNotFoundException {
+        raiseExceptionIfVolumeClosed();
+
         Transaction tr = session.transaction();
-        int index = 0;
-        for (VersionstampedEntry keyEntry : pairs) {
-            Versionstamp key = keyEntry.key();
-            byte[] packedKey = subspace.packEntryKey(session.prefix(), key);
-            byte[] encodedPrevMetadata = tr.get(packedKey).join();
-            if (encodedPrevMetadata == null) {
+        VersionstampedEntryUpdate[] updates = new VersionstampedEntryUpdate[pairs.length];
+        for (int i = 0; i < pairs.length; i++) {
+            Versionstamp key = pairs[i].key();
+            byte[] encodedMetadata = tr.get(subspace.packEntryKey(session.prefix(), key)).join();
+            if (encodedMetadata == null) {
                 throw new KeyNotFoundException(key);
             }
-
-            EntryMetadata prevMetadata = EntryMetadata.decode(encodedPrevMetadata);
-            updatedEntries[index] = applyUpdate(session, key, packedKey, prevMetadata, encodedPrevMetadata, entryMetadataList[index]);
-            index++;
+            updates[i] = new VersionstampedEntryUpdate(key, EntryMetadata.decode(encodedMetadata), pairs[i].entry());
         }
-
-        triggerWatchers(tr);
-
-        raiseExceptionIfVolumeReadOnly();
-        stats.addUpdates(pairs.length);
-        long totalBytes = 0;
-        for (VersionstampedEntry pair : pairs) {
-            totalBytes += pair.entry().limit();
-        }
-        stats.addBytesAppended(totalBytes);
-        return new UpdateResult(updatedEntries, entryMetadataCache.load(session.prefix())::put);
+        return updateByVersionstampedEntryUpdate(session, updates);
     }
 
     public UpdateResult updateByVersionstampedEntryUpdate(VolumeSession session, VersionstampedEntryUpdate... entries) throws IOException {
@@ -909,6 +911,7 @@ public class Volume {
                 throw new EntrySizeExceedsLimitException();
             }
         }
+        rejectDuplicateKeys(entries);
 
         ByteBuffer[] buffers = new ByteBuffer[entries.length];
         for (int i = 0; i < entries.length; i++) {
@@ -920,16 +923,7 @@ public class Volume {
         UpdatedEntry[] updatedEntries = new UpdatedEntry[entries.length];
         int index = 0;
         for (VersionstampedEntryUpdate entry : entries) {
-            byte[] packedKey = subspace.packEntryKey(session.prefix(), entry.key());
-            byte[] encodedPrevMetadata = entry.metadata().encode();
-            updatedEntries[index] = applyUpdate(
-                    session,
-                    entry.key(),
-                    packedKey,
-                    entry.metadata(),
-                    encodedPrevMetadata,
-                    newMetadataList[index]
-            );
+            updatedEntries[index] = applyUpdate(session, entry.key(), entry.metadata(), newMetadataList[index]);
             index++;
         }
 
