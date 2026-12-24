@@ -332,6 +332,62 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldGetUpdatedEntryAfterUpdatingEntryAppendedInSameTransaction() throws IOException, KeyNotFoundException {
+        // Behavior: An entry is appended and then updated in the same transaction. After the commit, reading
+        // the entry through the metadata cache returns the updated value.
+        ByteBuffer updatedEntry = getEntry();
+        AppendResult appendResult;
+        UpdateResult updateResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, getEntries(1));
+            Versionstamp incompleteKey = Versionstamp.incomplete(appendResult.getAppendedEntries()[0].userVersion());
+            updateResult = volume.update(session, new VersionstampedEntry(incompleteKey, updatedEntry));
+            tr.commit().join();
+        }
+        Versionstamp key = appendResult.getVersionstampedKeys()[0];
+        updateResult.complete();
+
+        // A session without a transaction reads the metadata from the cache.
+        VolumeSession session = new VolumeSession(volumeTestPrefix);
+        assertEquals(updatedEntry.rewind(), volume.get(session, key));
+    }
+
+    @Test
+    void shouldUpdateEntryTwiceAfterAppendingInSameTransaction() throws IOException, KeyNotFoundException {
+        // Behavior: An entry is appended and then updated twice in the same transaction. After the commit the
+        // volume holds one entry with the second value and one reverse index record.
+        ByteBuffer secondEntry = getEntry();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            Versionstamp key = Versionstamp.incomplete(result.getAppendedEntries()[0].userVersion());
+            volume.update(session, new VersionstampedEntry(key, getEntry()));
+            volume.update(session, new VersionstampedEntry(key, secondEntry));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(secondEntry.rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
+        }
+        assertEquals(1, loadEntryMetadata().size());
+    }
+
+    @Test
+    void shouldThrowKeyNotFoundExceptionWhenUpdatingUnknownIncompleteKey() {
+        // Behavior: An incomplete key is updated, but the transaction appended no entry. It fails with
+        // KeyNotFoundException.
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntry pair = new VersionstampedEntry(Versionstamp.incomplete(0), getEntry());
+            assertThrows(KeyNotFoundException.class, () -> volume.update(session, pair));
+        }
+    }
+
+    @Test
     void shouldFlushWithoutError() {
         ByteBuffer[] entries = getEntries(2);
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -1725,6 +1781,50 @@ class VolumeTest extends BaseVolumeIntegrationTest {
                     assertEquals(volumeTestPrefix.asLong(), valueTuple.getLong(6));
                 }
             }
+        }
+    }
+
+    @Test
+    void shouldRecordAppendAndUpdateOperationsInChangeLogWhenUpdatingInSameTransaction() throws IOException, KeyNotFoundException {
+        // Behavior: An entry is appended and then updated in the same transaction. The changelog holds an
+        // append and an update record under the entry's key, and the update record carries the appended
+        // metadata as the previous one.
+        AppendResult appendResult;
+        UpdateResult updateResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, getEntries(1));
+            Versionstamp incompleteKey = Versionstamp.incomplete(appendResult.getAppendedEntries()[0].userVersion());
+            updateResult = volume.update(session, new VersionstampedEntry(incompleteKey, getEntry()));
+            tr.commit().join();
+        }
+        Versionstamp key = appendResult.getVersionstampedKeys()[0];
+        EntryMetadata appendedMetadata = appendResult.getAppendedEntries()[0].metadata();
+        EntryMetadata updatedMetadata = updateResult.entries()[0].metadata();
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            Range range = subspace.range(Tuple.from(Subspaces.CHANGELOG_SUBSPACE));
+            List<KeyValue> changeLogEntries = tr.getRange(range).asList().join();
+
+            assertEquals(2, changeLogEntries.size());
+
+            Tuple appendKeyTuple = subspace.unpack(changeLogEntries.get(0).getKey());
+            assertEquals(OperationKind.APPEND, OperationKind.valueOf((byte) appendKeyTuple.getLong(3)));
+            assertEquals(key, appendKeyTuple.getVersionstamp(4));
+
+            Tuple updateKeyTuple = subspace.unpack(changeLogEntries.get(1).getKey());
+            assertEquals(OperationKind.UPDATE, OperationKind.valueOf((byte) updateKeyTuple.getLong(3)));
+            assertEquals(key, updateKeyTuple.getVersionstamp(4));
+
+            Tuple updateValueTuple = Tuple.fromBytes(changeLogEntries.get(1).getValue());
+            // Current metadata
+            assertEquals(updatedMetadata.segmentId(), updateValueTuple.getLong(0));
+            assertEquals(updatedMetadata.position(), updateValueTuple.getLong(1));
+            assertEquals(updatedMetadata.length(), updateValueTuple.getLong(2));
+            // Previous metadata
+            assertEquals(appendedMetadata.segmentId(), updateValueTuple.getLong(3));
+            assertEquals(appendedMetadata.position(), updateValueTuple.getLong(4));
+            assertEquals(appendedMetadata.length(), updateValueTuple.getLong(5));
         }
     }
 

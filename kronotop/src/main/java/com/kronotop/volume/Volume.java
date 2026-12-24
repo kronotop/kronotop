@@ -187,6 +187,26 @@ public class Volume {
         return keys;
     }
 
+    private static Versionstamp[] completeKeysOf(Versionstamp[] keys) {
+        int count = 0;
+        for (Versionstamp key : keys) {
+            if (key.isComplete()) {
+                count++;
+            }
+        }
+        if (count == keys.length) {
+            return keys;
+        }
+        Versionstamp[] completeKeys = new Versionstamp[count];
+        int index = 0;
+        for (Versionstamp key : keys) {
+            if (key.isComplete()) {
+                completeKeys[index++] = key;
+            }
+        }
+        return completeKeys;
+    }
+
     private void checkAndCreateDataDir(String dataDir) {
         try {
             Files.createDirectories(Paths.get(dataDir));
@@ -527,6 +547,26 @@ public class Volume {
         }
     }
 
+    private void writeVersionstampedIndexes(VolumeSession session, int userVersion, EntryMetadata metadata, byte[] metadataBytes) {
+        Transaction tr = session.transaction();
+        byte[] versionstampedValue = Tuple.from(Versionstamp.incomplete(userVersion)).packWithVersionstamp();
+        tr.mutate(
+                MutationType.SET_VERSIONSTAMPED_KEY,
+                subspace.packEntryKeyWithVersionstamp(session.prefix(), userVersion),
+                metadataBytes
+        );
+        tr.mutate(
+                MutationType.SET_VERSIONSTAMPED_VALUE,
+                subspace.packEntryMetadataKey(metadataBytes),
+                versionstampedValue
+        );
+        tr.mutate(
+                MutationType.SET_VERSIONSTAMPED_VALUE,
+                subspace.packSegmentPositionKey(metadata.segmentId(), metadata.position(), metadata.length()),
+                versionstampedValue
+        );
+    }
+
     /**
      * Writes entry metadata to FoundationDB within the session's transaction.
      * For each entry it stores the metadata under a versionstamped key (prefix plus versionstamp),
@@ -547,26 +587,11 @@ public class Volume {
         for (int index = 0; index < entries.length; index++) {
             EntryMetadata metadata = entries[index];
             int userVersion = session.getAndIncrementUserVersion();
-            VolumeEntryId id = new VolumeEntryId(metadata.segmentId(), metadata.position());
-            session.setUncommittedEntry(id, userVersion);
+            session.setUncommittedEntry(metadata, userVersion);
 
             byte[] metadataBytes = metadata.encode();
             appendedEntries[index] = new AppendedEntry(index, userVersion, metadata, metadataBytes);
-            tr.mutate(
-                    MutationType.SET_VERSIONSTAMPED_KEY,
-                    subspace.packEntryKeyWithVersionstamp(session.prefix(), userVersion),
-                    metadataBytes
-            );
-            tr.mutate(
-                    MutationType.SET_VERSIONSTAMPED_VALUE,
-                    subspace.packEntryMetadataKey(metadataBytes),
-                    Tuple.from(Versionstamp.incomplete(userVersion)).packWithVersionstamp()
-            );
-            tr.mutate(
-                    MutationType.SET_VERSIONSTAMPED_VALUE,
-                    subspace.packSegmentPositionKey(metadata.segmentId(), metadata.position(), metadata.length()),
-                    Tuple.from(Versionstamp.incomplete(userVersion)).packWithVersionstamp()
-            );
+            writeVersionstampedIndexes(session, userVersion, metadata, metadataBytes);
 
             SegmentMetadata segmentMetadata = getSegmentMetadata(metadata.segmentId());
             segmentMetadata.increaseCardinalityByOne(session);
@@ -632,7 +657,7 @@ public class Volume {
         }
         stats.addBytesAppended(totalBytes);
 
-        return new AppendResult(result.versionstampFuture(), result.entries(), entryMetadataCache.load(session.prefix())::put);
+        return new AppendResult(result.versionstampFuture(), result.entries(), session, entryMetadataCache.load(session.prefix())::put);
     }
 
     /**
@@ -833,12 +858,25 @@ public class Volume {
         }
         curr.increaseUsedBytes(session, newMetadata.length());
 
-        // Update ENTRY_SUBSPACE (forward index)
         byte[] encodedNewMetadata = newMetadata.encode();
+
+        // Clear the old record in ENTRY_METADATA_SUBSPACE (reverse index)
+        tr.clear(subspace.packEntryMetadataKey(prevMetadata.encode()));
+
+        Integer uncommittedUserVersion = session.getUncommittedEntry(prevMetadata);
+        if (uncommittedUserVersion != null) {
+            // The entry was appended in this transaction, so its key stays incomplete until the commit.
+            int userVersion = uncommittedUserVersion;
+            writeVersionstampedIndexes(session, userVersion, newMetadata, encodedNewMetadata);
+            changeLog.updateOperation(tr, prevMetadata, newMetadata, session.prefix(), userVersion);
+            session.replaceUncommittedEntry(newMetadata, userVersion);
+            return new UpdatedEntry(Versionstamp.incomplete(userVersion), newMetadata, encodedNewMetadata);
+        }
+
+        // Update ENTRY_SUBSPACE (forward index)
         tr.set(subspace.packEntryKey(session.prefix(), key), encodedNewMetadata);
 
         // Update ENTRY_METADATA_SUBSPACE (reverse index)
-        tr.clear(subspace.packEntryMetadataKey(prevMetadata.encode()));
         byte[] encodedKey = VersionstampUtil.encodeVersionstampedValue(key);
         tr.set(subspace.packEntryMetadataKey(encodedNewMetadata), encodedKey);
 
@@ -889,10 +927,11 @@ public class Volume {
 
     /**
      * Replaces the entries stored under the given keys with new ones. The current metadata of each
-     * key is read from FoundationDB.
+     * key is read from FoundationDB, or from the session if the entry was appended in the same transaction.
      *
      * @param session the volume session that provides the transaction and prefix
-     * @param pairs   the keys to update and their new entries, must not be empty or repeat a key
+     * @param pairs   the keys to update and their new entries, must not be empty or repeat a key. An
+     *                incomplete key carries the user version of an entry appended in the same transaction.
      * @return the update result with the new metadata of all updated entries
      * @throws KeyNotFoundException     if any key does not exist in this volume
      * @throws IllegalArgumentException if the pairs array is empty or holds the same key twice
@@ -902,13 +941,25 @@ public class Volume {
         raiseExceptionIfVolumeClosed();
 
         Versionstamp[] keys = keysOf(pairs);
-        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
+        byte[][] encodedMetadataList = readEncodedMetadata(session, completeKeysOf(keys));
         VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[pairs.length];
+        int encodedMetadataIndex = 0;
         for (int i = 0; i < pairs.length; i++) {
-            if (encodedMetadataList[i] == null) {
-                throw new KeyNotFoundException(keys[i]);
+            Versionstamp key = keys[i];
+            EntryMetadata prevMetadata = null;
+            if (key.isComplete()) {
+                byte[] encodedMetadata = encodedMetadataList[encodedMetadataIndex++];
+                if (encodedMetadata != null) {
+                    prevMetadata = EntryMetadata.decode(encodedMetadata);
+                }
+            } else {
+                // The entry was appended in this transaction. FoundationDB cannot read its key before the commit.
+                prevMetadata = session.getUncommittedEntryMetadata(key.getUserVersion());
             }
-            entryUpdates[i] = new VolumeEntryUpdate(keys[i], EntryMetadata.decode(encodedMetadataList[i]), pairs[i].entry());
+            if (prevMetadata == null) {
+                throw new KeyNotFoundException(key);
+            }
+            entryUpdates[i] = new VolumeEntryUpdate(key, prevMetadata, pairs[i].entry());
         }
         return updateByRef(session, entryUpdates);
     }

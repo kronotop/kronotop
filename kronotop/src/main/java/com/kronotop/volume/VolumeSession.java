@@ -17,6 +17,7 @@
 package com.kronotop.volume;
 
 import com.apple.foundationdb.Transaction;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
@@ -35,7 +36,8 @@ public class VolumeSession {
     private final Transaction transaction;
     private final Prefix prefix;
     private final IntSupplier userVersionSupplier;
-    private final Map<VolumeEntryId, Integer> uncommittedEntries = new HashMap<>();
+    private final Map<VolumeEntryId, Integer> uncommittedUserVersions = new HashMap<>();
+    private final Int2ObjectOpenHashMap<EntryMetadata> uncommittedEntries = new Int2ObjectOpenHashMap<>();
 
     /**
      * Creates a read-only session.
@@ -98,23 +100,56 @@ public class VolumeSession {
         return userVersion.getAndIncrement();
     }
 
+    private static VolumeEntryId idOf(EntryMetadata metadata) {
+        return new VolumeEntryId(metadata.segmentId(), metadata.position());
+    }
+
     /**
      * Records an entry appended in this session together with its user version.
      *
-     * @param id          the id of the appended entry
+     * @param metadata    the metadata of the appended entry
      * @param userVersion the user version given to the entry
-     * @throws IllegalStateException if the entry is already set
+     * @throws IllegalStateException if the entry or the user version is already set
      */
-    public void setUncommittedEntry(@Nonnull VolumeEntryId id, int userVersion) {
-        if (uncommittedEntries.putIfAbsent(id, userVersion) != null) {
+    public void setUncommittedEntry(@Nonnull EntryMetadata metadata, int userVersion) {
+        if (uncommittedEntries.containsKey(userVersion) || uncommittedUserVersions.putIfAbsent(idOf(metadata), userVersion) != null) {
             throw new IllegalStateException("Uncommitted entry is already set");
         }
+        uncommittedEntries.put(userVersion, metadata);
+    }
+
+    /**
+     * Points the user version of an uncommitted entry at new metadata, after the entry is updated in this
+     * session.
+     *
+     * @param metadata    the new metadata of the entry
+     * @param userVersion the user version given to the entry
+     * @throws IllegalStateException if the user version is not set
+     */
+    public void replaceUncommittedEntry(@Nonnull EntryMetadata metadata, int userVersion) {
+        EntryMetadata previous = uncommittedEntries.get(userVersion);
+        if (previous == null) {
+            throw new IllegalStateException("Uncommitted entry is not set");
+        }
+        uncommittedUserVersions.remove(idOf(previous));
+        uncommittedUserVersions.put(idOf(metadata), userVersion);
+        uncommittedEntries.put(userVersion, metadata);
     }
 
     /**
      * Returns the user version of an entry appended in this session, or null if the entry is not set.
      */
-    public @Nullable Integer getUncommittedEntry(@Nonnull VolumeEntryId id) {
-        return uncommittedEntries.get(id);
+    public @Nullable Integer getUncommittedEntry(@Nonnull EntryMetadata metadata) {
+        if (uncommittedUserVersions.isEmpty()) {
+            return null;
+        }
+        return uncommittedUserVersions.get(idOf(metadata));
+    }
+
+    /**
+     * Returns the current metadata of an entry appended in this session, or null if the user version is not set.
+     */
+    public @Nullable EntryMetadata getUncommittedEntryMetadata(int userVersion) {
+        return uncommittedEntries.get(userVersion);
     }
 }

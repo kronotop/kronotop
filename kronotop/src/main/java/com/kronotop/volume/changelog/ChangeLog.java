@@ -391,11 +391,40 @@ public class ChangeLog {
                                 EntryMetadata metadata,
                                 Prefix prefix,
                                 Versionstamp versionstamp) {
+        emitUpdate(tr, prevMetadata, metadata, prefix, versionstamp);
+    }
+
+    /**
+     * Records an update operation for an entry that was appended in the same transaction and has an
+     * incomplete versionstamp.
+     *
+     * @param tr           the transaction to use
+     * @param prevMetadata the previous entry metadata before the update
+     * @param metadata     the new entry metadata after the update
+     * @param prefix       the prefix associated with the entry
+     * @param userVersion  the user version for the versionstamp
+     */
+    public void updateOperation(Transaction tr,
+                                EntryMetadata prevMetadata,
+                                EntryMetadata metadata,
+                                Prefix prefix,
+                                int userVersion) {
+        emitUpdate(tr, prevMetadata, metadata, prefix, Versionstamp.incomplete(userVersion));
+    }
+
+    private void emitUpdate(Transaction tr,
+                            EntryMetadata prevMetadata,
+                            EntryMetadata metadata,
+                            Prefix prefix,
+                            Versionstamp versionstamp) {
         long sequenceNumber = nextSequenceNumber(tr);
         Tuple primaryKeyTuple = getPrimaryKeyTuple(sequenceNumber, ParentOperationKind.LIFECYCLE, OperationKind.UPDATE, versionstamp);
-        byte[] key = subspace.pack(primaryKeyTuple);
         byte[] value = packValueForUpdate(metadata, prevMetadata, prefix);
-        tr.set(key, value);
+        if (versionstamp.isComplete()) {
+            tr.set(subspace.pack(primaryKeyTuple), value);
+        } else {
+            tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, subspace.packWithVersionstamp(primaryKeyTuple), value);
+        }
         setBackPointer(tr, metadata.segmentId(), metadata.position(), sequenceNumber);
         setBackPointer(tr, prevMetadata.segmentId(), prevMetadata.position(), sequenceNumber);
     }

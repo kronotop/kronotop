@@ -18,30 +18,63 @@ package com.kronotop.volume;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
 class VolumeSessionTest {
+    private final Prefix prefix = new Prefix("users");
+    private final EntryMetadata metadata = new EntryMetadata(1, prefix.asBytes(), 128, 10, 1);
 
     @Test
     void shouldReturnUserVersionOfUncommittedEntry() {
         // Behavior: An entry is set with a user version. Reading the same entry returns that user version.
-        VolumeSession session = new VolumeSession(new Prefix("users"));
-        VolumeEntryId id = new VolumeEntryId(1, 128);
+        VolumeSession session = new VolumeSession(prefix);
 
-        session.setUncommittedEntry(id, 7);
+        session.setUncommittedEntry(metadata, 7);
 
-        assertEquals(7, session.getUncommittedEntry(id));
+        assertEquals(7, session.getUncommittedEntry(metadata));
+    }
+
+    @Test
+    void shouldReturnMetadataOfUncommittedEntry() {
+        // Behavior: An entry is set with a user version. Reading that user version returns the entry's metadata.
+        VolumeSession session = new VolumeSession(prefix);
+
+        session.setUncommittedEntry(metadata, 7);
+
+        assertSame(metadata, session.getUncommittedEntryMetadata(7));
     }
 
     @Test
     void shouldRejectSettingUncommittedEntryTwice() {
         // Behavior: An entry is set once. Setting the same entry again fails and the first user version stays.
-        VolumeSession session = new VolumeSession(new Prefix("users"));
-        VolumeEntryId id = new VolumeEntryId(1, 128);
-        session.setUncommittedEntry(id, 7);
+        VolumeSession session = new VolumeSession(prefix);
+        session.setUncommittedEntry(metadata, 7);
 
-        assertThrows(IllegalStateException.class, () -> session.setUncommittedEntry(id, 8));
-        assertEquals(7, session.getUncommittedEntry(id));
+        assertThrows(IllegalStateException.class, () -> session.setUncommittedEntry(metadata, 8));
+        assertEquals(7, session.getUncommittedEntry(metadata));
+        assertNull(session.getUncommittedEntryMetadata(8));
+    }
+
+    @Test
+    void shouldReplaceMetadataOfUncommittedEntry() {
+        // Behavior: An entry is set, then replaced with new metadata. The user version now belongs to the new
+        // metadata and the old metadata is no longer set.
+        VolumeSession session = new VolumeSession(prefix);
+        EntryMetadata newMetadata = new EntryMetadata(1, prefix.asBytes(), 256, 10, 1);
+        session.setUncommittedEntry(metadata, 7);
+
+        session.replaceUncommittedEntry(newMetadata, 7);
+
+        assertSame(newMetadata, session.getUncommittedEntryMetadata(7));
+        assertEquals(7, session.getUncommittedEntry(newMetadata));
+        assertNull(session.getUncommittedEntry(metadata));
+    }
+
+    @Test
+    void shouldRejectReplacingUnsetUncommittedEntry() {
+        // Behavior: No entry is set. Replacing the metadata of a user version fails.
+        VolumeSession session = new VolumeSession(prefix);
+
+        assertThrows(IllegalStateException.class, () -> session.replaceUncommittedEntry(metadata, 7));
     }
 }

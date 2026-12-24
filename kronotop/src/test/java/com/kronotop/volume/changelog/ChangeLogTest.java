@@ -300,6 +300,37 @@ class ChangeLogTest extends BaseStandaloneInstanceTest {
     }
 
     @Test
+    void shouldRecordUpdateOperation_withUserVersion() {
+        // Behavior: An entry is appended and updated in the same transaction under one user version.
+        // After the commit the changelog holds an append and an update record with the same versionstamp.
+        DirectorySubspace subspace = createOrOpenSubspaceUnderCluster("test-changelog-update-user-version");
+        ChangeLog changeLog = new ChangeLog(context, subspace);
+        Prefix prefix = new Prefix("test-prefix");
+
+        EntryMetadata prevMetadata = new EntryMetadata(1L, prefix.asBytes(), 100L, 50L, 1);
+        EntryMetadata metadata = new EntryMetadata(1L, prefix.asBytes(), 150L, 75L, 2);
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            changeLog.appendOperation(tr, prevMetadata, prefix, 0);
+            changeLog.updateOperation(tr, prevMetadata, metadata, prefix, 0);
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            Range range = subspace.range(Tuple.from(CHANGELOG_SUBSPACE));
+            List<KeyValue> results = tr.getRange(range).asList().join();
+
+            assertEquals(2, results.size());
+
+            Tuple appendKeyTuple = subspace.unpack(results.get(0).getKey());
+            Tuple updateKeyTuple = subspace.unpack(results.get(1).getKey());
+            assertEquals(OperationKind.APPEND, OperationKind.valueOf((byte) appendKeyTuple.getLong(3)));
+            assertEquals(OperationKind.UPDATE, OperationKind.valueOf((byte) updateKeyTuple.getLong(3)));
+            assertEquals(appendKeyTuple.getVersionstamp(4), updateKeyTuple.getVersionstamp(4));
+        }
+    }
+
+    @Test
     void shouldReturnSequenceNumber_whenExactPositionMatch() {
         DirectorySubspace subspace = createOrOpenSubspaceUnderCluster("test-aligned-seq");
         ChangeLog changeLog = new ChangeLog(context, subspace);

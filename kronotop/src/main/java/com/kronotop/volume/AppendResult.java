@@ -24,12 +24,14 @@ import java.util.function.BiConsumer;
 public class AppendResult {
     private final CompletableFuture<byte[]> future;
     private final AppendedEntry[] appendedEntries;
+    private final VolumeSession session;
     private final BiConsumer<Versionstamp, EntryMetadata> cacheUpdater;
     private volatile boolean calledOnce = false;
 
-    AppendResult(CompletableFuture<byte[]> future, AppendedEntry[] appendedEntries, BiConsumer<Versionstamp, EntryMetadata> cacheUpdater) {
+    AppendResult(CompletableFuture<byte[]> future, AppendedEntry[] appendedEntries, VolumeSession session, BiConsumer<Versionstamp, EntryMetadata> cacheUpdater) {
         this.future = future;
         this.appendedEntries = appendedEntries;
+        this.session = session;
         this.cacheUpdater = cacheUpdater;
     }
 
@@ -42,7 +44,9 @@ public class AppendResult {
         Versionstamp[] versionstampedKeys = new Versionstamp[appendedEntries.length];
         for (AppendedEntry appendedEntry : appendedEntries) {
             Versionstamp versionstampedKey = Versionstamp.complete(trVersion, appendedEntry.userVersion());
-            cacheUpdater.accept(versionstampedKey, appendedEntry.metadata());
+            // The session holds the latest metadata, which differs from the appended one if the entry
+            // was updated in the same transaction.
+            cacheUpdater.accept(versionstampedKey, session.getUncommittedEntryMetadata(appendedEntry.userVersion()));
             versionstampedKeys[appendedEntry.index()] = versionstampedKey;
         }
         return versionstampedKeys;
