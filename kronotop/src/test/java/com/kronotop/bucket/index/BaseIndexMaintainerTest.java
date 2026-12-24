@@ -48,8 +48,7 @@ public class BaseIndexMaintainerTest extends BaseStandaloneInstanceTest {
 
     protected AppendedEntry createAppendedEntry(int userVersion) {
         EntryMetadata metadata = nextEntryMetadata();
-        VolumeEntryId id = new VolumeEntryId(metadata.segmentId(), metadata.position());
-        return new AppendedEntry(id, userVersion, userVersion, metadata, metadata.encode());
+        return new AppendedEntry(userVersion, userVersion, metadata, metadata.encode());
     }
 
     protected AppendedEntry[] getAppendedEntries() {

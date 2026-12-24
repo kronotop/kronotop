@@ -19,11 +19,10 @@ package com.kronotop.volume;
 /**
  * Describes an entry appended to a volume and the metadata written for it.
  *
- * @param id            the id of the entry, unique within the volume
  * @param index         the position of the entry in the appended batch
  * @param userVersion   the user version of the entry's versionstamp
  * @param metadata      the metadata of the entry
  * @param metadataBytes the encoded form of {@code metadata}
  */
-public record AppendedEntry(VolumeEntryId id, int index, int userVersion, EntryMetadata metadata, byte[] metadataBytes) {
+public record AppendedEntry(int index, int userVersion, EntryMetadata metadata, byte[] metadataBytes) {
 }
