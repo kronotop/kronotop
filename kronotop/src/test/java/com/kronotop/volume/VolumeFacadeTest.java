@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -68,6 +69,28 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
             for (Versionstamp versionstamp : versionstampedKeys) {
                 assertNull(volume.get(session, versionstamp));
             }
+        }
+    }
+
+    @Test
+    void shouldDeleteByRefEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted by ref through VolumeFacade in the
+        // same transaction. After the commit the volume holds only the second entry.
+        ByteBuffer[] entries = getEntries(2);
+        VolumeFacade facade = new VolumeFacade(context);
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendedEntry appendedEntry = volume.append(session, entries).getAppendedEntries()[0];
+            Versionstamp key = Versionstamp.incomplete(appendedEntry.userVersion());
+            facade.deleteByRef(new VolumeSubspace(subspace), session, new VolumeEntryRef(key, appendedEntry.metadata()));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(entries[1].rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
         }
     }
 

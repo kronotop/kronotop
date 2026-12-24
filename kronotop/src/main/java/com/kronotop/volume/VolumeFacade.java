@@ -56,10 +56,26 @@ public class VolumeFacade {
     ) {
         Objects.requireNonNull(key);
         Transaction tr = session.transaction();
-        tr.clear(subspace.packEntryKey(session.prefix(), key));
         tr.clear(subspace.packEntryMetadataKey(metadata.encode()));
         segmentMetadata.decreaseCardinalityByOne(session);
         segmentMetadata.increaseUsedBytes(session, -metadata.length());
+
+        Integer uncommittedUserVersion = session.getUncommittedEntry(metadata);
+        if (uncommittedUserVersion != null) {
+            // The entry was appended in this transaction. Its key stays incomplete until the commit and
+            // cannot be cleared, so a tombstone replaces its value.
+            int userVersion = uncommittedUserVersion;
+            tr.mutate(
+                    MutationType.SET_VERSIONSTAMPED_KEY,
+                    subspace.packEntryKeyWithVersionstamp(session.prefix(), userVersion),
+                    EntryMetadata.TOMBSTONE
+            );
+            changeLog.deleteOperation(tr, metadata, session.prefix(), userVersion);
+            session.removeUncommittedEntry(userVersion);
+            return;
+        }
+
+        tr.clear(subspace.packEntryKey(session.prefix(), key));
         changeLog.deleteOperation(tr, metadata, session.prefix(), key);
     }
 

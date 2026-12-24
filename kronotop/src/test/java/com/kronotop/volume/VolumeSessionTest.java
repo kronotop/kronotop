@@ -77,4 +77,24 @@ class VolumeSessionTest {
 
         assertThrows(IllegalStateException.class, () -> session.replaceUncommittedEntry(metadata, 7));
     }
+
+    @Test
+    void shouldRemoveUncommittedEntry() {
+        // Behavior: An entry is set, then removed. Neither the entry nor its user version is set anymore.
+        VolumeSession session = new VolumeSession(prefix);
+        session.setUncommittedEntry(metadata, 7);
+
+        session.removeUncommittedEntry(7);
+
+        assertNull(session.getUncommittedEntry(metadata));
+        assertNull(session.getUncommittedEntryMetadata(7));
+    }
+
+    @Test
+    void shouldRejectRemovingUnsetUncommittedEntry() {
+        // Behavior: No entry is set. Removing a user version fails.
+        VolumeSession session = new VolumeSession(prefix);
+
+        assertThrows(IllegalStateException.class, () -> session.removeUncommittedEntry(7));
+    }
 }

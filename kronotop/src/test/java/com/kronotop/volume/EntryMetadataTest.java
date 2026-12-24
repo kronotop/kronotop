@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class EntryMetadataTest {
 
@@ -62,6 +63,12 @@ class EntryMetadataTest {
 
         EntryMetadata decoded = EntryMetadata.decode(result);
         assertThat(entry).usingRecursiveComparison().isEqualTo(decoded);
+    }
+
+    @Test
+    void shouldReturnNullWhenDecodingTombstone() {
+        // Behavior: The value of an entry key is a tombstone. Decoding it returns null.
+        assertNull(EntryMetadata.decodeOrNull(EntryMetadata.TOMBSTONE));
     }
 
     @Test

@@ -326,6 +326,53 @@ class VolumeIterableTest extends BaseVolumeIntegrationTest {
         }
     }
 
+    // Appends five entries and deletes the ones at the given indexes in the same transaction, then returns the
+    // keys of all entries.
+    private Versionstamp[] appendFiveEntriesAndDeleteInSameTransaction(int... deletedIndexes) throws IOException {
+        AppendResult result;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            result = volume.append(session, getEntries(5));
+            for (int index : deletedIndexes) {
+                volume.delete(session, Versionstamp.incomplete(result.getAppendedEntries()[index].userVersion()));
+            }
+            tr.commit().join();
+        }
+        return result.getVersionstampedKeys();
+    }
+
+    @Test
+    void shouldFillLimitWhenRangeHoldsDeletedEntries() throws IOException {
+        // Behavior: Five entries are appended and the first and third are deleted in the same transaction.
+        // A scan with limit 2 returns the second and fourth entries.
+        Versionstamp[] versionstampedKeys = appendFiveEntriesAndDeleteInSameTransaction(0, 2);
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            List<Versionstamp> retrievedKeys = new ArrayList<>();
+            for (VolumeEntry volumeEntry : volume.getRange(session, 2)) {
+                retrievedKeys.add(volumeEntry.key());
+            }
+            assertEquals(List.of(versionstampedKeys[1], versionstampedKeys[3]), retrievedKeys);
+        }
+    }
+
+    @Test
+    void shouldFillLimitInReverseWhenRangeHoldsDeletedEntries() throws IOException {
+        // Behavior: Five entries are appended and the third and fifth are deleted in the same transaction.
+        // A reverse scan with limit 2 returns the fourth and second entries.
+        Versionstamp[] versionstampedKeys = appendFiveEntriesAndDeleteInSameTransaction(2, 4);
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            List<Versionstamp> retrievedKeys = new ArrayList<>();
+            for (VolumeEntry volumeEntry : volume.getRange(session, 2, true)) {
+                retrievedKeys.add(volumeEntry.key());
+            }
+            assertEquals(List.of(versionstampedKeys[3], versionstampedKeys[1]), retrievedKeys);
+        }
+    }
+
     @Test
     void shouldCombineRangeAndLimit() throws IOException {
         ByteBuffer[] entries = getEntries(5);

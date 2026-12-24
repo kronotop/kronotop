@@ -371,9 +371,30 @@ public class ChangeLog {
      * @param versionstamp the complete versionstamp
      */
     public void deleteOperation(Transaction tr, EntryMetadata metadata, Prefix prefix, Versionstamp versionstamp) {
+        emitDelete(tr, metadata, prefix, versionstamp);
+    }
+
+    /**
+     * Records a delete operation for an entry that was appended in the same transaction and has an
+     * incomplete versionstamp.
+     *
+     * @param tr          the transaction to use
+     * @param metadata    the entry metadata
+     * @param prefix      the prefix associated with the entry
+     * @param userVersion the user version for the versionstamp
+     */
+    public void deleteOperation(Transaction tr, EntryMetadata metadata, Prefix prefix, int userVersion) {
+        emitDelete(tr, metadata, prefix, Versionstamp.incomplete(userVersion));
+    }
+
+    private void emitDelete(Transaction tr, EntryMetadata metadata, Prefix prefix, Versionstamp versionstamp) {
         long sequenceNumber = nextSequenceNumber(tr);
         Tuple primaryKeyTuple = getPrimaryKeyTuple(sequenceNumber, ParentOperationKind.FINALIZATION, OperationKind.DELETE, versionstamp);
-        emitChange(tr, metadata, prefix, primaryKeyTuple);
+        if (versionstamp.isComplete()) {
+            emitChange(tr, metadata, prefix, primaryKeyTuple);
+        } else {
+            emitChangeWithMutation(tr, metadata, prefix, primaryKeyTuple);
+        }
         setBackPointer(tr, metadata.segmentId(), metadata.position(), sequenceNumber);
     }
 

@@ -137,6 +137,20 @@ public class VolumeSession {
     }
 
     /**
+     * Removes an uncommitted entry, after the entry is deleted in this session.
+     *
+     * @param userVersion the user version given to the entry
+     * @throws IllegalStateException if the user version is not set
+     */
+    public void removeUncommittedEntry(int userVersion) {
+        EntryMetadata previous = uncommittedEntries.remove(userVersion);
+        if (previous == null) {
+            throw new IllegalStateException("Uncommitted entry is not set");
+        }
+        uncommittedUserVersions.remove(idOf(previous));
+    }
+
+    /**
      * Returns the user version of an entry appended in this session, or null if the entry is not set.
      */
     public @Nullable Integer getUncommittedEntry(@Nonnull EntryMetadata metadata) {

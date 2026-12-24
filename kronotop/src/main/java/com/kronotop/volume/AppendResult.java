@@ -45,8 +45,11 @@ public class AppendResult {
         for (AppendedEntry appendedEntry : appendedEntries) {
             Versionstamp versionstampedKey = Versionstamp.complete(trVersion, appendedEntry.userVersion());
             // The session holds the latest metadata, which differs from the appended one if the entry
-            // was updated in the same transaction.
-            cacheUpdater.accept(versionstampedKey, session.getUncommittedEntryMetadata(appendedEntry.userVersion()));
+            // was updated in the same transaction. It holds none if the entry was deleted there.
+            EntryMetadata metadata = session.getUncommittedEntryMetadata(appendedEntry.userVersion());
+            if (metadata != null) {
+                cacheUpdater.accept(versionstampedKey, metadata);
+            }
             versionstampedKeys[appendedEntry.index()] = versionstampedKey;
         }
         return versionstampedKeys;

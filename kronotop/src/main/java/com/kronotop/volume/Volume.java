@@ -187,26 +187,6 @@ public class Volume {
         return keys;
     }
 
-    private static Versionstamp[] completeKeysOf(Versionstamp[] keys) {
-        int count = 0;
-        for (Versionstamp key : keys) {
-            if (key.isComplete()) {
-                count++;
-            }
-        }
-        if (count == keys.length) {
-            return keys;
-        }
-        Versionstamp[] completeKeys = new Versionstamp[count];
-        int index = 0;
-        for (Versionstamp key : keys) {
-            if (key.isComplete()) {
-                completeKeys[index++] = key;
-            }
-        }
-        return completeKeys;
-    }
-
     private void checkAndCreateDataDir(String dataDir) {
         try {
             Files.createDirectories(Paths.get(dataDir));
@@ -709,15 +689,12 @@ public class Volume {
         EntryMetadata metadata;
         if (session.transaction() == null) {
             metadata = loadEntryMetadataFromCache(session.prefix(), key);
-            if (metadata == null) {
-                return null;
-            }
         } else {
             byte[] value = session.transaction().get(subspace.packEntryKey(session.prefix(), key)).join();
-            if (value == null) {
-                return null;
-            }
-            metadata = EntryMetadata.decode(value);
+            metadata = EntryMetadata.decodeOrNull(value);
+        }
+        if (metadata == null) {
+            return null;
         }
         return getByEntryMetadata(session.prefix(), key, metadata);
     }
@@ -762,6 +739,18 @@ public class Volume {
         return entries;
     }
 
+    /**
+     * Deletes the entries stored under the given keys. The current metadata of each key is read from
+     * FoundationDB, or from the session if the entry was appended in the same transaction. A key
+     * that does not exist or is already deleted is skipped.
+     *
+     * @param session the volume session that provides the transaction and prefix
+     * @param keys    the keys to delete, must not be empty. An incomplete key carries the user version
+     *                of an entry appended in the same transaction.
+     * @return the deleted versionstamp keys and a cache invalidator
+     * @throws IllegalArgumentException if the keys array is empty
+     * @throws VolumeReadOnlyException  if the volume is read-only
+     */
     public DeleteResult delete(@Nonnull VolumeSession session, @Nonnull Versionstamp... keys) {
         if (keys.length == 0) {
             throw new IllegalArgumentException("Empty keys array");
@@ -770,21 +759,21 @@ public class Volume {
 
         DeleteResult result = new DeleteResult(keys.length, entryMetadataCache.load(session.prefix())::invalidate);
 
-        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
+        EntryMetadata[] metadataList = readMetadata(session, keys);
         ObjectOpenHashSet<Versionstamp> deletedKeys = keys.length > 1 ? new ObjectOpenHashSet<>(keys.length) : null;
         int index = 0;
         for (int i = 0; i < keys.length; i++) {
             Versionstamp key = keys[i];
-            byte[] metadataBytes = encodedMetadataList[i];
-            if (metadataBytes == null) {
-                // Already deleted by a previously committed transaction.
+            EntryMetadata metadata = metadataList[i];
+            if (metadata == null) {
+                // Already deleted, by a committed transaction or earlier in this one.
                 continue;
             }
             if (deletedKeys != null && !deletedKeys.add(key)) {
                 // Already deleted earlier in this call.
                 continue;
             }
-            applyDelete(session, EntryMetadata.decode(metadataBytes), key, result, index);
+            applyDelete(session, metadata, key, result, index);
             index++;
         }
         triggerWatchers(tr);
@@ -911,18 +900,27 @@ public class Volume {
         return entryMetadataList;
     }
 
-    private byte[][] readEncodedMetadata(VolumeSession session, Versionstamp[] keys) {
+    // Reads the current metadata of each key, in input order. An element is null if its key does not
+    // exist or its entry was deleted.
+    private EntryMetadata[] readMetadata(VolumeSession session, Versionstamp[] keys) {
         Transaction tr = session.transaction();
         // Send all reads before waiting for any of them, so the client pipelines them.
         List<CompletableFuture<byte[]>> futures = new ArrayList<>(keys.length);
         for (Versionstamp key : keys) {
-            futures.add(tr.get(subspace.packEntryKey(session.prefix(), key)));
+            // FoundationDB cannot read an incomplete key before the commit.
+            futures.add(key.isComplete() ? tr.get(subspace.packEntryKey(session.prefix(), key)) : null);
         }
-        byte[][] encodedMetadataList = new byte[keys.length][];
+        EntryMetadata[] metadataList = new EntryMetadata[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            encodedMetadataList[i] = futures.get(i).join();
+            CompletableFuture<byte[]> future = futures.get(i);
+            if (future != null) {
+                metadataList[i] = EntryMetadata.decodeOrNull(future.join());
+            } else {
+                // The entry was appended in this transaction, so the session holds its metadata.
+                metadataList[i] = session.getUncommittedEntryMetadata(keys[i].getUserVersion());
+            }
         }
-        return encodedMetadataList;
+        return metadataList;
     }
 
     /**
@@ -941,25 +939,13 @@ public class Volume {
         raiseExceptionIfVolumeClosed();
 
         Versionstamp[] keys = keysOf(pairs);
-        byte[][] encodedMetadataList = readEncodedMetadata(session, completeKeysOf(keys));
+        EntryMetadata[] metadataList = readMetadata(session, keys);
         VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[pairs.length];
-        int encodedMetadataIndex = 0;
         for (int i = 0; i < pairs.length; i++) {
-            Versionstamp key = keys[i];
-            EntryMetadata prevMetadata = null;
-            if (key.isComplete()) {
-                byte[] encodedMetadata = encodedMetadataList[encodedMetadataIndex++];
-                if (encodedMetadata != null) {
-                    prevMetadata = EntryMetadata.decode(encodedMetadata);
-                }
-            } else {
-                // The entry was appended in this transaction. FoundationDB cannot read its key before the commit.
-                prevMetadata = session.getUncommittedEntryMetadata(key.getUserVersion());
+            if (metadataList[i] == null) {
+                throw new KeyNotFoundException(keys[i]);
             }
-            if (prevMetadata == null) {
-                throw new KeyNotFoundException(key);
-            }
-            entryUpdates[i] = new VolumeEntryUpdate(key, prevMetadata, pairs[i].entry());
+            entryUpdates[i] = new VolumeEntryUpdate(keys[i], metadataList[i], pairs[i].entry());
         }
         return updateByRef(session, entryUpdates);
     }
@@ -1042,13 +1028,13 @@ public class Volume {
 
         Transaction tr = session.transaction();
         Versionstamp[] keys = keysOf(pairs);
-        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
+        EntryMetadata[] metadataList = readMetadata(session, keys);
         ObjectOpenHashSet<Versionstamp> insertedKeys = keys.length > 1 ? new ObjectOpenHashSet<>(keys.length) : null;
         InsertedEntry[] insertedEntries = new InsertedEntry[pairs.length];
         for (int i = 0; i < pairs.length; i++) {
             Versionstamp key = keys[i];
             // The key exists in the volume or was inserted earlier in this call.
-            if (encodedMetadataList[i] != null || (insertedKeys != null && !insertedKeys.add(key))) {
+            if (metadataList[i] != null || (insertedKeys != null && !insertedKeys.add(key))) {
                 throw new VersionstampAlreadyExistsException(key);
             }
             byte[] packedKey = subspace.packEntryKey(session.prefix(), key);

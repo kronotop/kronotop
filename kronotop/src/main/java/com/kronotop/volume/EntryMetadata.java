@@ -16,6 +16,7 @@
 
 package com.kronotop.volume;
 
+import javax.annotation.Nullable;
 import java.nio.ByteBuffer;
 
 /**
@@ -25,6 +26,10 @@ import java.nio.ByteBuffer;
 public record EntryMetadata(long segmentId, byte[] prefix, long position, long length, long handle) {
     public static final int ENCODED_SIZE = 40;
     public static int ENTRY_PREFIX_SIZE = 8;
+    /**
+     * The value of an entry key whose entry was appended and deleted in the same transaction.
+     */
+    public static final byte[] TOMBSTONE = new byte[0];
 
     /**
      * Decodes entry metadata from a fixed-size byte array.
@@ -41,6 +46,19 @@ public record EntryMetadata(long segmentId, byte[] prefix, long position, long l
         long length = buffer.getLong();
         long handle = buffer.getLong();
         return new EntryMetadata(segmentId, prefix, position, length, handle);
+    }
+
+    /**
+     * Decodes the value stored under an entry key.
+     *
+     * @param value the value of the entry key, or null if the key does not exist
+     * @return the entry metadata, or null if the key does not exist or holds a tombstone
+     */
+    public static @Nullable EntryMetadata decodeOrNull(@Nullable byte[] value) {
+        if (value == null || value.length == 0) {
+            return null;
+        }
+        return decode(value);
     }
 
     /**

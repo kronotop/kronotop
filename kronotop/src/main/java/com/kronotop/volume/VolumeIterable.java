@@ -18,7 +18,7 @@ package com.kronotop.volume;
 
 import com.apple.foundationdb.KeySelector;
 import com.apple.foundationdb.KeyValue;
-import com.apple.foundationdb.async.AsyncIterable;
+import com.apple.foundationdb.ReadTransaction;
 import com.apple.foundationdb.async.AsyncIterator;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
 import com.apple.foundationdb.tuple.Versionstamp;
@@ -36,14 +36,15 @@ import java.util.NoSuchElementException;
  * <p>
  * This class wraps FoundationDB's async range query to iterate over entries stored in a Volume.
  * Each iteration returns a {@link VolumeEntry} containing the versionstamped key, entry data,
- * and encoded metadata.
+ * and encoded metadata. A key that holds a tombstone is skipped and does not count toward the limit.
  * <p>
  * Supports range filtering via {@link VersionstampedKeySelector}, limiting results, and reverse iteration.
  */
 class VolumeIterable implements Iterable<VolumeEntry> {
-    private final AsyncIterable<KeyValue> asyncIterable;
     private final Volume volume;
     private final VolumeSession session;
+    private final KeySelector begin;
+    private final KeySelector end;
     private final int limit;
     private final boolean reverse;
 
@@ -62,85 +63,100 @@ class VolumeIterable implements Iterable<VolumeEntry> {
         this.session = session;
         this.limit = limit;
         this.reverse = reverse;
-        this.asyncIterable = createAsyncIterable(session, begin, end);
-    }
 
-    private AsyncIterable<KeyValue> createAsyncIterable(
-            VolumeSession session,
-            VersionstampedKeySelector begin,
-            VersionstampedKeySelector end
-    ) {
         VolumeSubspace subspace = volume.getSubspace();
-        KeySelector beginKeySelector;
         if (begin == null) {
-            beginKeySelector = KeySelector.firstGreaterOrEqual(subspace.packEntryKeyPrefix(session.prefix()));
+            this.begin = KeySelector.firstGreaterOrEqual(subspace.packEntryKeyPrefix(session.prefix()));
         } else {
-            beginKeySelector = new KeySelector(
+            this.begin = new KeySelector(
                     subspace.packEntryKey(session.prefix(), begin.getKey()), begin.orEqual(), begin.getOffset()
             );
         }
-
-        KeySelector endKeySelector;
         if (end == null) {
-            endKeySelector = KeySelector.firstGreaterOrEqual(
+            this.end = KeySelector.firstGreaterOrEqual(
                     ByteArrayUtil.strinc(subspace.packEntryKeyPrefix(session.prefix()))
             );
         } else {
-            endKeySelector = new KeySelector(
+            this.end = new KeySelector(
                     subspace.packEntryKey(session.prefix(), end.getKey()), end.orEqual(), end.getOffset()
             );
         }
-        return session.transaction().getRange(beginKeySelector, endKeySelector, limit, reverse);
     }
 
     @Nonnull
     @Override
     public Iterator<VolumeEntry> iterator() {
-        return new VolumeIterator(volume, session, asyncIterable.iterator());
+        return new VolumeIterator();
     }
 
     /**
-     * Iterator implementation that reads entries from FoundationDB and materializes them
-     * by fetching the actual data from the volume's segment storage.
+     * Reads entry keys from FoundationDB in rounds and materializes the entries from the segments of
+     * the volume. If tombstones use up part of a round's limit, the next round asks for that many
+     * keys.
      */
-    private static class VolumeIterator implements Iterator<VolumeEntry> {
-        private final Volume volume;
-        private final VolumeSession session;
-        private final AsyncIterator<KeyValue> asyncIterator;
+    private class VolumeIterator implements Iterator<VolumeEntry> {
+        private KeySelector roundBegin = begin;
+        private KeySelector roundEnd = end;
+        private int roundLimit = limit;
+        private int roundKeys;
+        private int roundTombstones;
+        private byte[] lastKey;
+        private AsyncIterator<KeyValue> asyncIterator = openRound();
+        private KeyValue nextKeyValue;
+        private EntryMetadata nextMetadata;
 
-        VolumeIterator(Volume volume, VolumeSession session, AsyncIterator<KeyValue> asyncIterator) {
-            this.volume = volume;
-            this.session = session;
-            this.asyncIterator = asyncIterator;
+        private AsyncIterator<KeyValue> openRound() {
+            return session.transaction().getRange(roundBegin, roundEnd, roundLimit, reverse).iterator();
         }
 
-        /**
-         * Returns {@code true} if the iteration has more elements.
-         * (In other words, returns {@code true} if {@link #next} would
-         * return an element rather than throwing an exception.)
-         *
-         * @return {@code true} if the iteration has more elements
-         */
         @Override
         public boolean hasNext() {
-            return asyncIterator.hasNext();
+            if (nextKeyValue != null) {
+                return true;
+            }
+            while (true) {
+                while (asyncIterator.hasNext()) {
+                    KeyValue keyValue = asyncIterator.next();
+                    roundKeys++;
+                    lastKey = keyValue.getKey();
+                    EntryMetadata metadata = EntryMetadata.decodeOrNull(keyValue.getValue());
+                    if (metadata != null) {
+                        nextKeyValue = keyValue;
+                        nextMetadata = metadata;
+                        return true;
+                    }
+                    roundTombstones++;
+                }
+                if (roundLimit == ReadTransaction.ROW_LIMIT_UNLIMITED || roundKeys < roundLimit || roundTombstones == 0) {
+                    // The range is exhausted or the limit is filled.
+                    return false;
+                }
+                if (reverse) {
+                    roundEnd = KeySelector.firstGreaterOrEqual(lastKey);
+                } else {
+                    roundBegin = KeySelector.firstGreaterThan(lastKey);
+                }
+                roundLimit = roundTombstones;
+                roundKeys = 0;
+                roundTombstones = 0;
+                asyncIterator = openRound();
+            }
         }
 
-        /**
-         * Returns the next element in the iteration.
-         *
-         * @return the next element in the iteration
-         * @throws NoSuchElementException if the iteration has no more elements
-         */
         @Override
         public VolumeEntry next() {
-            KeyValue keyValue = asyncIterator.next();
+            if (!hasNext()) {
+                throw new NoSuchElementException();
+            }
+            KeyValue keyValue = nextKeyValue;
+            EntryMetadata metadata = nextMetadata;
+            nextKeyValue = null;
+            nextMetadata = null;
+
             Versionstamp key = (Versionstamp) volume.getConfig().subspace().unpack(keyValue.getKey()).get(2);
-            byte[] rawMetadata = keyValue.getValue();
-            EntryMetadata entryMetadata = EntryMetadata.decode(rawMetadata);
             try {
-                ByteBuffer entry = volume.getByEntryMetadata(session.prefix(), key, entryMetadata);
-                return new VolumeEntry(new VersionstampedEntry(key, entry), rawMetadata);
+                ByteBuffer entry = volume.getByEntryMetadata(session.prefix(), key, metadata);
+                return new VolumeEntry(new VersionstampedEntry(key, entry), keyValue.getValue());
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }

@@ -59,6 +59,30 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         return result;
     }
 
+    // Appends the entries and deletes the first one in the same transaction, then returns the keys of all entries.
+    private Versionstamp[] appendAndDeleteFirstEntryInSameTransaction(ByteBuffer[] entries) throws IOException {
+        AppendResult appendResult;
+        DeleteResult deleteResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, entries);
+            Versionstamp key = Versionstamp.incomplete(appendResult.getAppendedEntries()[0].userVersion());
+            deleteResult = volume.delete(session, key);
+            tr.commit().join();
+        }
+        Versionstamp[] keys = appendResult.getVersionstampedKeys();
+        deleteResult.complete();
+        return keys;
+    }
+
+    private void assertCardinalityAndGarbageBytes(int cardinality, long garbageBytes) {
+        try (Transaction tr = context.getTransactionManager().create()) {
+            SegmentAnalysis segmentAnalysis = volume.analyze(tr).getFirst();
+            assertEquals(cardinality, segmentAnalysis.cardinality());
+            assertEquals(garbageBytes, segmentAnalysis.size() - segmentAnalysis.freeBytes() - segmentAnalysis.usedBytes());
+        }
+    }
+
     @Test
     void shouldAppendEntriesToVolume() throws IOException {
         ByteBuffer[] entries = getEntries(2);
@@ -162,6 +186,104 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             long garbageBytes = segmentAnalysis.size() - segmentAnalysis.freeBytes() - segmentAnalysis.usedBytes();
             assertEquals(10, garbageBytes); // Deleted 1 item, test entry size is 10.
         }
+    }
+
+    @Test
+    void shouldDeleteEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted in the same transaction. After the
+        // commit the volume holds only the second entry.
+        ByteBuffer[] entries = getEntries(2);
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, entries);
+            Versionstamp key = Versionstamp.incomplete(result.getAppendedEntries()[0].userVersion());
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(entries[1].rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
+        }
+    }
+
+    @Test
+    void shouldReturnNullWhenGettingEntryDeletedInSameTransaction() throws IOException {
+        // Behavior: An entry is appended and then deleted in the same transaction. After the commit, reading
+        // its key returns null, both with a transaction and through the metadata cache.
+        Versionstamp key = appendAndDeleteFirstEntryInSameTransaction(getEntries(1))[0];
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            assertNull(volume.get(session, key));
+        }
+
+        // A session without a transaction reads the metadata from the cache.
+        assertNull(volume.get(new VolumeSession(volumeTestPrefix), key));
+    }
+
+    @Test
+    void shouldUpdateSegmentStatsWhenDeletingEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted in the same transaction. After the
+        // commit the segment counts one entry, the deleted entry's bytes are garbage, and one reverse index
+        // record is left.
+        appendAndDeleteFirstEntryInSameTransaction(getEntries(2));
+
+        assertCardinalityAndGarbageBytes(1, 10); // Deleted 1 item, test entry size is 10.
+        assertEquals(1, loadEntryMetadata().size());
+    }
+
+    @Test
+    void shouldDeleteEntryOnceWhenDeletingEntryAppendedInSameTransactionTwice() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted twice in the same transaction. The
+        // entry is deleted once, so segment cardinality and used bytes drop by one entry.
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(2));
+            Versionstamp key = Versionstamp.incomplete(result.getAppendedEntries()[0].userVersion());
+            volume.delete(session, key);
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        assertCardinalityAndGarbageBytes(1, 10); // Deleted 1 item, test entry size is 10.
+    }
+
+    @Test
+    void shouldSkipDeletingEntryDeletedInSameTransactionAfterCommit() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted in the same transaction. A later
+        // transaction deletes the first entry's key again. Segment cardinality and used bytes do not change.
+        Versionstamp key = appendAndDeleteFirstEntryInSameTransaction(getEntries(2))[0];
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        assertCardinalityAndGarbageBytes(1, 10); // Deleted 1 item, test entry size is 10.
+    }
+
+    @Test
+    void shouldDeleteEntryUpdatedAfterAppendingInSameTransaction() throws IOException, KeyNotFoundException {
+        // Behavior: An entry is appended, updated and then deleted in the same transaction. After the commit
+        // the volume holds no entry and no reverse index record.
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            Versionstamp key = Versionstamp.incomplete(result.getAppendedEntries()[0].userVersion());
+            volume.update(session, new VersionstampedEntry(key, getEntry()));
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            assertFalse(volume.getRange(session).iterator().hasNext());
+        }
+        assertTrue(loadEntryMetadata().isEmpty());
     }
 
     @Test
@@ -383,6 +505,19 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             VersionstampedEntry pair = new VersionstampedEntry(Versionstamp.incomplete(0), getEntry());
+            assertThrows(KeyNotFoundException.class, () -> volume.update(session, pair));
+        }
+    }
+
+    @Test
+    void shouldThrowKeyNotFoundExceptionWhenUpdatingEntryDeletedInSameTransaction() throws IOException {
+        // Behavior: An entry is appended and then deleted in the same transaction. A later transaction updates
+        // its key. The update fails with KeyNotFoundException.
+        Versionstamp key = appendAndDeleteFirstEntryInSameTransaction(getEntries(1))[0];
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntry pair = new VersionstampedEntry(key, getEntry());
             assertThrows(KeyNotFoundException.class, () -> volume.update(session, pair));
         }
     }
@@ -1829,6 +1964,42 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldRecordAppendAndDeleteOperationsInChangeLogWhenDeletingInSameTransaction() throws IOException {
+        // Behavior: An entry is appended and then deleted in the same transaction. The changelog holds an
+        // append and a delete record under the entry's key, and the delete record carries the appended
+        // metadata.
+        AppendResult appendResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, getEntries(1));
+            volume.delete(session, Versionstamp.incomplete(appendResult.getAppendedEntries()[0].userVersion()));
+            tr.commit().join();
+        }
+        Versionstamp key = appendResult.getVersionstampedKeys()[0];
+        EntryMetadata appendedMetadata = appendResult.getAppendedEntries()[0].metadata();
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            Range range = subspace.range(Tuple.from(Subspaces.CHANGELOG_SUBSPACE));
+            List<KeyValue> changeLogEntries = tr.getRange(range).asList().join();
+
+            assertEquals(2, changeLogEntries.size());
+
+            Tuple appendKeyTuple = subspace.unpack(changeLogEntries.get(0).getKey());
+            assertEquals(OperationKind.APPEND, OperationKind.valueOf((byte) appendKeyTuple.getLong(3)));
+            assertEquals(key, appendKeyTuple.getVersionstamp(4));
+
+            Tuple deleteKeyTuple = subspace.unpack(changeLogEntries.get(1).getKey());
+            assertEquals(OperationKind.DELETE, OperationKind.valueOf((byte) deleteKeyTuple.getLong(3)));
+            assertEquals(key, deleteKeyTuple.getVersionstamp(4));
+
+            Tuple deleteValueTuple = Tuple.fromBytes(changeLogEntries.get(1).getValue());
+            assertEquals(appendedMetadata.segmentId(), deleteValueTuple.getLong(0));
+            assertEquals(appendedMetadata.position(), deleteValueTuple.getLong(1));
+            assertEquals(appendedMetadata.length(), deleteValueTuple.getLong(2));
+        }
+    }
+
+    @Test
     void shouldDeleteEntriesByRef() throws IOException {
         // Behavior: Appends two entries, retrieves their key and metadata via getRange, deletes them
         // using deleteByRef, and verifies entries are no longer readable.
@@ -1866,6 +2037,27 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             for (Versionstamp versionstamp : versionstampedKeys) {
                 assertNull(volume.get(session, versionstamp));
             }
+        }
+    }
+
+    @Test
+    void shouldDeleteByRefEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted by ref in the same transaction.
+        // After the commit the volume holds only the second entry.
+        ByteBuffer[] entries = getEntries(2);
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendedEntry appendedEntry = volume.append(session, entries).getAppendedEntries()[0];
+            Versionstamp key = Versionstamp.incomplete(appendedEntry.userVersion());
+            volume.deleteByRef(session, new VolumeEntryRef(key, appendedEntry.metadata()));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(entries[1].rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
         }
     }
 
@@ -1929,6 +2121,25 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             ByteBuffer result2 = volume.get(session, key2);
             assertNotNull(result2);
             assertEquals(ByteBuffer.wrap(data2), result2);
+        }
+    }
+
+    @Test
+    void shouldInsertEntryWithKeyOfEntryDeletedInSameTransaction() throws IOException, VersionstampAlreadyExistsException {
+        // Behavior: An entry is appended and then deleted in the same transaction. A later transaction inserts
+        // a new entry under its key. Reading the key returns the inserted entry.
+        Versionstamp key = appendAndDeleteFirstEntryInSameTransaction(getEntries(1))[0];
+
+        ByteBuffer insertedEntry = getEntry();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            volume.insert(session, new VersionstampedEntry(key, insertedEntry));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            assertEquals(insertedEntry.rewind(), volume.get(session, key));
         }
     }
 

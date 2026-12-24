@@ -152,6 +152,35 @@ class ChangeLogTest extends BaseStandaloneInstanceTest {
     }
 
     @Test
+    void shouldRecordDeleteOperation_withUserVersion() {
+        // Behavior: An entry is appended and deleted in the same transaction under one user version.
+        // After the commit the changelog holds an append and a delete record with the same versionstamp.
+        DirectorySubspace subspace = createOrOpenSubspaceUnderCluster("test-changelog-delete-user-version");
+        ChangeLog changeLog = new ChangeLog(context, subspace);
+        EntryMetadata metadata = createTestMetadata();
+        Prefix prefix = new Prefix("test-prefix");
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            changeLog.appendOperation(tr, metadata, prefix, 0);
+            changeLog.deleteOperation(tr, metadata, prefix, 0);
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            Range range = subspace.range(Tuple.from(CHANGELOG_SUBSPACE));
+            List<KeyValue> results = tr.getRange(range).asList().join();
+
+            assertEquals(2, results.size());
+
+            Tuple appendKeyTuple = subspace.unpack(results.get(0).getKey());
+            Tuple deleteKeyTuple = subspace.unpack(results.get(1).getKey());
+            assertEquals(OperationKind.APPEND, OperationKind.valueOf((byte) appendKeyTuple.getLong(3)));
+            assertEquals(OperationKind.DELETE, OperationKind.valueOf((byte) deleteKeyTuple.getLong(3)));
+            assertEquals(appendKeyTuple.getVersionstamp(4), deleteKeyTuple.getVersionstamp(4));
+        }
+    }
+
+    @Test
     void shouldMaintainChronologicalOrder_forMultipleOperations() {
         DirectorySubspace subspace = createOrOpenSubspaceUnderCluster("test-changelog");
         ChangeLog changeLog = new ChangeLog(context, subspace);

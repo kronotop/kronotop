@@ -42,10 +42,7 @@ class EntryMetadataCacheLoader extends CacheLoader<Versionstamp, EntryMetadata> 
         // See https://github.com/google/guava/wiki/CachesExplained#when-does-cleanup-happen
         return TransactionUtil.execute(context, tr -> {
             byte[] value = tr.get(subspace.packEntryKey(prefix, key)).join();
-            if (value == null) {
-                return null;
-            }
-            return EntryMetadata.decode(value);
+            return EntryMetadata.decodeOrNull(value);
         });
     }
 }
