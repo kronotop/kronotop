@@ -102,7 +102,7 @@ public class VectorIndexBuildingRoutine extends AbstractBuildingRoutine {
         // Extract vectors. Documents without a vector field or with mismatched dimensions are skipped here.
         List<VectorEntry> buffer = new ArrayList<>();
         for (BufferedEntry buffered : drained.buffer()) {
-            BsonValue vectorValue = SelectorMatcher.match(vectorDefinition.selector(), buffered.entry().entry());
+            BsonValue vectorValue = SelectorMatcher.match(vectorDefinition.selector(), buffered.volumeEntry().entry());
             float[] vector = VectorIndexMaintainer.parseVector(vectorValue);
 
             if (vector == null) {
@@ -126,7 +126,7 @@ public class VectorIndexBuildingRoutine extends AbstractBuildingRoutine {
 
         for (VectorEntry vectorEntry : buffer) {
             BufferedEntry buffered = vectorEntry.entry();
-            VolumeEntry pair = buffered.entry();
+            VolumeEntry pair = buffered.volumeEntry();
             byte[] objectIdBytes = buffered.objectIdBytes();
             float[] vector = vectorEntry.vector();
             ObjectId objectId = buffered.objectId();

@@ -149,7 +149,7 @@ public abstract class AbstractBuildingRoutine extends AbstractIndexMaintenanceRo
             UniquenessChecker checker = new UniquenessChecker(tr);
             UniquenessEnforcer enforcer = new UniquenessEnforcer(metadata, service.getCollatorCache(), strictTypes);
             for (BufferedEntry bufferedEntry : buffer) {
-                VolumeEntry volumeEntry = bufferedEntry.entry();
+                VolumeEntry volumeEntry = bufferedEntry.volumeEntry();
                 enforcer.enqueue(checker, bufferedEntry.objectIdBytes, volumeEntry.entry());
             }
             checker.await();
@@ -394,7 +394,7 @@ public abstract class AbstractBuildingRoutine extends AbstractIndexMaintenanceRo
         );
     }
 
-    record BufferedEntry(VolumeEntry entry, ObjectId objectId, byte[] objectIdBytes) {
+    record BufferedEntry(VolumeEntry volumeEntry, ObjectId objectId, byte[] objectIdBytes) {
     }
 
     /**

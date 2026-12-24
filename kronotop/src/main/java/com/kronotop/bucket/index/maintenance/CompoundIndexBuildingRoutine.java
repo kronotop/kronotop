@@ -64,7 +64,7 @@ public class CompoundIndexBuildingRoutine extends AbstractBuildingRoutine {
             if (batch.alreadyIndexed().contains(buffered.objectId())) {
                 continue;
             }
-            VolumeEntry pair = buffered.entry();
+            VolumeEntry pair = buffered.volumeEntry();
             byte[] objectIdBytes = buffered.objectIdBytes();
 
             List<List<Object>> valueCombinations = CompoundIndexMaintainer.extractFieldValues(compoundIndex, pair.entry(), strictTypes);

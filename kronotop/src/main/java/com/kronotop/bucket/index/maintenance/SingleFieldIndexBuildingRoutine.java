@@ -64,7 +64,7 @@ public class SingleFieldIndexBuildingRoutine extends AbstractBuildingRoutine {
             if (batch.alreadyIndexed().contains(buffered.objectId())) {
                 continue;
             }
-            VolumeEntry pair = buffered.entry();
+            VolumeEntry pair = buffered.volumeEntry();
             byte[] objectIdBytes = buffered.objectIdBytes();
 
             BsonValue bsonValue = SelectorMatcher.match(index.definition().selector(), pair.entry());

@@ -21,23 +21,20 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import java.nio.ByteBuffer;
 
 /**
- * Represents a fully materialized entry in a Volume.
- * <p>
- * A {@code VolumeEntry} bundles together:
- * <ul>
- *   <li>{@code key}: the logical address of the entry, expressed as a {@link Versionstamp},</li>
- *   <li>{@code entry}: the raw payload as stored in the volume,</li>
- *   <li>{@code metadata}: encoded {@code EntryMetadata} describing the physical layout
- *       (e.g., offset, length, checksum, or other volume-specific information).</li>
- * </ul>
+ * Holds a Volume entry together with its encoded metadata.
+ * {@link Volume#getRange} returns it for callers that need to know where the entry is stored, such as index builders.
+ * Use {@link VersionstampedEntry} when the metadata is not needed.
  *
- * <p>This type is returned by {@code VolumeIterator}, which scans over the append-only
- * log segments of a shard and decodes each entry into its logical key, data, and
- * associated metadata. Consumers such as index builders, garbage collection, or
- * repair tasks can rely on {@code metadata} to make decisions that require knowledge
- * of the entry’s physical representation.</p>
- *
- * <p>Use {@link VersionstampedEntry} when the metadata is not needed.</p>
+ * @param versionstampedEntry the payload of the entry and the versionstamp that addresses it
+ * @param metadata            the encoded {@link EntryMetadata} of the entry
  */
-public record VolumeEntry(Versionstamp key, ByteBuffer entry, byte[] metadata) {
+public record VolumeEntry(VersionstampedEntry versionstampedEntry, byte[] metadata) {
+
+    public Versionstamp key() {
+        return versionstampedEntry.key();
+    }
+
+    public ByteBuffer entry() {
+        return versionstampedEntry.entry();
+    }
 }

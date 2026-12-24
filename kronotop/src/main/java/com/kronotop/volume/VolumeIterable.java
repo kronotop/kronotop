@@ -140,7 +140,7 @@ class VolumeIterable implements Iterable<VolumeEntry> {
             EntryMetadata entryMetadata = EntryMetadata.decode(rawMetadata);
             try {
                 ByteBuffer entry = volume.getByEntryMetadata(session.prefix(), key, entryMetadata);
-                return new VolumeEntry(key, entry, rawMetadata);
+                return new VolumeEntry(new VersionstampedEntry(key, entry), rawMetadata);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
