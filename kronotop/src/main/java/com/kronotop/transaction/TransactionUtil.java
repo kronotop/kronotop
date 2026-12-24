@@ -22,7 +22,9 @@ import com.kronotop.CommitHook;
 import com.kronotop.Context;
 import com.kronotop.server.Session;
 import com.kronotop.server.SessionAttributes;
+import com.kronotop.volume.Prefix;
 import com.kronotop.volume.RetryableStateException;
+import com.kronotop.volume.VolumeSession;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.netty.util.Attribute;
@@ -32,6 +34,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -185,6 +188,24 @@ public class TransactionUtil {
     public static int getUserVersion(Session session) {
         AtomicInteger counter = session.attr(SessionAttributes.USER_VERSION_COUNTER).get();
         return counter.getAndIncrement();
+    }
+
+    /**
+     * Returns the volume session kept on the session for the given transaction and prefix, and creates it on first use.
+     *
+     * @param session the session that keeps the volume sessions of its transaction
+     * @param tr      the transaction the volume session is bound to
+     * @param prefix  the prefix that scopes the volume session
+     * @return the volume session of the transaction and prefix
+     */
+    public static VolumeSession getOrCreateVolumeSession(Session session, Transaction tr, Prefix prefix) {
+        Map<Prefix, VolumeSession> volumeSessions = session.attr(SessionAttributes.VOLUME_SESSIONS).get();
+        VolumeSession volumeSession = volumeSessions.get(prefix);
+        if (volumeSession == null || volumeSession.transaction() != tr) {
+            volumeSession = new VolumeSession(tr, prefix, () -> getUserVersion(session));
+            volumeSessions.put(prefix, volumeSession);
+        }
+        return volumeSession;
     }
 
     public static <T> T execute(Context context, Function<? super Transaction, T> action) {

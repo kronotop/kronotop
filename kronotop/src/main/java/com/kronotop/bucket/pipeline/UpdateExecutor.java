@@ -236,7 +236,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             UniquenessEnforcer uniquenessEnforcer
     ) throws IOException, KeyNotFoundException {
         SingleFieldIndex primaryIndex = ctx.metadata().singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
-        VolumeSession session = new VolumeSession(tr, ctx.metadata().prefix());
+        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
         UniquenessChecker uniquenessChecker = new UniquenessChecker(tr);
         List<VersionstampedEntryUpdate> updatedEntries = new ArrayList<>();
         List<ObjectId> objectIds = new ArrayList<>();
@@ -306,7 +306,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         // Pick a local shard from the bucket's shard list
         BucketShard localShard = findLocalBucketShard(ctx);
 
-        VolumeSession session = new VolumeSession(tr, ctx.metadata().prefix());
+        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
         UniquenessChecker uniquenessChecker = new UniquenessChecker(tr);
 
         // First pass: apply the update operations and enqueue uniqueness checks. No volume writes
@@ -652,7 +652,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         ByteBuffer docBuffer = BSONUtil.toByteBuffer(upsertDoc);
 
         BucketShard shard = findLocalBucketShard(ctx);
-        VolumeSession session = new VolumeSession(tr, ctx.metadata().prefix());
+        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
 
         AppendResult appendResult = shard.volume().append(session, docBuffer);
 

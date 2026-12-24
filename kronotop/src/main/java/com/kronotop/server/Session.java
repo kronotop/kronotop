@@ -119,13 +119,20 @@ public class Session {
         channel.attr(SessionAttributes.BUCKET_READ_QUERY_CONTEXTS).set(new HashMap<>());
         channel.attr(SessionAttributes.BUCKET_DELETE_QUERY_CONTEXTS).set(new HashMap<>());
         channel.attr(SessionAttributes.BUCKET_UPDATE_QUERY_CONTEXTS).set(new HashMap<>());
-        channel.attr(SessionAttributes.POST_COMMIT_HOOKS).set(new ArrayList<>());
+        resetTransactionState();
 
         restoreDefaults();
     }
 
+    private void resetTransactionState() {
+        attr(SessionAttributes.POST_COMMIT_HOOKS).set(new ArrayList<>());
+        attr(SessionAttributes.USER_VERSION_COUNTER).set(new AtomicInteger());
+        attr(SessionAttributes.VOLUME_SESSIONS).set(new HashMap<>());
+    }
+
     /**
-     * Stores the transaction on the session and gives it empty post-commit hooks and a new user version counter.
+     * Stores the transaction on the session and gives it empty post-commit hooks, a new user version counter
+     * and no volume sessions.
      *
      * @param tr the transaction to store
      * @throws KronotopException if the session already has a transaction
@@ -136,8 +143,7 @@ public class Session {
             throw new KronotopException("Transaction already set");
         }
         attr(SessionAttributes.BEGIN).set(true);
-        attr(SessionAttributes.POST_COMMIT_HOOKS).set(new ArrayList<>());
-        attr(SessionAttributes.USER_VERSION_COUNTER).set(new AtomicInteger());
+        resetTransactionState();
         attr(SessionAttributes.TRANSACTION).set(tr);
     }
 
@@ -255,14 +261,13 @@ public class Session {
 
     /**
      * Closes the open transaction, if any, and resets the transaction state of the session: the BEGIN and
-     * auto-commit flags, the post-commit hooks and the user version counter.
+     * auto-commit flags, the post-commit hooks, the user version counter and the volume sessions.
      */
     public void closeAndCleanupTransaction() {
         closeTransactionIfAny();
         attr(SessionAttributes.BEGIN).set(false);
         attr(SessionAttributes.AUTO_COMMIT).set(false);
-        attr(SessionAttributes.POST_COMMIT_HOOKS).set(new ArrayList<>());
-        attr(SessionAttributes.USER_VERSION_COUNTER).set(new AtomicInteger());
+        resetTransactionState();
     }
 
     public RESPVersion getProtocolVersion() {

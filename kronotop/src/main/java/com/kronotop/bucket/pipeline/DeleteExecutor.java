@@ -68,11 +68,11 @@ public final class DeleteExecutor extends BaseExecutor implements Executor<List<
             List<ObjectId> deletedIds = new ArrayList<>();
             List<Versionstamp> versionstamps = new ArrayList<>();
             List<Integer> shardIds = new ArrayList<>();
+            VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
             for (Map.Entry<Integer, List<DocumentRef>> item : byShardId.entrySet()) {
                 int shardId = item.getKey();
 
                 BucketShard shard = isPrimary(ctx, shardId) ? ctx.env().bucketService().getShard(shardId) : null;
-                VolumeSession session = new VolumeSession(tr, ctx.metadata().prefix());
 
                 List<DocumentRef> docRefs = item.getValue();
                 VersionstampedEntryMetadata[] entries = new VersionstampedEntryMetadata[docRefs.size()];
