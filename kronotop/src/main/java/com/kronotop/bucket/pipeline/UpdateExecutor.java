@@ -341,8 +341,8 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             TransactionUtil.addPostCommitHook(new InsertPostCommitHook(insertResult), ctx.getSession());
 
             // Delete from remote volume
-            VersionstampedEntryMetadata vMetadata = new VersionstampedEntryMetadata(versionstamp, docRef.entryMetadata());
-            volumeFacade.deleteByVersionstampedEntry(remoteSubspace, session, vMetadata);
+            VolumeEntryRef entryRef = new VolumeEntryRef(versionstamp, docRef.entryMetadata());
+            volumeFacade.deleteByRef(remoteSubspace, session, entryRef);
 
             // Populate UpdateResultContainer with the local shard's metadata
             InsertedEntry inserted = insertResult.entries()[0];

@@ -31,8 +31,8 @@ import com.kronotop.server.resp3.MapRedisMessage;
 import com.kronotop.volume.EntryMetadata;
 import com.kronotop.volume.Prefix;
 import com.kronotop.volume.Subspaces;
-import com.kronotop.volume.VersionstampedEntryMetadata;
 import com.kronotop.volume.Volume;
+import com.kronotop.volume.VolumeEntryRef;
 import io.lettuce.core.codec.StringCodec;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -51,17 +51,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
 
-    private List<VersionstampedEntryMetadata> scanVolumeEntries(Volume volume, Prefix prefix, Transaction tr) {
+    private List<VolumeEntryRef> scanVolumeEntryRefs(Volume volume, Prefix prefix, Transaction tr) {
         byte[] scanPrefix = volume.getConfig().subspace().pack(
                 Tuple.from(Subspaces.ENTRY_SUBSPACE, prefix.asBytes())
         );
         Range range = Range.startsWith(scanPrefix);
-        List<VersionstampedEntryMetadata> result = new ArrayList<>();
+        List<VolumeEntryRef> result = new ArrayList<>();
         for (KeyValue kv : tr.getRange(range)) {
             Tuple unpacked = volume.getConfig().subspace().unpack(kv.getKey());
             Versionstamp versionstamp = unpacked.getVersionstamp(2);
             EntryMetadata entryMetadata = EntryMetadata.decode(kv.getValue());
-            result.add(new VersionstampedEntryMetadata(versionstamp, entryMetadata));
+            result.add(new VolumeEntryRef(versionstamp, entryMetadata));
         }
         return result;
     }
@@ -216,24 +216,24 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             EntryMetadata newEntryMetadata = EntryMetadata.decode(newEncodedMetadata);
-            assertNotEquals(entry.metadata().position(), newEntryMetadata.position());
+            assertNotEquals(entryRef.metadata().position(), newEntryMetadata.position());
 
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
         }
@@ -255,22 +255,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             verifySingleFieldIndex(tr, metadata, "age", objectId, TEST_SHARD_ID, newEncodedMetadata);
         }
@@ -297,22 +297,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             verifyCompoundIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
         }
@@ -341,22 +341,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             verifyVectorIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata, new float[]{1.0f, 2.0f, 3.0f});
         }
@@ -395,22 +395,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
 
             // The WAITING vector index is selectable only with WRITABLE; verifyVectorIndex uses READWRITE
@@ -477,22 +477,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             verifySingleFieldIndex(tr, metadata, "age", objectId, TEST_SHARD_ID, newEncodedMetadata);
             verifyCompoundIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
@@ -519,24 +519,24 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        List<VersionstampedEntryMetadata> entries;
+        List<VolumeEntryRef> entryRefs;
         try (Transaction tr = context.getTransactionManager().create()) {
-            entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(3, entries.size());
+            entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(3, entryRefs.size());
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
-        for (VersionstampedEntryMetadata entry : entries) {
+        for (VolumeEntryRef entryRef : entryRefs) {
             try (Transaction tr = context.getTransactionManager().create()) {
-                boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+                boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
                 tr.commit().join();
                 assertTrue(result);
             }
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            for (int i = 0; i < entries.size(); i++) {
-                byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entries.get(i).key(), tr);
+            for (int i = 0; i < entryRefs.size(); i++) {
+                byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRefs.get(i).key(), tr);
                 verifyPrimaryIndex(tr, metadata, objectIds.get(i), TEST_SHARD_ID, newEncodedMetadata);
                 verifySingleFieldIndex(tr, metadata, "key", objectIds.get(i), TEST_SHARD_ID, newEncodedMetadata);
             }
@@ -558,22 +558,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        List<VersionstampedEntryMetadata> entries;
+        List<VolumeEntryRef> entryRefs;
         try (Transaction tr = context.getTransactionManager().create()) {
-            entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(3, entries.size());
+            entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(3, entryRefs.size());
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID, 2, Long.MAX_VALUE);
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, entries.get(0).metadata(), entries.get(0).key()));
-            assertFalse(evacuator.evacuate(context, tr, entries.get(1).metadata(), entries.get(1).key()));
+            assertTrue(evacuator.evacuate(context, tr, entryRefs.get(0).metadata(), entryRefs.get(0).key()));
+            assertFalse(evacuator.evacuate(context, tr, entryRefs.get(1).metadata(), entryRefs.get(1).key()));
             tr.commit().join();
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, entries.get(2).metadata(), entries.get(2).key()));
+            assertTrue(evacuator.evacuate(context, tr, entryRefs.get(2).metadata(), entryRefs.get(2).key()));
             tr.commit().join();
         }
     }
@@ -590,17 +590,17 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID, Integer.MAX_VALUE, 1);
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertFalse(evacuator.evacuate(context, tr, entry.metadata(), entry.key()));
+            assertFalse(evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key()));
             tr.commit().join();
         }
     }
@@ -621,22 +621,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             int backPointerCount = verifySingleFieldIndexAndCountBackPointers(tr, metadata, "tags", objectId, TEST_SHARD_ID, newEncodedMetadata);
             assertEquals(3, backPointerCount);
@@ -664,22 +664,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             int backPointerCount = verifyCompoundIndexAndCountBackPointers(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
             assertEquals(2, backPointerCount);
@@ -698,26 +698,26 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         ByteBuffer originalDocument;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
-            originalDocument = volume.getByEntryMetadata(entry.metadata());
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
+            originalDocument = volume.getByEntryMetadata(entryRef.metadata());
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             EntryMetadata newEntryMetadata = EntryMetadata.decode(newEncodedMetadata);
-            assertNotEquals(entry.metadata().position(), newEntryMetadata.position());
+            assertNotEquals(entryRef.metadata().position(), newEntryMetadata.position());
 
             ByteBuffer evacuatedDocument = volume.getByEntryMetadata(newEntryMetadata);
             assertEquals(originalDocument, evacuatedDocument);
@@ -739,24 +739,24 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        List<VersionstampedEntryMetadata> entries;
+        List<VolumeEntryRef> entryRefs;
         try (Transaction tr = context.getTransactionManager().create()) {
-            entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(3, entries.size());
+            entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(3, entryRefs.size());
         }
 
-        long entryLength = entries.getFirst().metadata().length();
+        long entryLength = entryRefs.getFirst().metadata().length();
         long maxBytes = entryLength * 2 - 1;
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID, Integer.MAX_VALUE, maxBytes);
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, entries.get(0).metadata(), entries.get(0).key()));
-            assertFalse(evacuator.evacuate(context, tr, entries.get(1).metadata(), entries.get(1).key()));
+            assertTrue(evacuator.evacuate(context, tr, entryRefs.get(0).metadata(), entryRefs.get(0).key()));
+            assertFalse(evacuator.evacuate(context, tr, entryRefs.get(1).metadata(), entryRefs.get(1).key()));
             tr.commit().join();
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, entries.get(2).metadata(), entries.get(2).key()));
+            assertTrue(evacuator.evacuate(context, tr, entryRefs.get(2).metadata(), entryRefs.get(2).key()));
             tr.commit().join();
         }
     }
@@ -774,35 +774,35 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         ByteBuffer originalDocument;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
-            originalDocument = volume.getByEntryMetadata(entry.metadata());
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
+            originalDocument = volume.getByEntryMetadata(entryRef.metadata());
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         EntryMetadata firstEvacMetadata;
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, entry.metadata(), entry.key()));
+            assertTrue(evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key()));
             tr.commit().join();
         }
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] encoded = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] encoded = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             firstEvacMetadata = EntryMetadata.decode(encoded);
-            assertNotEquals(entry.metadata().position(), firstEvacMetadata.position());
+            assertNotEquals(entryRef.metadata().position(), firstEvacMetadata.position());
         }
 
         evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            assertTrue(evacuator.evacuate(context, tr, firstEvacMetadata, entry.key()));
+            assertTrue(evacuator.evacuate(context, tr, firstEvacMetadata, entryRef.key()));
             tr.commit().join();
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] secondEncoded = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] secondEncoded = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             EntryMetadata secondEvacMetadata = EntryMetadata.decode(secondEncoded);
             assertNotEquals(firstEvacMetadata.position(), secondEvacMetadata.position());
 
@@ -831,16 +831,16 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        List<VersionstampedEntryMetadata> entries;
+        List<VolumeEntryRef> entryRefs;
         try (Transaction tr = context.getTransactionManager().create()) {
-            entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(3, entries.size());
+            entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(3, entryRefs.size());
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
-        for (VersionstampedEntryMetadata entry : entries) {
+        for (VolumeEntryRef entryRef : entryRefs) {
             try (Transaction tr = context.getTransactionManager().create()) {
-                evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+                evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
                 tr.commit().join();
             }
         }
@@ -894,22 +894,22 @@ class BucketEntryEvacuatorTest extends BaseBucketHandlerTest {
         Volume volume = getShard(TEST_SHARD_ID).volume();
         BucketMetadata metadata = reloadBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);
 
-        VersionstampedEntryMetadata entry;
+        VolumeEntryRef entryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
-            List<VersionstampedEntryMetadata> entries = scanVolumeEntries(volume, metadata.prefix(), tr);
-            assertEquals(1, entries.size());
-            entry = entries.getFirst();
+            List<VolumeEntryRef> entryRefs = scanVolumeEntryRefs(volume, metadata.prefix(), tr);
+            assertEquals(1, entryRefs.size());
+            entryRef = entryRefs.getFirst();
         }
 
         BucketEntryEvacuator evacuator = new BucketEntryEvacuator(volume, TEST_SHARD_ID);
         try (Transaction tr = context.getTransactionManager().create()) {
-            boolean result = evacuator.evacuate(context, tr, entry.metadata(), entry.key());
+            boolean result = evacuator.evacuate(context, tr, entryRef.metadata(), entryRef.key());
             tr.commit().join();
             assertTrue(result);
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entry.key(), tr);
+            byte[] newEncodedMetadata = readNewEncodedMetadata(volume, metadata.prefix(), entryRef.key(), tr);
             verifyPrimaryIndex(tr, metadata, objectId, TEST_SHARD_ID, newEncodedMetadata);
 
             // The index is still WAITING, and its entry must point to the new (relocated) position.

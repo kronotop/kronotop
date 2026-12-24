@@ -18,69 +18,69 @@ package com.kronotop.volume;
 
 import com.apple.foundationdb.MutationType;
 import com.apple.foundationdb.Transaction;
+import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.Versionstamp;
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
 import com.kronotop.Context;
 import com.kronotop.volume.changelog.ChangeLog;
 
 import javax.annotation.Nonnull;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Standalone facade for Volume metadata operations on non-owner cluster members.
  * Performs all FoundationDB operations without requiring a local Volume instance.
  */
 public class VolumeFacade {
-    private static final byte[] DECREASE_BY_ONE_DELTA = new byte[]{-1, -1, -1, -1};
     private static final byte[] INCREASE_BY_ONE_DELTA = new byte[]{1, 0, 0, 0};
 
     private final Context context;
+    private final LoadingCache<SegmentKey, SegmentMetadata> segments = CacheBuilder.newBuilder()
+            .expireAfterAccess(10, TimeUnit.MINUTES)
+            .build(CacheLoader.from(key -> new SegmentMetadata(new VolumeSubspace(key.subspace()), key.segmentId())));
 
     public VolumeFacade(Context context) {
         this.context = context;
     }
 
-    public void deleteByVersionstampedEntry(
+    static void deleteEntry(
+            VolumeSession session,
+            VolumeSubspace subspace,
+            ChangeLog changeLog,
+            SegmentMetadata segmentMetadata,
+            Versionstamp key,
+            EntryMetadata metadata
+    ) {
+        Transaction tr = session.transaction();
+        tr.clear(subspace.packEntryKey(session.prefix(), key));
+        tr.clear(subspace.packEntryMetadataKey(metadata.encode()));
+        segmentMetadata.decreaseCardinalityByOne(session);
+        segmentMetadata.increaseUsedBytes(session, -metadata.length());
+        changeLog.deleteOperation(tr, metadata, session.prefix(), key);
+    }
+
+    public void deleteByRef(
             @Nonnull VolumeSubspace subspace,
             @Nonnull VolumeSession session,
-            @Nonnull VersionstampedEntryMetadata... entries
+            @Nonnull VolumeEntryRef... entryRefs
     ) {
-        if (entries.length == 0) {
+        if (entryRefs.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
         }
         Transaction tr = session.transaction();
         ChangeLog changeLog = new ChangeLog(context, subspace.getDirectorySubspace());
 
-        for (VersionstampedEntryMetadata entry : entries) {
-            EntryMetadata metadata = entry.metadata();
-            Versionstamp key = entry.key();
-            byte[] encodedMetadata = metadata.encode();
-
-            byte[] entryKey = subspace.packEntryKey(session.prefix(), key);
-            tr.clear(entryKey);
-
-            byte[] reverseKey = subspace.packEntryMetadataKey(encodedMetadata);
-            tr.clear(reverseKey);
-
-            byte[] cardinalityKey = subspace.packSegmentStatsKey(
-                    metadata.segmentId(),
-                    session.prefix(),
-                    SegmentStatsSubspaces.CARDINALITY
-            );
-            tr.mutate(MutationType.ADD, cardinalityKey, DECREASE_BY_ONE_DELTA);
-
-            byte[] usedBytesKey = subspace.packSegmentStatsKey(
-                    metadata.segmentId(),
-                    session.prefix(),
-                    SegmentStatsSubspaces.USED_BYTES
-            );
-            byte[] delta = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(-metadata.length()).array();
-            tr.mutate(MutationType.ADD, usedBytesKey, delta);
-
-            changeLog.deleteOperation(tr, metadata, session.prefix(), key);
+        for (VolumeEntryRef entryRef : entryRefs) {
+            SegmentKey segmentKey = new SegmentKey(subspace.getDirectorySubspace(), entryRef.metadata().segmentId());
+            deleteEntry(session, subspace, changeLog, segments.getUnchecked(segmentKey), entryRef.key(), entryRef.metadata());
         }
 
         byte[] mutationTriggerKey = VolumeUtil.computeMutationTriggerKey(subspace.getDirectorySubspace());
         tr.mutate(MutationType.ADD, mutationTriggerKey, INCREASE_BY_ONE_DELTA);
+    }
+
+    private record SegmentKey(DirectorySubspace subspace, long segmentId) {
     }
 }

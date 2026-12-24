@@ -1617,9 +1617,9 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldDeleteEntriesByVersionstampedEntry() throws IOException {
+    void shouldDeleteEntriesByRef() throws IOException {
         // Behavior: Appends two entries, retrieves their key and metadata via getRange, deletes them
-        // using deleteByVersionstampedEntry, and verifies entries are no longer readable.
+        // using deleteByRef, and verifies entries are no longer readable.
         ByteBuffer[] entries = {
                 ByteBuffer.allocate(6).put("foobar".getBytes()).flip(),
                 ByteBuffer.allocate(6).put("barfoo".getBytes()).flip(),
@@ -1632,19 +1632,19 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         }
         Versionstamp[] versionstampedKeys = appendResult.getVersionstampedKeys();
 
-        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
+        List<VolumeEntryRef> entryRefs = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
-        assertEquals(2, versionstampedEntries.size());
+        assertEquals(2, entryRefs.size());
 
         DeleteResult deleteResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            deleteResult = volume.deleteByVersionstampedEntry(session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
+            deleteResult = volume.deleteByRef(session, entryRefs.toArray(new VolumeEntryRef[0]));
             tr.commit().join();
         }
         deleteResult.complete();
@@ -1658,11 +1658,11 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldThrowIllegalArgumentExceptionWhenDeletingByVersionstampedEntryWithoutEntries() {
-        // Behavior: Calling deleteByVersionstampedEntry with zero entries throws IllegalArgumentException.
+    void shouldThrowIllegalArgumentExceptionWhenDeletingByRefWithoutRefs() {
+        // Behavior: Calling deleteByRef with zero entry refs throws IllegalArgumentException.
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            assertThrows(IllegalArgumentException.class, () -> volume.deleteByVersionstampedEntry(session));
+            assertThrows(IllegalArgumentException.class, () -> volume.deleteByRef(session));
         }
     }
 
@@ -1855,7 +1855,7 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldUpdateSegmentCardinalityWhenDeletingByVersionstampedEntry() throws IOException {
+    void shouldUpdateSegmentCardinalityWhenDeletingByRef() throws IOException {
         // Behavior: Deleting entries correctly decreases segment cardinality and used bytes.
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
@@ -1863,20 +1863,20 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             tr.commit().join();
         }
 
-        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
+        List<VolumeEntryRef> entryRefs = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
 
         // Delete entries at indices 3-6 (4 entries)
-        VersionstampedEntryMetadata[] toDelete = versionstampedEntries.subList(3, 7).toArray(new VersionstampedEntryMetadata[0]);
+        VolumeEntryRef[] toDelete = entryRefs.subList(3, 7).toArray(new VolumeEntryRef[0]);
         DeleteResult deleteResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            deleteResult = volume.deleteByVersionstampedEntry(session, toDelete);
+            deleteResult = volume.deleteByRef(session, toDelete);
             tr.commit().join();
         }
         deleteResult.complete();
@@ -2172,8 +2172,8 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldRecordDeleteOperationInChangeLog_deleteByVersionstampedEntry() throws IOException {
-        // Behavior: Appends entries via Volume, deletes some via Volume.deleteByVersionstampedEntry,
+    void shouldRecordDeleteOperationInChangeLog_deleteByRef() throws IOException {
+        // Behavior: Appends entries via Volume, deletes some via Volume.deleteByRef,
         // and verifies the ChangeLog contains DELETE entries with correct metadata, versionstamps,
         // and coordinates.
         ByteBuffer[] entries = getEntries(3);
@@ -2185,20 +2185,20 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         }
         Versionstamp[] versionstampedKeys = appendResult.getVersionstampedKeys();
 
-        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
+        List<VolumeEntryRef> entryRefs = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
-        assertEquals(3, versionstampedEntries.size());
+        assertEquals(3, entryRefs.size());
 
-        VersionstampedEntryMetadata[] toDelete = versionstampedEntries.subList(0, 2).toArray(new VersionstampedEntryMetadata[0]);
+        VolumeEntryRef[] toDelete = entryRefs.subList(0, 2).toArray(new VolumeEntryRef[0]);
         DeleteResult deleteResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            deleteResult = volume.deleteByVersionstampedEntry(session, toDelete);
+            deleteResult = volume.deleteByRef(session, toDelete);
             tr.commit().join();
         }
         deleteResult.complete();
@@ -2497,8 +2497,8 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldAllowDeleteByVersionstampedEntryAfterUpdate() throws IOException, KeyNotFoundException {
-        // Behavior: After updating an entry, deleteByVersionstampedEntry with the new metadata
+    void shouldAllowDeleteByRefAfterUpdate() throws IOException, KeyNotFoundException {
+        // Behavior: After updating an entry, deleteByRef with the new metadata
         // successfully deletes the entry.
         ByteBuffer[] entries = {ByteBuffer.allocate(6).put("foobar".getBytes()).flip()};
         AppendResult appendResult;
@@ -2518,21 +2518,21 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         }
         updateResult.complete();
 
-        VersionstampedEntryMetadata updatedEntry;
+        VolumeEntryRef updatedEntryRef;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
+            List<VolumeEntryRef> entryRefs = new ArrayList<>();
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
-            assertEquals(1, versionstampedEntries.size());
-            updatedEntry = versionstampedEntries.getFirst();
+            assertEquals(1, entryRefs.size());
+            updatedEntryRef = entryRefs.getFirst();
         }
 
         DeleteResult deleteResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            deleteResult = volume.deleteByVersionstampedEntry(session, updatedEntry);
+            deleteResult = volume.deleteByRef(session, updatedEntryRef);
             tr.commit().join();
         }
         deleteResult.complete();

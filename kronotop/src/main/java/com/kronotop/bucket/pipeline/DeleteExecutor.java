@@ -75,23 +75,23 @@ public final class DeleteExecutor extends BaseExecutor implements Executor<List<
                 BucketShard shard = isPrimary(ctx, shardId) ? ctx.env().bucketService().getShard(shardId) : null;
 
                 List<DocumentRef> docRefs = item.getValue();
-                VersionstampedEntryMetadata[] entries = new VersionstampedEntryMetadata[docRefs.size()];
+                VolumeEntryRef[] entryRefs = new VolumeEntryRef[docRefs.size()];
                 for (int i = 0; i < docRefs.size(); i++) {
                     DocumentRef docRef = docRefs.get(i);
                     Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
-                    entries[i] = new VersionstampedEntryMetadata(versionstamp, docRef.entryMetadata());
+                    entryRefs[i] = new VolumeEntryRef(versionstamp, docRef.entryMetadata());
                     deletedIds.add(docRef.objectId());
                     versionstamps.add(versionstamp);
                     shardIds.add(shardId);
                 }
 
                 if (shard != null) {
-                    DeleteResult deleteResult = shard.volume().deleteByVersionstampedEntry(session, entries);
+                    DeleteResult deleteResult = shard.volume().deleteByRef(session, entryRefs);
                     PostCommitHook postCommitHook = new PostCommitHook(deleteResult);
                     TransactionUtil.addPostCommitHook(postCommitHook, ctx.getSession());
                 } else {
                     VolumeSubspace subspace = new VolumeSubspace(volumeService.openSubspace(shardId));
-                    volumeFacade.deleteByVersionstampedEntry(subspace, session, entries);
+                    volumeFacade.deleteByRef(subspace, session, entryRefs);
                 }
             }
 

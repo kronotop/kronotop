@@ -21,11 +21,11 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import javax.annotation.Nullable;
 
 /**
- * Holds the metadata of a Volume entry together with the versionstamp that addresses it.
+ * References a volume entry by the versionstamp that addresses it and the metadata that locates it.
  * Callers that already have both pass them together and skip an extra FoundationDB lookup.
  *
  * @param key      the versionstamp that addresses the entry, may be {@code null}
  * @param metadata the metadata of the entry
  */
-public record VersionstampedEntryMetadata(@Nullable Versionstamp key, EntryMetadata metadata) {
+public record VolumeEntryRef(@Nullable Versionstamp key, EntryMetadata metadata) {
 }

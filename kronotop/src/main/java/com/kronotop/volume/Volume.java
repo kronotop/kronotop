@@ -739,17 +739,12 @@ public class Volume {
 
         int index = 0;
         for (Versionstamp key : keys) {
-            byte[] entryKey = subspace.packEntryKey(session.prefix(), key);
-            byte[] metadataBytes = tr.get(entryKey).join();
+            byte[] metadataBytes = tr.get(subspace.packEntryKey(session.prefix(), key)).join();
             if (metadataBytes == null) {
                 // Already deleted by a previously committed transaction.
                 continue;
             }
-            tr.clear(entryKey);
-            tr.clear(subspace.packEntryMetadataKey(metadataBytes));
-
-            EntryMetadata metadata = EntryMetadata.decode(metadataBytes);
-            applyDelete(session, metadata, key, result, index);
+            applyDelete(session, EntryMetadata.decode(metadataBytes), key, result, index);
             index++;
         }
         triggerWatchers(tr);
@@ -760,52 +755,40 @@ public class Volume {
 
     /**
      * Deletes entries within the session's transaction. Unlike {@link #delete}, no extra
-     * FoundationDB lookups are needed because each {@link VersionstampedEntryMetadata} already
+     * FoundationDB lookups are needed because each {@link VolumeEntryRef} already
      * carries the versionstamp key and the entry metadata.
      *
-     * @param session the session that provides the transaction and prefix
-     * @param entries the entries to delete, must not be null or empty
+     * @param session   the session that provides the transaction and prefix
+     * @param entryRefs the references to the entries to delete, must not be null or empty
      * @return the deleted versionstamp keys and a cache invalidator
-     * @throws IllegalArgumentException if the entries array is empty
+     * @throws IllegalArgumentException if the entryRefs array is empty
      * @throws VolumeReadOnlyException  if the volume is read-only
      */
-    public DeleteResult deleteByVersionstampedEntry(@Nonnull VolumeSession session, @Nonnull VersionstampedEntryMetadata... entries) {
-        if (entries.length == 0) {
+    public DeleteResult deleteByRef(@Nonnull VolumeSession session, @Nonnull VolumeEntryRef... entryRefs) {
+        if (entryRefs.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
         }
-        DeleteResult result = new DeleteResult(entries.length, entryMetadataCache.load(session.prefix())::invalidate);
+        DeleteResult result = new DeleteResult(entryRefs.length, entryMetadataCache.load(session.prefix())::invalidate);
         Transaction tr = session.transaction();
         int index = 0;
-        for (VersionstampedEntryMetadata entry : entries) {
-            byte[] metadataBytes = entry.metadata().encode();
-
-            byte[] entryKey = subspace.packEntryKey(session.prefix(), entry.key());
-            tr.clear(entryKey);
-
-            byte[] reverseKey = subspace.packEntryMetadataKey(metadataBytes);
-            tr.clear(reverseKey);
-
-            applyDelete(session, entry.metadata(), entry.key(), result, index);
+        for (VolumeEntryRef entryRef : entryRefs) {
+            applyDelete(session, entryRef.metadata(), entryRef.key(), result, index);
             index++;
         }
         triggerWatchers(tr);
         raiseExceptionIfVolumeReadOnly();
-        stats.addDeletes(entries.length);
+        stats.addDeletes(entryRefs.length);
         return result;
     }
 
     /**
-     * Applies a single delete. It adjusts segment cardinality and used bytes,
-     * writes to the changelog, and records the deleted key in the result.
+     * Applies a single delete. It finds the segment on this member, deletes the entry,
+     * and records the deleted key in the result.
      */
     private void applyDelete(VolumeSession session, EntryMetadata metadata, Versionstamp key, DeleteResult result, int index) {
         try {
             SegmentMetadata segmentMetadata = getSegmentMetadata(metadata.segmentId());
-            segmentMetadata.decreaseCardinalityByOne(session);
-            segmentMetadata.increaseUsedBytes(session, -1 * metadata.length());
-
-            changeLog.deleteOperation(session.transaction(), metadata, session.prefix(), key);
-
+            VolumeFacade.deleteEntry(session, subspace, changeLog, segmentMetadata, key, metadata);
             result.add(index, key);
         } catch (SegmentNotFoundException exp) {
             throw new RetryableStateException(exp.getMessage());

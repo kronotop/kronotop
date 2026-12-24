@@ -1459,8 +1459,8 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
     }
 
     @Test
-    void shouldReplicateWithVolumeFacadeDeleteByVersionstampedEntry(@TempDir Path destination) throws Exception {
-        // Behavior: Appends entries, deletes some via VolumeFacade.deleteByVersionstampedEntry during replication,
+    void shouldReplicateWithVolumeFacadeDeleteByRef(@TempDir Path destination) throws Exception {
+        // Behavior: Appends entries, deletes some via VolumeFacade.deleteByRef during replication,
         // and verifies segment convergence plus data integrity on the replicated volume.
         int length = 1024;
         int number = 10;
@@ -1476,15 +1476,15 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         assertEquals(number, appendedKeys.length);
 
         // Collect the keys and metadata of the first 3 entries
-        List<VersionstampedEntryMetadata> versionstampedEntries = new java.util.ArrayList<>();
+        List<VolumeEntryRef> entryRefs = new java.util.ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
-                if (versionstampedEntries.size() == 3) break;
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                if (entryRefs.size() == 3) break;
             }
         }
-        assertEquals(3, versionstampedEntries.size());
+        assertEquals(3, entryRefs.size());
 
         VolumeReplication replication = new VolumeReplication(context, SHARD_ID, destination.toString());
         DirectorySubspace standbySubspace = replication.createOrOpenStandbySubspace();
@@ -1492,12 +1492,12 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         CountDownLatch deletesCompletedLatch = new CountDownLatch(1);
 
         Thread.ofVirtual().start(() -> {
-            // Delete the first 3 entries via VolumeFacade.deleteByVersionstampedEntry
+            // Delete the first 3 entries via VolumeFacade.deleteByRef
             VolumeFacade facade = new VolumeFacade(context);
             VolumeSubspace volumeSubspace = new VolumeSubspace(volumeConfig.subspace());
             try (Transaction tr = context.getTransactionManager().create()) {
                 VolumeSession session = new VolumeSession(tr, prefix);
-                facade.deleteByVersionstampedEntry(volumeSubspace, session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
+                facade.deleteByRef(volumeSubspace, session, entryRefs.toArray(new VolumeEntryRef[0]));
                 tr.commit().join();
             }
             deletesCompletedLatch.countDown();
@@ -1876,8 +1876,8 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
     }
 
     @Test
-    void shouldReplicateWithVolumeDeleteByVersionstampedEntry(@TempDir Path destination) throws Exception {
-        // Behavior: Appends entries, deletes some via Volume.deleteByVersionstampedEntry during replication,
+    void shouldReplicateWithVolumeDeleteByRef(@TempDir Path destination) throws Exception {
+        // Behavior: Appends entries, deletes some via Volume.deleteByRef during replication,
         // and verifies segment convergence plus data integrity on the replicated volume.
         int length = 1024;
         int number = 10;
@@ -1893,15 +1893,15 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         assertEquals(number, appendedKeys.length);
 
         // Collect the keys and metadata of the first 3 entries
-        List<VersionstampedEntryMetadata> versionstampedEntries = new java.util.ArrayList<>();
+        List<VolumeEntryRef> entryRefs = new java.util.ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
-                if (versionstampedEntries.size() == 3) break;
+                entryRefs.add(new VolumeEntryRef(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                if (entryRefs.size() == 3) break;
             }
         }
-        assertEquals(3, versionstampedEntries.size());
+        assertEquals(3, entryRefs.size());
 
         VolumeReplication replication = new VolumeReplication(context, SHARD_ID, destination.toString());
         DirectorySubspace standbySubspace = replication.createOrOpenStandbySubspace();
@@ -1912,7 +1912,7 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
             DeleteResult deleteResult;
             try (Transaction tr = context.getTransactionManager().create()) {
                 VolumeSession session = new VolumeSession(tr, prefix);
-                deleteResult = volume.deleteByVersionstampedEntry(session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
+                deleteResult = volume.deleteByRef(session, entryRefs.toArray(new VolumeEntryRef[0]));
                 tr.commit().join();
             }
             deleteResult.complete();
