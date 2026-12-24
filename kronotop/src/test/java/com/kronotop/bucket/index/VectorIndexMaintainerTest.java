@@ -115,7 +115,7 @@ class VectorIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         ObjectId objectId = new ObjectId();
         byte[] objectIdBytes = objectId.toByteArray();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
         try (Transaction tr = context.getTransactionManager().create()) {
             VectorIndexMaintainer.insertEntry(tr, vectorIndex, metadata,
                     objectIdBytes, SHARD_ID, entryMetadata, TEST_VECTOR);

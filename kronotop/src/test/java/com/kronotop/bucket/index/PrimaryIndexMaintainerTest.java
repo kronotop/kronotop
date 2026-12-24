@@ -54,7 +54,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
                 for (AppendedEntry entry : entries) {
                     ObjectId objectId = new ObjectId();
                     PrimaryIndexMaintainer.setEntry(
-                            tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+                            tr, metadata.singleFieldIndexes().getIndex(
+                                    PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                            new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
                     );
                 }
                 tr.commit().join();
@@ -77,7 +79,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
             for (int i = 0; i < entries.length; i++) {
                 objectIds[i] = new ObjectId();
                 PrimaryIndexMaintainer.setEntry(
-                        tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(), new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
+                        tr, metadata.singleFieldIndexes().getIndex(
+                                PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(),
+                        new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
                 );
             }
             tr.commit().join();
@@ -90,10 +94,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         KeySelector begin = KeySelector.firstGreaterOrEqual(prefix);
         KeySelector end = KeySelector.firstGreaterOrEqual(ByteArrayUtil.strinc(prefix));
 
-        byte[] expectedEntryMetadata = getEncodedEntryMetadata();
         try (Transaction tr = context.getTransactionManager().create()) {
             List<KeyValue> indexedEntries = tr.getRange(begin, end).asList().join();
-            assertEquals(3, indexedEntries.size());
+            assertEquals(APPENDED_ENTRY_COUNT, indexedEntries.size());
 
             for (KeyValue entry : indexedEntries) {
                 Tuple unpackedIndex = idIndexSubspace.unpack(entry.getKey());
@@ -110,7 +113,7 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
 
                 IndexEntry indexEntry = IndexEntry.decode(entry.getValue());
                 assertEquals(SHARD_ID, indexEntry.shardId());
-                assertArrayEquals(expectedEntryMetadata, indexEntry.entryMetadata());
+                assertArrayEquals(entries[matchedIndex].metadataBytes(), indexEntry.entryMetadata());
             }
         }
     }
@@ -125,7 +128,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             for (int i = 0; i < entries.length; i++) {
                 objectIds[i] = new ObjectId();
-                PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(), new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion());
+                PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(
+                        PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(),
+                        new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion());
             }
             future = tr.getVersionstamp();
             tr.commit().join();
@@ -192,7 +197,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             for (int i = 0; i < entries.length; i++) {
                 objectIds[i] = new ObjectId();
-                PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(), new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion());
+                PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(
+                        PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(),
+                        new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion());
             }
             tr.commit().join();
         }
@@ -260,7 +267,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompletableFuture<byte[]> future;
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.setEntry(
-                    tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+                    tr, metadata.singleFieldIndexes().getIndex(
+                            PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
             );
             future = tr.getVersionstamp();
             tr.commit().join();
@@ -288,7 +297,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
             for (int i = 0; i < entries.length; i++) {
                 objectIds[i] = new ObjectId();
                 PrimaryIndexMaintainer.setEntry(
-                        tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(), new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
+                        tr, metadata.singleFieldIndexes().getIndex(
+                                PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(),
+                        new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
                 );
             }
             future = tr.getVersionstamp();
@@ -329,7 +340,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         ObjectId objectId = new ObjectId();
 
         try (Transaction tr = context.getTransactionManager().create()) {
-            PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion());
+            PrimaryIndexMaintainer.setEntry(tr, metadata.singleFieldIndexes().getIndex(
+                    PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion());
             tr.commit().join();
         }
 
@@ -356,7 +369,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
             for (int i = 0; i < entries.length; i++) {
                 objectIds[i] = new ObjectId();
                 PrimaryIndexMaintainer.setEntry(
-                        tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(), new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
+                        tr, metadata.singleFieldIndexes().getIndex(
+                                PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectIds[i].toByteArray(),
+                        new IndexEntry(SHARD_ID, entries[i].metadataBytes()).encode(), entries[i].userVersion()
                 );
             }
             tr.commit().join();
@@ -388,7 +403,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompletableFuture<byte[]> future;
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.setEntry(
-                    tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+                    tr, metadata.singleFieldIndexes().getIndex(
+                            PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
             );
             future = tr.getVersionstamp();
             tr.commit().join();
@@ -424,7 +441,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompletableFuture<byte[]> future;
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.setEntry(
-                    tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+                    tr, metadata.singleFieldIndexes().getIndex(
+                            PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
             );
             future = tr.getVersionstamp();
             tr.commit().join();
@@ -459,7 +478,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompletableFuture<byte[]> future;
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.setEntry(
-                    tr, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(), new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+                    tr, metadata.singleFieldIndexes().getIndex(
+                            PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
             );
             future = tr.getVersionstamp();
             tr.commit().join();
@@ -474,7 +495,8 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         Versionstamp versionstamp = Versionstamp.complete(trVersion, entry.userVersion());
         try (Transaction tr = context.getTransactionManager().create()) {
-            PrimaryIndexMaintainer.dropEntry(tr, objectId.toByteArray(), versionstamp, metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata);
+            PrimaryIndexMaintainer.dropEntry(tr, objectId.toByteArray(), versionstamp,
+                    metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata);
             tr.commit().join();
         }
         assertEquals(0, metadata.volumePointerCache().size(), "Cache should be empty after dropEntry");

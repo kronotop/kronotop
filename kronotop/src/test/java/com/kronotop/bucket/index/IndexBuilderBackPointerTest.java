@@ -58,11 +58,6 @@ class IndexBuilderBackPointerTest extends BaseIndexMaintainerTest {
         );
     }
 
-    private AppendedEntry createAppendedEntry(int userVersion) {
-        byte[] encodedEntryMetadata = getEncodedEntryMetadata();
-        return new AppendedEntry(userVersion, userVersion, null, encodedEntryMetadata);
-    }
-
     BucketMetadata createIndexAndLoadBucketMetadata(String bucket, SingleFieldIndexDefinition... definitions) {
         createIndexThenWaitForReadiness(TEST_NAMESPACE, bucket, definitions);
         return refreshBucketMetadata(TEST_NAMESPACE, TEST_BUCKET);

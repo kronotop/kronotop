@@ -526,8 +526,8 @@ public class Volume {
             EntryMetadata metadata = entries[index];
             int userVersion = session.getAndIncrementUserVersion();
             byte[] metadataBytes = metadata.encode();
-            appendedEntries[index] = new AppendedEntry(index, userVersion, metadata, metadataBytes);
-
+            VolumeEntryId id = new VolumeEntryId(metadata.segmentId(), metadata.position());
+            appendedEntries[index] = new AppendedEntry(id, index, userVersion, metadata, metadataBytes);
             tr.mutate(
                     MutationType.SET_VERSIONSTAMPED_KEY,
                     subspace.packEntryKeyWithVersionstamp(session.prefix(), userVersion),

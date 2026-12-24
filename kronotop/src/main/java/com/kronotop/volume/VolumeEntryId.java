@@ -16,8 +16,6 @@
 
 package com.kronotop.volume;
 
-import com.google.common.io.BaseEncoding;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;

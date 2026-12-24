@@ -25,6 +25,8 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.BaseStandaloneInstanceTest;
 import com.kronotop.volume.AppendedEntry;
+import com.kronotop.volume.EntryMetadata;
+import com.kronotop.volume.VolumeEntryId;
 import com.kronotop.volume.VolumeTestUtil;
 import org.bson.types.ObjectId;
 
@@ -36,18 +38,24 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public class BaseIndexMaintainerTest extends BaseStandaloneInstanceTest {
+    protected static final int APPENDED_ENTRY_COUNT = 3;
     protected final int SHARD_ID = 1;
+    private long nextPosition;
 
-    byte[] getEncodedEntryMetadata() {
-        return VolumeTestUtil.generateEntryMetadata(1, 1, 0, 1, "test").encode();
+    synchronized EntryMetadata nextEntryMetadata() {
+        return VolumeTestUtil.generateEntryMetadata(1, 1, nextPosition++, 1, "test");
+    }
+
+    protected AppendedEntry createAppendedEntry(int userVersion) {
+        EntryMetadata metadata = nextEntryMetadata();
+        VolumeEntryId id = new VolumeEntryId(metadata.segmentId(), metadata.position());
+        return new AppendedEntry(id, userVersion, userVersion, metadata, metadata.encode());
     }
 
     protected AppendedEntry[] getAppendedEntries() {
-        AppendedEntry[] entries = new AppendedEntry[3];
-        byte[] encodedEntryMetadata = getEncodedEntryMetadata();
+        AppendedEntry[] entries = new AppendedEntry[APPENDED_ENTRY_COUNT];
         for (int index = 0; index < entries.length; index++) {
-            AppendedEntry entry = new AppendedEntry(index, index, null, encodedEntryMetadata);
-            entries[index] = entry;
+            entries[index] = createAppendedEntry(index);
         }
         return entries;
     }

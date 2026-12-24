@@ -146,8 +146,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
         assertNotNull(index, "Index should exist for " + bsonType);
         DirectorySubspace indexSubspace = index.subspace();
 
-        byte[] expectedEntryMetadata = getEncodedEntryMetadata();
-        verifyIndexEntry(indexSubspace, expectedStoredValue, objectId, expectedEntryMetadata);
+        verifyIndexEntry(indexSubspace, expectedStoredValue, objectId, entries[0].metadataBytes());
 
         // Verify cardinality was incremented
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -657,7 +656,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         String indexValue = "test-value";
         ObjectId objectId = new ObjectId();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
         Versionstamp versionstamp = TestUtil.generateVersionstamp(1);
 
         SingleFieldIndex index = metadata.singleFieldIndexes().getIndex(definition.selector(), IndexSelectionPolicy.READ);
@@ -742,7 +741,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         ObjectId indexValue = new ObjectId();
         ObjectId objectId = new ObjectId();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
         Versionstamp versionstamp = TestUtil.generateVersionstamp(1);
 
         SingleFieldIndex index = metadata.singleFieldIndexes().getIndex(definition.selector(), IndexSelectionPolicy.READ);
@@ -827,7 +826,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         String indexValue = "insert-test";
         ObjectId objectId = new ObjectId();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
 
         insertIndexEntryAndCommit(definition, metadata, indexValue, objectId, SHARD_ID, entryMetadata);
 
@@ -896,7 +895,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
         BucketMetadata metadata = createIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
 
         ObjectId objectId = new ObjectId();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
 
         insertIndexEntryAndCommit(definition, metadata, inputValue, objectId, SHARD_ID, entryMetadata);
 
@@ -936,7 +935,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
         // pointer in this index.
         SingleFieldIndexDefinition definition = TestIndexDefinitions.singleField("test-index", "name", BsonType.STRING, false);
         BucketMetadata metadata = createIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
 
         ObjectId id0 = new ObjectId();
         ObjectId id1 = new ObjectId();
@@ -958,7 +957,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
         // indexed and excludes a listed ObjectId that has no back pointer.
         SingleFieldIndexDefinition definition = TestIndexDefinitions.singleField("test-index", "name", BsonType.STRING, false);
         BucketMetadata metadata = createIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
 
         ObjectId indexed0 = new ObjectId();
         ObjectId indexed1 = new ObjectId();
@@ -981,7 +980,7 @@ class SingleFieldIndexMaintainerTest extends BaseIndexMaintainerTest {
         // several back pointers (multikey index with multiple values).
         SingleFieldIndexDefinition definition = TestIndexDefinitions.singleField("multi-index", "tag", BsonType.STRING, false);
         BucketMetadata metadata = createIndexAndLoadBucketMetadata(definition, TEST_BUCKET);
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
 
         ObjectId objectId = new ObjectId();
         insertIndexEntryAndCommit(definition, metadata, "tag1", objectId, SHARD_ID, entryMetadata);

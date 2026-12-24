@@ -17,19 +17,13 @@
 package com.kronotop.volume;
 
 /**
- * AppendedEntry is an immutable representation of an entry appended to a segmented storage system.
- * It is primarily used to encapsulate information about the appended entry, including its index,
- * the user-defined version of the entry, and metadata describing its properties.
- * <p>
- * The class consists of:
- * - An `index` indicating the order or position of the appended entry.
- * - A `userVersion` representing the user-defined version of the entry, typically used for
- * tracking or versioning purposes.
- * - An `EntryMetadata` object encapsulating detailed information such as segment name, prefix,
- * position, and length of the entry in the storage.
- * <p>
- * This design ensures immutability and is suitable for applications requiring thread safety
- * and reliable encapsulation of entry data.
+ * Describes an entry appended to a volume and the metadata written for it.
+ *
+ * @param id            the id of the entry, unique within the volume
+ * @param index         the position of the entry in the appended batch
+ * @param userVersion   the user version of the entry's versionstamp
+ * @param metadata      the metadata of the entry
+ * @param metadataBytes the encoded form of {@code metadata}
  */
-public record AppendedEntry(int index, int userVersion, EntryMetadata metadata, byte[] metadataBytes) {
+public record AppendedEntry(VolumeEntryId id, int index, int userVersion, EntryMetadata metadata, byte[] metadataBytes) {
 }

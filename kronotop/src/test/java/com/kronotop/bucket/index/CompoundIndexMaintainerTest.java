@@ -132,7 +132,7 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         IndexEntry decoded = IndexEntry.decode(indexEntries.get(0).getValue());
         assertEquals(SHARD_ID, decoded.shardId());
-        assertArrayEquals(getEncodedEntryMetadata(), decoded.entryMetadata());
+        assertArrayEquals(entries[0].metadataBytes(), decoded.entryMetadata());
 
         List<KeyValue> backPointers = getBackPointers(indexSubspace);
         assertEquals(1, backPointers.size());
@@ -243,7 +243,7 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompoundIndex compoundIndex = metadata.compoundIndexes().getIndexByName(definition.name(), IndexSelectionPolicy.ALL);
 
         ObjectId objectId = new ObjectId();
-        byte[] entryMetadata = getEncodedEntryMetadata();
+        byte[] entryMetadata = nextEntryMetadata().encode();
         List<Object> fieldValues = List.of("John", 25);
 
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -467,7 +467,7 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
         CompoundIndex compoundIndex = metadata.compoundIndexes().getIndexByName(definition.name(), IndexSelectionPolicy.ALL);
 
         DirectorySubspace indexSubspace = compoundIndex.subspace();
-        byte[] newMetadata = new IndexEntry(SHARD_ID, getEncodedEntryMetadata()).encode();
+        byte[] newMetadata = new IndexEntry(SHARD_ID, nextEntryMetadata().encode()).encode();
 
         try (Transaction tr = context.getTransactionManager().create()) {
             assertDoesNotThrow(() -> {
@@ -870,7 +870,7 @@ class CompoundIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         IndexEntry decoded = IndexEntry.decode(indexEntries.get(0).getValue());
         assertEquals(SHARD_ID, decoded.shardId());
-        assertArrayEquals(getEncodedEntryMetadata(), decoded.entryMetadata());
+        assertArrayEquals(entries[0].metadataBytes(), decoded.entryMetadata());
 
         // Verify BACK_POINTER key structure: (BACK_POINTER, objectIdBytes, "Alice", 42L, true)
         List<KeyValue> backPointers = getBackPointers(indexSubspace);
