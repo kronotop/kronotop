@@ -290,6 +290,48 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldUpdateEntryAppendedInSameTransaction() throws IOException, KeyNotFoundException {
+        // Behavior: An entry is appended and then updated in the same transaction. After the commit the
+        // volume holds one entry with the updated value.
+        ByteBuffer updatedEntry = getEntry();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendResult result = volume.append(session, getEntries(1));
+            Versionstamp key = Versionstamp.incomplete(result.getAppendedEntries()[0].userVersion());
+            volume.update(session, new VersionstampedEntry(key, updatedEntry));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(updatedEntry.rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
+        }
+    }
+
+    @Test
+    void shouldUpdateByRefEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: An entry is appended and then updated by ref in the same transaction. After the commit
+        // the volume holds one entry with the updated value.
+        ByteBuffer updatedEntry = getEntry();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            AppendedEntry appendedEntry = volume.append(session, getEntries(1)).getAppendedEntries()[0];
+            Versionstamp key = Versionstamp.incomplete(appendedEntry.userVersion());
+            volume.updateByRef(session, new VolumeEntryUpdate(key, appendedEntry.metadata(), updatedEntry));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            Iterator<VolumeEntry> iterator = volume.getRange(session).iterator();
+            assertEquals(updatedEntry.rewind(), iterator.next().versionstampedEntry().entry());
+            assertFalse(iterator.hasNext());
+        }
+    }
+
+    @Test
     void shouldFlushWithoutError() {
         ByteBuffer[] entries = getEntries(2);
         try (Transaction tr = context.getTransactionManager().create()) {
