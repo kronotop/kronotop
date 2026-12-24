@@ -222,7 +222,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
 
     /**
      * Updates documents residing on a shard owned by this node. Applies update operations in-place
-     * via {@code Volume.updateByVersionstampedEntryUpdate} without changing the document's shard assignment.
+     * via {@code Volume.updateByRef} without changing the document's shard assignment.
      */
     private void handleLocalUpdate(
             Transaction tr,
@@ -238,7 +238,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         SingleFieldIndex primaryIndex = ctx.metadata().singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
         VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
         UniquenessChecker uniquenessChecker = new UniquenessChecker(tr);
-        List<VersionstampedEntryUpdate> updatedEntries = new ArrayList<>();
+        List<VolumeEntryUpdate> entryUpdates = new ArrayList<>();
         List<ObjectId> objectIds = new ArrayList<>();
 
         for (DocumentRef docRef : docRefs) {
@@ -253,24 +253,24 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             }
             uniquenessEnforcer.enqueue(uniquenessChecker, docRef.objectId().toByteArray(), setResult.document());
             Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
-            VersionstampedEntryUpdate updatedEntry = new VersionstampedEntryUpdate(versionstamp, docRef.entryMetadata(), setResult.document());
-            updatedEntries.add(updatedEntry);
+            VolumeEntryUpdate entryUpdate = new VolumeEntryUpdate(versionstamp, docRef.entryMetadata(), setResult.document());
+            entryUpdates.add(entryUpdate);
             objectIds.add(docRef.objectId());
             updateResultContainers.put(docRef.objectId(), new UpdateResultContainer(shardId, setResult));
         }
 
-        if (updatedEntries.isEmpty()) {
+        if (entryUpdates.isEmpty()) {
             return;
         }
 
         // Drain all uniqueness reads before touching the volume so a violation leaves no appended bytes.
         uniquenessChecker.await();
 
-        UpdateResult updateResult = shard.volume().updateByVersionstampedEntryUpdate(session, updatedEntries.toArray(new VersionstampedEntryUpdate[0]));
+        UpdateResult updateResult = shard.volume().updateByRef(session, entryUpdates.toArray(new VolumeEntryUpdate[0]));
         TransactionUtil.addPostCommitHook(new PostCommitHook(updateResult), ctx.getSession());
 
-        for (VersionstampedEntryUpdate entry : updatedEntries) {
-            entry.entry().rewind();
+        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
+            entryUpdate.entry().rewind();
         }
 
         setUpdatedEntryMetadata(objectIds, updateResultContainers, updateResult.entries());

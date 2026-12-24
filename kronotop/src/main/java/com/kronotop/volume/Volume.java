@@ -859,14 +859,14 @@ public class Volume {
         return entryMetadataList;
     }
 
-    private static void rejectDuplicateKeys(VersionstampedEntryUpdate[] entries) {
-        if (entries.length < 2) {
+    private static void rejectDuplicateKeys(VolumeEntryUpdate[] entryUpdates) {
+        if (entryUpdates.length < 2) {
             return;
         }
-        ObjectOpenHashSet<Versionstamp> keys = new ObjectOpenHashSet<>(entries.length);
-        for (VersionstampedEntryUpdate entry : entries) {
-            if (!keys.add(entry.key())) {
-                throw new IllegalArgumentException("Duplicate key: " + entry.key());
+        ObjectOpenHashSet<Versionstamp> keys = new ObjectOpenHashSet<>(entryUpdates.length);
+        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
+            if (!keys.add(entryUpdate.key())) {
+                throw new IllegalArgumentException("Duplicate key: " + entryUpdate.key());
             }
         }
     }
@@ -886,51 +886,64 @@ public class Volume {
         raiseExceptionIfVolumeClosed();
 
         Transaction tr = session.transaction();
-        VersionstampedEntryUpdate[] updates = new VersionstampedEntryUpdate[pairs.length];
+        VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[pairs.length];
         for (int i = 0; i < pairs.length; i++) {
             Versionstamp key = pairs[i].key();
             byte[] encodedMetadata = tr.get(subspace.packEntryKey(session.prefix(), key)).join();
             if (encodedMetadata == null) {
                 throw new KeyNotFoundException(key);
             }
-            updates[i] = new VersionstampedEntryUpdate(key, EntryMetadata.decode(encodedMetadata), pairs[i].entry());
+            entryUpdates[i] = new VolumeEntryUpdate(key, EntryMetadata.decode(encodedMetadata), pairs[i].entry());
         }
-        return updateByVersionstampedEntryUpdate(session, updates);
+        return updateByRef(session, entryUpdates);
     }
 
-    public UpdateResult updateByVersionstampedEntryUpdate(VolumeSession session, VersionstampedEntryUpdate... entries) throws IOException {
+    /**
+     * Replaces entries within the session's transaction. Unlike {@link #update}, no extra
+     * FoundationDB lookups are needed because each {@link VolumeEntryUpdate} already
+     * carries the versionstamp key and the current entry metadata.
+     *
+     * @param session      the session that provides the transaction and prefix
+     * @param entryUpdates the updates to apply, must not be null, empty or repeat a key
+     * @return the update result with the new metadata of all updated entries
+     * @throws IllegalArgumentException       if the entryUpdates array is empty or holds the same key twice
+     * @throws EntrySizeExceedsLimitException if an entry is larger than the entry size limit
+     * @throws VolumeReadOnlyException        if the volume is read-only
+     * @throws IOException                    if a segment write fails
+     */
+    public UpdateResult updateByRef(VolumeSession session, VolumeEntryUpdate... entryUpdates) throws IOException {
         raiseExceptionIfVolumeClosed();
         Objects.requireNonNull(session);
-        Objects.requireNonNull(entries);
+        Objects.requireNonNull(entryUpdates);
 
-        if (entries.length == 0) {
+        if (entryUpdates.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
         }
-        for (VersionstampedEntryUpdate entry : entries) {
-            if (entry.entry().remaining() > ENTRY_SIZE_LIMIT) {
+        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
+            if (entryUpdate.entry().remaining() > ENTRY_SIZE_LIMIT) {
                 throw new EntrySizeExceedsLimitException();
             }
         }
-        rejectDuplicateKeys(entries);
+        rejectDuplicateKeys(entryUpdates);
 
-        ByteBuffer[] buffers = new ByteBuffer[entries.length];
-        for (int i = 0; i < entries.length; i++) {
-            buffers[i] = entries[i].entry();
+        ByteBuffer[] buffers = new ByteBuffer[entryUpdates.length];
+        for (int i = 0; i < entryUpdates.length; i++) {
+            buffers[i] = entryUpdates[i].entry();
         }
         EntryMetadata[] newMetadataList = appendEntries(session.prefix(), buffers);
         flushWritableSegment();
 
-        UpdatedEntry[] updatedEntries = new UpdatedEntry[entries.length];
+        UpdatedEntry[] updatedEntries = new UpdatedEntry[entryUpdates.length];
         int index = 0;
-        for (VersionstampedEntryUpdate entry : entries) {
-            updatedEntries[index] = applyUpdate(session, entry.key(), entry.metadata(), newMetadataList[index]);
+        for (VolumeEntryUpdate entryUpdate : entryUpdates) {
+            updatedEntries[index] = applyUpdate(session, entryUpdate.key(), entryUpdate.metadata(), newMetadataList[index]);
             index++;
         }
 
         triggerWatchers(session.transaction());
 
         raiseExceptionIfVolumeReadOnly();
-        stats.addUpdates(entries.length);
+        stats.addUpdates(entryUpdates.length);
         long totalBytes = 0;
         for (ByteBuffer buffer : buffers) {
             totalBytes += buffer.limit();

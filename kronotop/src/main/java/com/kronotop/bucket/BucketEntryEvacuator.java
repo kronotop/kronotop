@@ -98,8 +98,8 @@ public class BucketEntryEvacuator implements EntryEvacuator {
         ObjectId objectId = doc.get(ReservedFieldName.ID.getValue()).asObjectId().getValue();
 
         VolumeSession session = new VolumeSession(tr, metadata.prefix());
-        VersionstampedEntryUpdate update = new VersionstampedEntryUpdate(versionstamp, entryMetadata, document);
-        UpdateResult result = volume.updateByVersionstampedEntryUpdate(session, update);
+        VolumeEntryUpdate entryUpdate = new VolumeEntryUpdate(versionstamp, entryMetadata, document);
+        UpdateResult result = volume.updateByRef(session, entryUpdate);
 
         UpdatedEntry updatedEntry = result.entries()[0];
         updateIndexes(tr, metadata, objectId.toByteArray(), updatedEntry.encodedMetadata());

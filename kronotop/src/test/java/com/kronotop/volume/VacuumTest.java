@@ -461,8 +461,8 @@ class VacuumTest extends BaseVolumeIntegrationTest {
             ByteBuffer data = volume.getByEntryMetadata(metadata);
             Prefix prefix = Prefix.fromBytes(metadata.prefix());
             VolumeSession session = new VolumeSession(tr, prefix);
-            VersionstampedEntryUpdate update = new VersionstampedEntryUpdate(versionstamp, metadata, data);
-            volume.updateByVersionstampedEntryUpdate(session, update);
+            VolumeEntryUpdate entryUpdate = new VolumeEntryUpdate(versionstamp, metadata, data);
+            volume.updateByRef(session, entryUpdate);
             return true;
         }
     }

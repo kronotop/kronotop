@@ -1934,9 +1934,9 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldUpdateEntriesByVersionstampedEntryUpdate() throws IOException {
+    void shouldUpdateEntriesByRef() throws IOException {
         // Behavior: Appends two entries, retrieves their versionstamps and metadata, updates them with new data
-        // using updateByVersionstampedEntryUpdate, and verifies the new data is readable via volume.get.
+        // using updateByRef, and verifies the new data is readable via volume.get.
         Versionstamp[] versionstampedKeys;
 
         {
@@ -1963,14 +1963,14 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             }
             assertEquals(2, metadataList.size());
 
-            VersionstampedEntryUpdate[] updates = new VersionstampedEntryUpdate[2];
-            updates[0] = new VersionstampedEntryUpdate(versionstampedKeys[0], metadataList.get(0), ByteBuffer.allocate(6).put("FOOBAR".getBytes()).flip());
-            updates[1] = new VersionstampedEntryUpdate(versionstampedKeys[1], metadataList.get(1), ByteBuffer.allocate(6).put("BARFOO".getBytes()).flip());
+            VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[2];
+            entryUpdates[0] = new VolumeEntryUpdate(versionstampedKeys[0], metadataList.get(0), ByteBuffer.allocate(6).put("FOOBAR".getBytes()).flip());
+            entryUpdates[1] = new VolumeEntryUpdate(versionstampedKeys[1], metadataList.get(1), ByteBuffer.allocate(6).put("BARFOO".getBytes()).flip());
 
             UpdateResult result;
             try (Transaction tr = context.getTransactionManager().create()) {
                 VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-                result = volume.updateByVersionstampedEntryUpdate(session, updates);
+                result = volume.updateByRef(session, entryUpdates);
                 tr.commit().join();
             }
             result.complete();
@@ -1989,16 +1989,16 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldThrowIllegalArgumentExceptionWhenUpdatingByVersionstampedEntryUpdateWithoutEntries() {
-        // Behavior: Calling updateByVersionstampedEntryUpdate with zero entries throws IllegalArgumentException.
+    void shouldThrowIllegalArgumentExceptionWhenUpdatingByRefWithoutUpdates() {
+        // Behavior: Calling updateByRef with zero entry updates throws IllegalArgumentException.
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            assertThrows(IllegalArgumentException.class, () -> volume.updateByVersionstampedEntryUpdate(session));
+            assertThrows(IllegalArgumentException.class, () -> volume.updateByRef(session));
         }
     }
 
     @Test
-    void shouldThrowEntrySizeExceedsLimitExceptionWhenUpdatingByVersionstampedEntryUpdateWithOversizedEntry() throws IOException {
+    void shouldThrowEntrySizeExceedsLimitExceptionWhenUpdatingByRefWithOversizedEntry() throws IOException {
         // Behavior: Updating with an entry larger than ENTRY_SIZE_LIMIT throws EntrySizeExceedsLimitException.
         ByteBuffer smallEntry = ByteBuffer.allocate(10).put("small".getBytes()).flip();
         Versionstamp versionstampedKey;
@@ -2018,16 +2018,16 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         }
 
         ByteBuffer oversizedEntry = randomBytes(Volume.ENTRY_SIZE_LIMIT + 1);
-        VersionstampedEntryUpdate update = new VersionstampedEntryUpdate(versionstampedKey, metadata, oversizedEntry);
+        VolumeEntryUpdate entryUpdate = new VolumeEntryUpdate(versionstampedKey, metadata, oversizedEntry);
 
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            assertThrows(EntrySizeExceedsLimitException.class, () -> volume.updateByVersionstampedEntryUpdate(session, update));
+            assertThrows(EntrySizeExceedsLimitException.class, () -> volume.updateByRef(session, entryUpdate));
         }
     }
 
     @Test
-    void shouldThrowIllegalArgumentExceptionWhenUpdatingByVersionstampedEntryUpdateWithSameKeyTwice() throws IOException {
+    void shouldThrowIllegalArgumentExceptionWhenUpdatingByRefWithSameKeyTwice() throws IOException {
         // Behavior: One call carries two updates for the same key. It fails with IllegalArgumentException.
         Versionstamp key;
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -2046,14 +2046,14 @@ class VolumeTest extends BaseVolumeIntegrationTest {
 
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            VersionstampedEntryUpdate first = new VersionstampedEntryUpdate(key, metadata, getEntry());
-            VersionstampedEntryUpdate second = new VersionstampedEntryUpdate(key, metadata, getEntry());
-            assertThrows(IllegalArgumentException.class, () -> volume.updateByVersionstampedEntryUpdate(session, first, second));
+            VolumeEntryUpdate first = new VolumeEntryUpdate(key, metadata, getEntry());
+            VolumeEntryUpdate second = new VolumeEntryUpdate(key, metadata, getEntry());
+            assertThrows(IllegalArgumentException.class, () -> volume.updateByRef(session, first, second));
         }
     }
 
     @Test
-    void shouldUpdateSegmentCardinalityWhenUpdatingByVersionstampedEntryUpdate() throws IOException {
+    void shouldUpdateSegmentCardinalityWhenUpdatingByRef() throws IOException {
         // Behavior: When entries move to new segments during the update, cardinality is correctly adjusted.
         // Old segments get cardinality 0, new segments get the entries.
         long bufferSize = 100480;
@@ -2081,14 +2081,14 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             }
         }
 
-        VersionstampedEntryUpdate[] updates = new VersionstampedEntryUpdate[metadataList.size()];
+        VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[metadataList.size()];
         for (int i = 0; i < metadataList.size(); i++) {
-            updates[i] = new VersionstampedEntryUpdate(versionstampedKeys[i], metadataList.get(i), randomBytes((int) bufferSize));
+            entryUpdates[i] = new VolumeEntryUpdate(versionstampedKeys[i], metadataList.get(i), randomBytes((int) bufferSize));
         }
 
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            UpdateResult updateResult = volume.updateByVersionstampedEntryUpdate(session, updates);
+            UpdateResult updateResult = volume.updateByRef(session, entryUpdates);
             tr.commit().join();
             updateResult.complete();
         }
@@ -2109,7 +2109,7 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldPreserveVersionstampKeysWhenUpdatingByVersionstampedEntryUpdate() throws IOException {
+    void shouldPreserveVersionstampKeysWhenUpdatingByRef() throws IOException {
         // Behavior: After the update, the same versionstamp keys still point to the updated entries
         // (the keys don't change, only the data and metadata do).
         ByteBuffer[] originalEntries = {
@@ -2132,14 +2132,14 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             }
         }
 
-        VersionstampedEntryUpdate[] updates = new VersionstampedEntryUpdate[2];
-        updates[0] = new VersionstampedEntryUpdate(originalKeys[0], metadataList.get(0), ByteBuffer.allocate(6).put("FOOBAR".getBytes()).flip());
-        updates[1] = new VersionstampedEntryUpdate(originalKeys[1], metadataList.get(1), ByteBuffer.allocate(6).put("BARFOO".getBytes()).flip());
+        VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[2];
+        entryUpdates[0] = new VolumeEntryUpdate(originalKeys[0], metadataList.get(0), ByteBuffer.allocate(6).put("FOOBAR".getBytes()).flip());
+        entryUpdates[1] = new VolumeEntryUpdate(originalKeys[1], metadataList.get(1), ByteBuffer.allocate(6).put("BARFOO".getBytes()).flip());
 
         UpdateResult updateResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            updateResult = volume.updateByVersionstampedEntryUpdate(session, updates);
+            updateResult = volume.updateByRef(session, entryUpdates);
             tr.commit().join();
         }
         updateResult.complete();
@@ -2159,8 +2159,8 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
-    void shouldRecordUpdateOperationInChangeLog_updateByVersionstampedEntryUpdate() throws IOException {
-        // Behavior: Appends entries via Volume, updates some via Volume.updateByVersionstampedEntryUpdate,
+    void shouldRecordUpdateOperationInChangeLog_updateByRef() throws IOException {
+        // Behavior: Appends entries via Volume, updates some via Volume.updateByRef,
         // and verifies the ChangeLog contains UPDATE entries with correct before/after coordinates,
         // versionstamps, and prefix.
         ByteBuffer[] entries = getEntries(3);
@@ -2183,14 +2183,14 @@ class VolumeTest extends BaseVolumeIntegrationTest {
 
         EntryMetadata prevMeta0 = metadataList.get(0);
         EntryMetadata prevMeta1 = metadataList.get(1);
-        VersionstampedEntryUpdate[] updates = {
-                new VersionstampedEntryUpdate(versionstampedKeys[0], prevMeta0, ByteBuffer.allocate(10).put("updated-00".getBytes()).flip()),
-                new VersionstampedEntryUpdate(versionstampedKeys[1], prevMeta1, ByteBuffer.allocate(10).put("updated-01".getBytes()).flip()),
+        VolumeEntryUpdate[] entryUpdates = {
+                new VolumeEntryUpdate(versionstampedKeys[0], prevMeta0, ByteBuffer.allocate(10).put("updated-00".getBytes()).flip()),
+                new VolumeEntryUpdate(versionstampedKeys[1], prevMeta1, ByteBuffer.allocate(10).put("updated-01".getBytes()).flip()),
         };
         UpdateResult updateResult;
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            updateResult = volume.updateByVersionstampedEntryUpdate(session, updates);
+            updateResult = volume.updateByRef(session, entryUpdates);
             tr.commit().join();
         }
         updateResult.complete();

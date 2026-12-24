@@ -21,12 +21,13 @@ import com.apple.foundationdb.tuple.Versionstamp;
 import java.nio.ByteBuffer;
 
 /**
- * Bundles a versionstamp key, its current entry metadata, and new entry data for an update
- * that requires no FoundationDB lookups.
+ * Carries one update to a volume entry: the versionstamp that addresses the entry, its current
+ * metadata and the new data. Callers that already have the key and metadata pass them together
+ * and skip an extra FoundationDB lookup.
  *
- * @param key      the versionstamp identifying the entry to update
- * @param metadata the current entry metadata (before the update)
- * @param entry    the new data to replace the existing entry with
+ * @param key      the versionstamp that addresses the entry
+ * @param metadata the metadata of the entry before the update
+ * @param entry    the new data that replaces the entry
  */
-public record VersionstampedEntryUpdate(Versionstamp key, EntryMetadata metadata, ByteBuffer entry) {
+public record VolumeEntryUpdate(Versionstamp key, EntryMetadata metadata, ByteBuffer entry) {
 }
