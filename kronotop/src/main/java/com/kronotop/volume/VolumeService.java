@@ -36,7 +36,6 @@ import com.kronotop.metrics.InfoReport;
 import com.kronotop.server.CommandAlreadyRegisteredException;
 import com.kronotop.server.ServerKind;
 import com.kronotop.volume.handlers.*;
-import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -96,7 +95,7 @@ public class VolumeService extends CommandHandlerService implements KronotopServ
         handlerMethod(ServerKind.INTERNAL, new VolumeStatsHandler(this));
     }
 
-    private static @NonNull String prepareVolumeSection(Volume volume) {
+    private static String prepareVolumeSection(Volume volume) {
         VolumeStats stats = volume.getStats();
         return "name=" + volume.getConfig().name() +
                 ",status=" + volume.getStatus() +

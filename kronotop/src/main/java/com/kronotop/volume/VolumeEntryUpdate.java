@@ -18,6 +18,7 @@ package com.kronotop.volume;
 
 import com.apple.foundationdb.tuple.Versionstamp;
 
+import javax.annotation.Nonnull;
 import java.nio.ByteBuffer;
 
 /**
@@ -29,5 +30,5 @@ import java.nio.ByteBuffer;
  * @param metadata the metadata of the entry before the update
  * @param entry    the new data that replaces the entry
  */
-public record VolumeEntryUpdate(Versionstamp key, EntryMetadata metadata, ByteBuffer entry) {
+public record VolumeEntryUpdate(@Nonnull Versionstamp key, @Nonnull EntryMetadata metadata, @Nonnull ByteBuffer entry) {
 }

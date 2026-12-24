@@ -27,6 +27,7 @@ import com.kronotop.Context;
 import com.kronotop.volume.changelog.ChangeLog;
 
 import javax.annotation.Nonnull;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -53,6 +54,7 @@ public class VolumeFacade {
             Versionstamp key,
             EntryMetadata metadata
     ) {
+        Objects.requireNonNull(key);
         Transaction tr = session.transaction();
         tr.clear(subspace.packEntryKey(session.prefix(), key));
         tr.clear(subspace.packEntryMetadataKey(metadata.encode()));

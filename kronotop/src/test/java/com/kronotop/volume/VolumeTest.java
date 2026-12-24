@@ -1737,6 +1737,23 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldThrowNullPointerExceptionWhenDeletingByRefWithNullKey() throws IOException {
+        // Behavior: A ref without a key is deleted by ref. It fails with NullPointerException.
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            volume.append(session, getEntries(1));
+            tr.commit().join();
+        }
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VolumeEntry volumeEntry = volume.getRange(session).iterator().next();
+            VolumeEntryRef entryRef = new VolumeEntryRef(null, EntryMetadata.decode(volumeEntry.metadata()));
+            assertThrows(NullPointerException.class, () -> volume.deleteByRef(session, entryRef));
+        }
+    }
+
+    @Test
     void shouldInsertEntriesWithKnownVersionstamps() throws IOException, VersionstampAlreadyExistsException {
         // Behavior: Inserts two entries with caller-provided complete versionstamps,
         // reads them back, and verifies the data matches.

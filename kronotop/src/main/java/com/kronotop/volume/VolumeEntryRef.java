@@ -18,14 +18,14 @@ package com.kronotop.volume;
 
 import com.apple.foundationdb.tuple.Versionstamp;
 
-import javax.annotation.Nullable;
+import javax.annotation.Nonnull;
 
 /**
  * References a volume entry by the versionstamp that addresses it and the metadata that locates it.
  * Callers that already have both pass them together and skip an extra FoundationDB lookup.
  *
- * @param key      the versionstamp that addresses the entry, may be {@code null}
+ * @param key      the versionstamp that addresses the entry
  * @param metadata the metadata of the entry
  */
-public record VolumeEntryRef(@Nullable Versionstamp key, EntryMetadata metadata) {
+public record VolumeEntryRef(@Nonnull Versionstamp key, @Nonnull EntryMetadata metadata) {
 }

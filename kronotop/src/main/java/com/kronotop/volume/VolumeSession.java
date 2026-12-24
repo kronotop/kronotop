@@ -19,6 +19,7 @@ package com.kronotop.volume;
 import com.apple.foundationdb.Transaction;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.IntSupplier;
@@ -113,7 +114,7 @@ import java.util.function.IntSupplier;
     /**
      * Returns the user version of an entry appended in this session, or null if the entry is not set.
      */
-    public Integer getUncommittedEntry(@Nonnull VolumeEntryId id) {
+    public @Nullable Integer getUncommittedEntry(@Nonnull VolumeEntryId id) {
         return uncommittedEntries.get(id);
     }
 }

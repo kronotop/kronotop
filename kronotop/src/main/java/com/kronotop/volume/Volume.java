@@ -39,6 +39,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
@@ -136,7 +137,7 @@ public class Volume {
      */
     private volatile boolean closed;
 
-    public Volume(Context context, VolumeConfig config) throws IOException {
+    public Volume(@Nonnull Context context, @Nonnull VolumeConfig config) throws IOException {
         this.transactionWithRetry = TransactionUtil.retry(10, Duration.ofMillis(100));
 
         this.context = context;
@@ -361,7 +362,7 @@ public class Volume {
      * @param key   the attribute key
      * @param value the value to set
      */
-    public <T> void setAttribute(AttributeKey<T> key, T value) {
+    public <T> void setAttribute(@Nonnull AttributeKey<T> key, T value) {
         synchronized (attributes) {
             attributes.attr(key).set(value);
         }
@@ -374,7 +375,7 @@ public class Volume {
      * @param <T> the type of the attribute value
      * @return the attribute value, or null if no value is set
      */
-    public <T> T getAttribute(AttributeKey<T> key) {
+    public @Nullable <T> T getAttribute(@Nonnull AttributeKey<T> key) {
         synchronized (attributes) {
             return attributes.attr(key).get();
         }
@@ -386,7 +387,7 @@ public class Volume {
      * @param <T> the type of the attribute value
      * @param key the attribute key, must not be null
      */
-    public <T> void unsetAttribute(AttributeKey<T> key) {
+    public <T> void unsetAttribute(@Nonnull AttributeKey<T> key) {
         synchronized (attributes) {
             attributes.attr(key).set(null);
         }
@@ -413,7 +414,7 @@ public class Volume {
      *
      * @param status the new volume status
      */
-    public void setStatus(VolumeStatus status) {
+    public void setStatus(@Nonnull VolumeStatus status) {
         transactionWithRetry.executeRunnable(() -> {
             statusLock.writeLock().lock();
             try (Transaction tr = context.getTransactionManager().create()) {
@@ -644,7 +645,7 @@ public class Volume {
      * @return the entry data
      * @throws IOException if reading the segment fails
      */
-    protected ByteBuffer getByEntryMetadata(Prefix prefix, Versionstamp key, EntryMetadata metadata) throws IOException {
+    protected ByteBuffer getByEntryMetadata(@Nonnull Prefix prefix, @Nonnull Versionstamp key, @Nonnull EntryMetadata metadata) throws IOException {
         try {
             return getByEntryMetadata(metadata);
         } catch (SegmentNotFoundException e) {
@@ -659,7 +660,7 @@ public class Volume {
         }
     }
 
-    public ByteBuffer get(VolumeSession session, Versionstamp key) throws IOException {
+    public @Nullable ByteBuffer get(@Nonnull VolumeSession session, @Nonnull Versionstamp key) throws IOException {
         EntryMetadata metadata;
         if (session.transaction() == null) {
             metadata = loadEntryMetadataFromCache(session.prefix(), key);
@@ -684,7 +685,7 @@ public class Volume {
      * @return the entry data
      * @throws IOException if reading the segment fails
      */
-    public ByteBuffer getByEntryMetadata(EntryMetadata metadata) throws IOException {
+    public ByteBuffer getByEntryMetadata(@Nonnull EntryMetadata metadata) throws IOException {
         Objects.requireNonNull(metadata);
 
         ReadableSegment segment = getReadableSegment(metadata.segmentId());
@@ -702,7 +703,7 @@ public class Volume {
      * @return the data of each range, in input order
      * @throws IOException if reading the segment fails
      */
-    public ByteBuffer[] getSegmentRange(long segmentId, SegmentRange[] segmentRanges) throws IOException {
+    public ByteBuffer[] getSegmentRange(long segmentId, @Nonnull SegmentRange[] segmentRanges) throws IOException {
         ReadableSegment segment = getReadableSegment(segmentId);
         ByteBuffer[] entries = new ByteBuffer[segmentRanges.length];
         long totalBytesRead = 0;
@@ -925,10 +926,8 @@ public class Volume {
      * @throws VolumeReadOnlyException        if the volume is read-only
      * @throws IOException                    if a segment write fails
      */
-    public UpdateResult updateByRef(VolumeSession session, VolumeEntryUpdate... entryUpdates) throws IOException {
+    public UpdateResult updateByRef(@Nonnull VolumeSession session, @Nonnull VolumeEntryUpdate... entryUpdates) throws IOException {
         raiseExceptionIfVolumeClosed();
-        Objects.requireNonNull(session);
-        Objects.requireNonNull(entryUpdates);
 
         if (entryUpdates.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
@@ -1050,7 +1049,7 @@ public class Volume {
         }
     }
 
-    public void vacuumStart(float garbageThreshold, Supplier<EntryEvacuator> evacuatorFactory) {
+    public void vacuumStart(float garbageThreshold, @Nonnull Supplier<EntryEvacuator> evacuatorFactory) {
         vacuumLock.lock();
         try {
             if (vacuumWatchDog != null && !vacuumWatchDog.isStopped()) {
@@ -1240,7 +1239,7 @@ public class Volume {
      * @param end     the key selector where the range ends
      * @return an iterable over the entries
      */
-    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, VersionstampedKeySelector begin, VersionstampedKeySelector end) {
+    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, @Nullable VersionstampedKeySelector begin, @Nullable VersionstampedKeySelector end) {
         return getRange(session, begin, end, ReadTransaction.ROW_LIMIT_UNLIMITED);
     }
 
@@ -1253,7 +1252,7 @@ public class Volume {
      * @param limit   the maximum number of entries to return
      * @return an iterable over the entries
      */
-    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, VersionstampedKeySelector begin, VersionstampedKeySelector end, int limit) {
+    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, @Nullable VersionstampedKeySelector begin, @Nullable VersionstampedKeySelector end, int limit) {
         return new VolumeIterable(this, session, begin, end, limit, false);
     }
 
@@ -1267,7 +1266,7 @@ public class Volume {
      * @param reverse if true, entries are returned in reverse order
      * @return an iterable over the entries
      */
-    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, VersionstampedKeySelector begin, VersionstampedKeySelector end, int limit, boolean reverse) {
+    public Iterable<VolumeEntry> getRange(@Nonnull VolumeSession session, @Nullable VersionstampedKeySelector begin, @Nullable VersionstampedKeySelector end, int limit, boolean reverse) {
         return new VolumeIterable(this, session, begin, end, limit, reverse);
     }
 
@@ -1277,7 +1276,7 @@ public class Volume {
      * @param tr the transaction used for the analysis
      * @return the analysis result of each segment
      */
-    public List<SegmentAnalysis> analyze(Transaction tr) {
+    public List<SegmentAnalysis> analyze(@Nonnull Transaction tr) {
         WritableSegmentContainer writable = writableSegment.get();
         long writableSegmentId = writable != null ? writable.segment().id() : -1;
 
@@ -1395,7 +1394,7 @@ public class Volume {
         clearEntrySubspace(session);
     }
 
-    public void insert(long segmentId, PackedEntry... entries) throws IOException {
+    public void insert(long segmentId, @Nonnull PackedEntry... entries) throws IOException {
         Objects.requireNonNull(entries);
 
         if (entries.length == 0) {

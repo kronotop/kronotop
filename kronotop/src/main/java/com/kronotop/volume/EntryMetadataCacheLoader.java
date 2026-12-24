@@ -22,6 +22,7 @@ import com.kronotop.Context;
 import com.kronotop.transaction.TransactionUtil;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 import java.time.Duration;
 
 class EntryMetadataCacheLoader extends CacheLoader<Versionstamp, EntryMetadata> {
@@ -37,7 +38,7 @@ class EntryMetadataCacheLoader extends CacheLoader<Versionstamp, EntryMetadata> 
     }
 
     @Override
-    public @Nonnull EntryMetadata load(@Nonnull Versionstamp key) {
+    public @Nullable EntryMetadata load(@Nonnull Versionstamp key) {
         // See https://github.com/google/guava/wiki/CachesExplained#when-does-cleanup-happen
         return TransactionUtil.execute(context, tr -> {
             byte[] value = tr.get(subspace.packEntryKey(prefix, key)).join();

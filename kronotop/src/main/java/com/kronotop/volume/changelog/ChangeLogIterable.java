@@ -28,8 +28,8 @@ import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.volume.OperationKind;
 import com.kronotop.volume.ParentOperationKind;
-import org.jetbrains.annotations.NotNull;
 
+import javax.annotation.Nonnull;
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 
@@ -110,7 +110,7 @@ public class ChangeLogIterable implements Iterable<ChangeLogEntry> {
         return tr.getRange(beginKeySelector, endKeySelector, limit, reverse);
     }
 
-    @NotNull
+    @Nonnull
     @Override
     public Iterator<ChangeLogEntry> iterator() {
         return new ChangeLogIterator(subspace, asyncIterable.iterator(), parentOpKind);
