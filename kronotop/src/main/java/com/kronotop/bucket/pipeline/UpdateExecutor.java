@@ -236,7 +236,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             UniquenessEnforcer uniquenessEnforcer
     ) throws IOException, KeyNotFoundException {
         SingleFieldIndex primaryIndex = ctx.metadata().singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
-        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
+        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix(), shardId);
         UniquenessChecker uniquenessChecker = new UniquenessChecker(tr);
         List<VolumeEntryUpdate> entryUpdates = new ArrayList<>();
         List<ObjectId> objectIds = new ArrayList<>();
@@ -306,7 +306,9 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         // Pick a local shard from the bucket's shard list
         BucketShard localShard = findLocalBucketShard(ctx);
 
-        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
+        // Each shard has its own volume, so the insert and the delete use separate volume sessions.
+        VolumeSession localSession = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix(), localShard.id());
+        VolumeSession remoteSession = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix(), remoteShardId);
         UniquenessChecker uniquenessChecker = new UniquenessChecker(tr);
 
         // First pass: apply the update operations and enqueue uniqueness checks. No volume writes
@@ -337,12 +339,12 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
 
             Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
             VersionstampedEntry keyEntry = new VersionstampedEntry(versionstamp, setResult.document());
-            InsertResult insertResult = localShard.volume().insert(session, keyEntry);
+            InsertResult insertResult = localShard.volume().insert(localSession, keyEntry);
             TransactionUtil.addPostCommitHook(new InsertPostCommitHook(insertResult), ctx.getSession());
 
             // Delete from remote volume
             VolumeEntryRef entryRef = new VolumeEntryRef(versionstamp, docRef.entryMetadata());
-            volumeFacade.deleteByRef(remoteSubspace, session, entryRef);
+            volumeFacade.deleteByRef(remoteSubspace, remoteSession, entryRef);
 
             // Populate UpdateResultContainer with the local shard's metadata
             InsertedEntry inserted = insertResult.entries()[0];
@@ -652,7 +654,7 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
         ByteBuffer docBuffer = BSONUtil.toByteBuffer(upsertDoc);
 
         BucketShard shard = findLocalBucketShard(ctx);
-        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix());
+        VolumeSession session = TransactionUtil.getOrCreateVolumeSession(ctx.getSession(), tr, ctx.metadata().prefix(), shard.id());
 
         AppendResult appendResult = shard.volume().append(session, docBuffer);
 

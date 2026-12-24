@@ -20,7 +20,7 @@ import com.apple.foundationdb.Transaction;
 import com.kronotop.CommitHook;
 import com.kronotop.bucket.pipeline.QueryContext;
 import com.kronotop.namespace.handlers.Namespace;
-import com.kronotop.volume.Prefix;
+import com.kronotop.transaction.VolumeSessionKey;
 import com.kronotop.volume.VolumeSession;
 import io.netty.util.AttributeKey;
 
@@ -60,7 +60,7 @@ public class SessionAttributes {
 
     public static final AttributeKey<AtomicInteger> USER_VERSION_COUNTER = AttributeKey.valueOf("user_version_counter");
 
-    public static final AttributeKey<Map<Prefix, VolumeSession>> VOLUME_SESSIONS = AttributeKey.valueOf("volume_sessions");
+    public static final AttributeKey<Map<VolumeSessionKey, VolumeSession>> VOLUME_SESSIONS = AttributeKey.valueOf("volume_sessions");
 
     public static final AttributeKey<InputType> INPUT_TYPE =AttributeKey.valueOf("input_type");
 

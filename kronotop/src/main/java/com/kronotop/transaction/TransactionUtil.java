@@ -191,16 +191,18 @@ public class TransactionUtil {
     }
 
     /**
-     * Returns the volume session kept on the session for the given transaction and prefix, and creates it on first use.
+     * Returns the volume session kept on the session for the given transaction, prefix and shard, and creates
+     * it on first use.
      *
      * @param session the session that keeps the volume sessions of its transaction
      * @param tr      the transaction the volume session is bound to
      * @param prefix  the prefix that scopes the volume session
-     * @return the volume session of the transaction and prefix
+     * @param shardId the id of the shard whose volume the session is used with
+     * @return the volume session of the transaction, prefix and shard
      */
-    public static VolumeSession getOrCreateVolumeSession(Session session, Transaction tr, Prefix prefix) {
-        Map<Prefix, VolumeSession> volumeSessions = session.attr(SessionAttributes.VOLUME_SESSIONS).get();
-        return volumeSessions.computeIfAbsent(prefix,
+    public static VolumeSession getOrCreateVolumeSession(Session session, Transaction tr, Prefix prefix, int shardId) {
+        Map<VolumeSessionKey, VolumeSession> volumeSessions = session.attr(SessionAttributes.VOLUME_SESSIONS).get();
+        return volumeSessions.computeIfAbsent(new VolumeSessionKey(prefix, shardId),
                 ignored -> new VolumeSession(tr, prefix, () -> getUserVersion(session)));
     }
 

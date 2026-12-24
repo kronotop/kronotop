@@ -16,15 +16,23 @@
 
 package com.kronotop.bucket.handlers;
 
+import com.apple.foundationdb.Transaction;
+import com.kronotop.KronotopTestInstance;
 import com.kronotop.bucket.BSONUtil;
+import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.bucket.BucketMetadataUtil;
+import com.kronotop.bucket.BucketService;
 import com.kronotop.commands.BucketCommandBuilder;
 import com.kronotop.commands.BucketCreateArgs;
+import com.kronotop.commands.KronotopCommandBuilder;
 import com.kronotop.server.Response;
 import com.kronotop.server.resp3.ArrayRedisMessage;
 import com.kronotop.server.resp3.ErrorRedisMessage;
 import com.kronotop.server.resp3.SimpleStringRedisMessage;
+import com.kronotop.volume.VolumeSession;
 import io.lettuce.core.codec.ByteArrayCodec;
 import io.lettuce.core.codec.StringCodec;
+import io.lettuce.core.protocol.Command;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import org.bson.BsonDocument;
@@ -127,5 +135,82 @@ class BucketMultiNodeDeleteTest extends BaseBucketMultiNodeTest {
             List<BsonDocument> entries = extractEntries(response);
             assertEquals(0, entries.size(), "Expected 0 documents after delete");
         }
+    }
+
+    @Test
+    void shouldDeleteRemoteDocumentAfterInsertingLocalDocumentInSameTransaction() {
+        // Behavior: Alice is stored on shard 0, owned by node1. One transaction on node2 inserts Bob into
+        // shard 4 and deletes Alice. After the commit the volume of shard 0 holds no entry and a query
+        // returns only Bob.
+
+        String bucketName = "insert-then-remote-delete-bucket";
+        BucketCommandBuilder<String, String> cmd = new BucketCommandBuilder<>(StringCodec.UTF8);
+        expectOK(node1, cmd.create(bucketName, BucketCreateArgs.Builder.shards(List.of(0, 4))));
+        switchToRESP3(node1);
+        switchToRESP3(node2);
+
+        // Alice and Bob are the first entries of their volumes, so both sit at the same segment position.
+        insert(node1, bucketName, "{\"name\": \"Alice\"}");
+
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        expectOK(node2, kronotopCmd.begin());
+        insert(node2, bucketName, "{\"name\": \"Bob\"}");
+        {
+            ByteBuf buf = Unpooled.buffer();
+            cmd.delete(bucketName, "{\"name\": \"Alice\"}").encode(buf);
+            Object response = runCommand(node2.getChannel(), buf);
+            if (response instanceof ErrorRedisMessage err) {
+                fail(err.content());
+            }
+            assertEquals(1, extractObjectIds(response).size());
+        }
+        expectOK(node2, kronotopCmd.commit());
+
+        try (Transaction tr = node1.getContext().getFoundationDB().createTransaction()) {
+            String namespace = node1.getContext().getConfig().getString("default_namespace");
+            BucketMetadata metadata = BucketMetadataUtil.open(node1.getContext(), tr, namespace, bucketName);
+            BucketService bucketService = node1.getContext().getService(BucketService.NAME);
+            VolumeSession session = new VolumeSession(tr, metadata.prefix());
+            assertFalse(bucketService.getShard(0).volume().getRange(session).iterator().hasNext());
+        }
+
+        {
+            ByteBuf buf = Unpooled.buffer();
+            cmd.query(bucketName, "{}").encode(buf);
+            Object response = runCommand(node2.getChannel(), buf);
+            if (response instanceof ErrorRedisMessage err) {
+                fail(err.content());
+            }
+            List<BsonDocument> entries = extractEntries(response);
+            assertEquals(1, entries.size());
+            assertEquals("Bob", entries.getFirst().getString("name").getValue());
+        }
+    }
+
+    private void expectOK(KronotopTestInstance node, Command<String, String, ?> command) {
+        ByteBuf buf = Unpooled.buffer();
+        command.encode(buf);
+        Object response = runCommand(node.getChannel(), buf);
+        if (response instanceof ErrorRedisMessage err) {
+            fail(err.content());
+        }
+        assertInstanceOf(SimpleStringRedisMessage.class, response);
+        assertEquals(Response.OK, ((SimpleStringRedisMessage) response).content());
+    }
+
+    private void switchToRESP3(KronotopTestInstance node) {
+        ByteBuf buf = Unpooled.buffer();
+        new BucketCommandBuilder<>(StringCodec.UTF8).hello(3).encode(buf);
+        runCommand(node.getChannel(), buf);
+    }
+
+    private void insert(KronotopTestInstance node, String bucketName, String json) {
+        ByteBuf buf = Unpooled.buffer();
+        new BucketCommandBuilder<>(ByteArrayCodec.INSTANCE).insert(bucketName, BSONUtil.jsonToDocumentThenBytes(json)).encode(buf);
+        Object response = runCommand(node.getChannel(), buf);
+        if (response instanceof ErrorRedisMessage err) {
+            fail(err.content());
+        }
+        assertInstanceOf(ArrayRedisMessage.class, response);
     }
 }

@@ -379,7 +379,7 @@ public class BucketInsertHandler extends AbstractBucketHandler implements Handle
                 entries[i] = documents[i].content();
             }
 
-            VolumeSession volumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, metadata.prefix());
+            VolumeSession volumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, metadata.prefix(), shard.id());
 
             AppendResult appendResult;
             try {

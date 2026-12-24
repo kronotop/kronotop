@@ -29,20 +29,40 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 
 class TransactionUtilTest extends BaseHandlerTest {
 
+    private static final int SHARD_ID = 1;
+
     @Test
-    void shouldReturnSameVolumeSessionForSamePrefix() {
-        // Behavior: Two lookups with the same transaction and prefix return the same volume session.
+    void shouldReturnSameVolumeSessionForSamePrefixAndShard() {
+        // Behavior: Two lookups with the same transaction, prefix and shard return the same volume session.
         Session session = Session.extractSessionFromChannel(channel);
         Prefix prefix = new Prefix("users");
         try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
             session.setTransaction(tr);
 
-            VolumeSession first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
-            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
+            VolumeSession first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, SHARD_ID);
+            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, SHARD_ID);
 
             assertSame(first, second);
             assertSame(tr, first.transaction());
             assertEquals(prefix, first.prefix());
+        }
+    }
+
+    @Test
+    void shouldReturnDifferentVolumeSessionsForDifferentShards() {
+        // Behavior: Two shards with the same prefix in the same transaction get separate volume sessions,
+        // both bound to that prefix.
+        Session session = Session.extractSessionFromChannel(channel);
+        Prefix prefix = new Prefix("users");
+        try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
+            session.setTransaction(tr);
+
+            VolumeSession first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, 1);
+            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, 2);
+
+            assertNotSame(first, second);
+            assertEquals(prefix, first.prefix());
+            assertEquals(prefix, second.prefix());
         }
     }
 
@@ -55,8 +75,8 @@ class TransactionUtilTest extends BaseHandlerTest {
         try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
             session.setTransaction(tr);
 
-            VolumeSession usersVolumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, users);
-            VolumeSession ordersVolumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, orders);
+            VolumeSession usersVolumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, users, SHARD_ID);
+            VolumeSession ordersVolumeSession = TransactionUtil.getOrCreateVolumeSession(session, tr, orders, SHARD_ID);
 
             assertNotSame(usersVolumeSession, ordersVolumeSession);
             assertEquals(users, usersVolumeSession.prefix());
@@ -74,13 +94,13 @@ class TransactionUtilTest extends BaseHandlerTest {
         VolumeSession first;
         try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
             session.setTransaction(tr);
-            first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
+            first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, SHARD_ID);
             session.closeAndCleanupTransaction();
         }
 
         try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
             session.setTransaction(tr);
-            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
+            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix, SHARD_ID);
 
             assertNotSame(first, second);
             assertSame(tr, second.transaction());
