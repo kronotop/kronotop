@@ -138,6 +138,33 @@ class VolumeTest extends BaseVolumeIntegrationTest {
     }
 
     @Test
+    void shouldDeleteEntryOnceWhenDeletingSameKeyTwice() throws IOException {
+        // Behavior: One call deletes the same key twice. The entry is deleted once, so segment cardinality and used bytes drop by one entry.
+        AppendResult appendResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, getEntries(2));
+            tr.commit().join();
+        }
+        Versionstamp key = appendResult.getVersionstampedKeys()[0];
+
+        DeleteResult deleteResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            deleteResult = volume.delete(session, key, key);
+            tr.commit().join();
+        }
+        deleteResult.complete();
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            SegmentAnalysis segmentAnalysis = volume.analyze(tr).getFirst();
+            assertEquals(1, segmentAnalysis.cardinality());
+            long garbageBytes = segmentAnalysis.size() - segmentAnalysis.freeBytes() - segmentAnalysis.usedBytes();
+            assertEquals(10, garbageBytes); // Deleted 1 item, test entry size is 10.
+        }
+    }
+
+    @Test
     void shouldThrowIllegalArgumentExceptionWhenDeletingWithoutKeys() {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
@@ -1762,6 +1789,19 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             assertThrows(VersionstampAlreadyExistsException.class,
                     () -> volume.insert(session, new VersionstampedEntry(key, ByteBuffer.wrap("other".getBytes()))));
+        }
+    }
+
+    @Test
+    void shouldThrowVersionstampAlreadyExistsExceptionWhenInsertingSameKeyTwice() {
+        // Behavior: One call inserts the same key twice. It fails with VersionstampAlreadyExistsException.
+        Versionstamp key = TestUtil.generateVersionstamp(0);
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            VersionstampedEntry first = new VersionstampedEntry(key, getEntry());
+            VersionstampedEntry second = new VersionstampedEntry(key, getEntry());
+            assertThrows(VersionstampAlreadyExistsException.class, () -> volume.insert(session, first, second));
         }
     }
 

@@ -677,20 +677,6 @@ public class Volume {
     }
 
     /**
-     * Reads an entry using the given prefix, versionstamp key and metadata.
-     *
-     * @param prefix   the prefix of the entry, must not be null
-     * @param key      the versionstamp key of the entry, must not be null
-     * @param metadata the metadata of the entry, must not be null
-     * @return the entry data
-     * @throws IOException if reading the segment fails
-     */
-    public ByteBuffer get(@Nonnull Prefix prefix, @Nonnull Versionstamp key, @Nonnull EntryMetadata metadata) throws IOException {
-        // This method is tested by PlanExecutor indirectly.
-        return getByEntryMetadata(prefix, key, metadata);
-    }
-
-    /**
      * Reads an entry directly from its segment. No versionstamp key is needed
      * and the entry metadata cache is bypassed.
      *
@@ -738,11 +724,18 @@ public class Volume {
 
         DeleteResult result = new DeleteResult(keys.length, entryMetadataCache.load(session.prefix())::invalidate);
 
+        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
+        ObjectOpenHashSet<Versionstamp> deletedKeys = keys.length > 1 ? new ObjectOpenHashSet<>(keys.length) : null;
         int index = 0;
-        for (Versionstamp key : keys) {
-            byte[] metadataBytes = tr.get(subspace.packEntryKey(session.prefix(), key)).join();
+        for (int i = 0; i < keys.length; i++) {
+            Versionstamp key = keys[i];
+            byte[] metadataBytes = encodedMetadataList[i];
             if (metadataBytes == null) {
                 // Already deleted by a previously committed transaction.
+                continue;
+            }
+            if (deletedKeys != null && !deletedKeys.add(key)) {
+                // Already deleted earlier in this call.
                 continue;
             }
             applyDelete(session, EntryMetadata.decode(metadataBytes), key, result, index);
@@ -871,6 +864,28 @@ public class Volume {
         }
     }
 
+    private static Versionstamp[] keysOf(VersionstampedEntry[] pairs) {
+        Versionstamp[] keys = new Versionstamp[pairs.length];
+        for (int i = 0; i < pairs.length; i++) {
+            keys[i] = pairs[i].key();
+        }
+        return keys;
+    }
+
+    private byte[][] readEncodedMetadata(VolumeSession session, Versionstamp[] keys) {
+        Transaction tr = session.transaction();
+        // Send all reads before waiting for any of them, so the client pipelines them.
+        List<CompletableFuture<byte[]>> futures = new ArrayList<>(keys.length);
+        for (Versionstamp key : keys) {
+            futures.add(tr.get(subspace.packEntryKey(session.prefix(), key)));
+        }
+        byte[][] encodedMetadataList = new byte[keys.length][];
+        for (int i = 0; i < keys.length; i++) {
+            encodedMetadataList[i] = futures.get(i).join();
+        }
+        return encodedMetadataList;
+    }
+
     /**
      * Replaces the entries stored under the given keys with new ones. The current metadata of each
      * key is read from FoundationDB.
@@ -885,15 +900,14 @@ public class Volume {
     public UpdateResult update(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, KeyNotFoundException {
         raiseExceptionIfVolumeClosed();
 
-        Transaction tr = session.transaction();
+        Versionstamp[] keys = keysOf(pairs);
+        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
         VolumeEntryUpdate[] entryUpdates = new VolumeEntryUpdate[pairs.length];
         for (int i = 0; i < pairs.length; i++) {
-            Versionstamp key = pairs[i].key();
-            byte[] encodedMetadata = tr.get(subspace.packEntryKey(session.prefix(), key)).join();
-            if (encodedMetadata == null) {
-                throw new KeyNotFoundException(key);
+            if (encodedMetadataList[i] == null) {
+                throw new KeyNotFoundException(keys[i]);
             }
-            entryUpdates[i] = new VolumeEntryUpdate(key, EntryMetadata.decode(encodedMetadata), pairs[i].entry());
+            entryUpdates[i] = new VolumeEntryUpdate(keys[i], EntryMetadata.decode(encodedMetadataList[i]), pairs[i].entry());
         }
         return updateByRef(session, entryUpdates);
     }
@@ -970,23 +984,24 @@ public class Volume {
      * @param session the volume session that provides the transaction and prefix
      * @param pairs   one or more key-entry pairs, where each key is the versionstamp to keep
      * @return the insert result with metadata of all inserted entries
-     * @throws VersionstampAlreadyExistsException if any key already exists in this volume
+     * @throws VersionstampAlreadyExistsException if any key already exists in this volume or appears twice in the pairs
      * @throws IOException                        if a segment write fails
      */
     public InsertResult insert(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, VersionstampAlreadyExistsException {
         EntryMetadata[] entryMetadataList = validateAndAppendEntries(session.prefix(), pairs);
 
         Transaction tr = session.transaction();
+        Versionstamp[] keys = keysOf(pairs);
+        byte[][] encodedMetadataList = readEncodedMetadata(session, keys);
+        ObjectOpenHashSet<Versionstamp> insertedKeys = keys.length > 1 ? new ObjectOpenHashSet<>(keys.length) : null;
         InsertedEntry[] insertedEntries = new InsertedEntry[pairs.length];
         for (int i = 0; i < pairs.length; i++) {
-            Versionstamp key = pairs[i].key();
-            byte[] packedKey = subspace.packEntryKey(session.prefix(), key);
-
-            // Check for duplicate
-            byte[] existing = tr.get(packedKey).join();
-            if (existing != null) {
+            Versionstamp key = keys[i];
+            // The key exists in the volume or was inserted earlier in this call.
+            if (encodedMetadataList[i] != null || (insertedKeys != null && !insertedKeys.add(key))) {
                 throw new VersionstampAlreadyExistsException(key);
             }
+            byte[] packedKey = subspace.packEntryKey(session.prefix(), key);
 
             EntryMetadata metadata = entryMetadataList[i];
             byte[] metadataBytes = metadata.encode();
