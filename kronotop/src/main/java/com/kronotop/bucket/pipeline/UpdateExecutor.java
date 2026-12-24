@@ -252,7 +252,14 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
                 continue;
             }
             uniquenessEnforcer.enqueue(uniquenessChecker, docRef.objectId().toByteArray(), setResult.document());
-            Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
+            Versionstamp versionstamp;
+            Integer uncommittedUserVersion = session.getUncommittedEntry(docRef.entryMetadata());
+            if (uncommittedUserVersion != null) {
+                // The document was inserted in this transaction, so its volume pointer cannot be read before the commit.
+                versionstamp = Versionstamp.incomplete(uncommittedUserVersion);
+            } else {
+                versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
+            }
             VolumeEntryUpdate entryUpdate = new VolumeEntryUpdate(versionstamp, docRef.entryMetadata(), setResult.document());
             entryUpdates.add(entryUpdate);
             objectIds.add(docRef.objectId());

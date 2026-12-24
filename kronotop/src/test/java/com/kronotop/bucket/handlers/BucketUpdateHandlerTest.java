@@ -31,6 +31,7 @@ import com.kronotop.bucket.index.*;
 import com.kronotop.commands.BucketCommandBuilder;
 import com.kronotop.commands.BucketCreateArgs;
 import com.kronotop.commands.BucketQueryArgs;
+import com.kronotop.commands.KronotopCommandBuilder;
 import com.kronotop.server.RESPVersion;
 import com.kronotop.server.resp3.*;
 import io.lettuce.core.codec.ByteArrayCodec;
@@ -3303,5 +3304,74 @@ class BucketUpdateHandlerTest extends BaseBucketHandlerTest {
         assertErrorReply("ERR Duplicate argument: 'NAMESPACE'",
                 runRaw(channel, BucketCommandBuilder.CommandType.BUCKET_UPDATE,
                         List.of("test-bucket", "{}", "{\"$set\":{\"a\":1}}", "NAMESPACE", "a", "NAMESPACE", "b")));
+    }
+
+    @Test
+    void shouldUpdateDocumentInsertedInSameTransaction() {
+        // Behavior: One transaction inserts Alice and then sets her age. After the commit a query returns
+        // Alice with the new age.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object updated = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 30}}"));
+        assertEquals(1, extractObjectIds(updated).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        List<BsonDocument> entries = extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}")));
+        assertEquals(1, entries.size());
+        assertEquals("Alice", BsonHelper.getString(entries.getFirst(), "name"));
+        assertEquals(30, BsonHelper.getInteger(entries.getFirst(), "age"));
+    }
+
+    @Test
+    void shouldUpdateDocumentTwiceAfterInsertingItInSameTransaction() {
+        // Behavior: One transaction inserts Alice, sets her age to 30 and then to 31. After the commit a
+        // query returns Alice with age 31.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object first = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 30}}"));
+        assertEquals(1, extractObjectIds(first).size());
+
+        Object second = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 31}}"));
+        assertEquals(1, extractObjectIds(second).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        List<BsonDocument> entries = extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}")));
+        assertEquals(1, entries.size());
+        assertEquals("Alice", BsonHelper.getString(entries.getFirst(), "name"));
+        assertEquals(31, BsonHelper.getInteger(entries.getFirst(), "age"));
+    }
+
+    @Test
+    void shouldUpdateCommittedAndUncommittedDocumentsInSameTransaction() {
+        // Behavior: Bob is already committed. One transaction inserts Alice and sets a status on every
+        // document. After the commit a query returns Bob and Alice, both with the status.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Bob\"}"));
+
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"name\": \"Alice\"}"));
+
+        Object updated = run(bucketCmd.update(TEST_BUCKET, "{}", "{\"$set\": {\"status\": \"active\"}}"));
+        assertEquals(2, extractObjectIds(updated).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        List<BsonDocument> entries = extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}")));
+        assertEquals(2, entries.size());
+        for (BsonDocument entry : entries) {
+            assertEquals("active", BsonHelper.getString(entry, "status"));
+        }
     }
 }
