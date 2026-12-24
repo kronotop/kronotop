@@ -75,11 +75,11 @@ public final class DeleteExecutor extends BaseExecutor implements Executor<List<
                 VolumeSession session = new VolumeSession(tr, ctx.metadata().prefix());
 
                 List<DocumentRef> docRefs = item.getValue();
-                VersionstampedEntry[] entries = new VersionstampedEntry[docRefs.size()];
+                VersionstampedEntryMetadata[] entries = new VersionstampedEntryMetadata[docRefs.size()];
                 for (int i = 0; i < docRefs.size(); i++) {
                     DocumentRef docRef = docRefs.get(i);
                     Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
-                    entries[i] = new VersionstampedEntry(versionstamp, docRef.entryMetadata());
+                    entries[i] = new VersionstampedEntryMetadata(versionstamp, docRef.entryMetadata());
                     deletedIds.add(docRef.objectId());
                     versionstamps.add(versionstamp);
                     shardIds.add(shardId);

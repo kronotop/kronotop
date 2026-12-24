@@ -441,7 +441,7 @@ class ChangeLogRangeHandlerTest extends BaseNetworkedVolumeIntegrationTest {
         ByteBuffer[] updatedEntries = baseVolumeTestWrapper.getEntries(1);
         try (Transaction tr = database.createTransaction()) {
             VolumeSession session = new VolumeSession(tr, prefix);
-            volume.update(session, new KeyEntry(keys[0], updatedEntries[0]));
+            volume.update(session, new VersionstampedEntry(keys[0], updatedEntries[0]));
             tr.commit().join();
         }
 

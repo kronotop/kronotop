@@ -336,13 +336,13 @@ public final class UpdateExecutor extends BaseExecutor implements Executor<List<
             BSONUpdateUtil.DocumentUpdateResult setResult = entry.setResult();
 
             Versionstamp versionstamp = PrimaryIndexMaintainer.getVolumePointer(tr, primaryIndex, docRef.objectId().toByteArray(), ctx.metadata());
-            KeyEntry keyEntry = new KeyEntry(versionstamp, setResult.document());
+            VersionstampedEntry keyEntry = new VersionstampedEntry(versionstamp, setResult.document());
             InsertResult insertResult = localShard.volume().insert(session, keyEntry);
             TransactionUtil.addPostCommitHook(new InsertPostCommitHook(insertResult), ctx.getSession());
 
             // Delete from remote volume
-            VersionstampedEntry versionstampedEntry = new VersionstampedEntry(versionstamp, docRef.entryMetadata());
-            volumeFacade.deleteByVersionstampedEntry(remoteSubspace, session, versionstampedEntry);
+            VersionstampedEntryMetadata vMetadata = new VersionstampedEntryMetadata(versionstamp, docRef.entryMetadata());
+            volumeFacade.deleteByVersionstampedEntry(remoteSubspace, session, vMetadata);
 
             // Populate UpdateResultContainer with the local shard's metadata
             InsertedEntry inserted = insertResult.entries()[0];

@@ -43,7 +43,7 @@ public class VolumeFacade {
     public void deleteByVersionstampedEntry(
             @Nonnull VolumeSubspace subspace,
             @Nonnull VolumeSession session,
-            @Nonnull VersionstampedEntry... entries
+            @Nonnull VersionstampedEntryMetadata... entries
     ) {
         if (entries.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
@@ -51,7 +51,7 @@ public class VolumeFacade {
         Transaction tr = session.transaction();
         ChangeLog changeLog = new ChangeLog(context, subspace.getDirectorySubspace());
 
-        for (VersionstampedEntry entry : entries) {
+        for (VersionstampedEntryMetadata entry : entries) {
             EntryMetadata metadata = entry.metadata();
             Versionstamp key = entry.key();
             byte[] encodedMetadata = metadata.encode();

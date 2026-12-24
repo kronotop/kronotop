@@ -85,10 +85,10 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
     }
 
     private Versionstamp[] insertEntries(int number, int length) throws IOException, VersionstampAlreadyExistsException {
-        KeyEntry[] pairs = new KeyEntry[number];
+        VersionstampedEntry[] pairs = new VersionstampedEntry[number];
         for (int i = 0; i < number; i++) {
             byte[] data = Strings.padStart(Integer.toString(i), length, '0').getBytes();
-            pairs[i] = new KeyEntry(TestUtil.generateVersionstamp(i), ByteBuffer.wrap(data));
+            pairs[i] = new VersionstampedEntry(TestUtil.generateVersionstamp(i), ByteBuffer.wrap(data));
         }
         InsertResult result;
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -1163,10 +1163,10 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         Thread.ofVirtual().start(() -> {
             try {
                 // INSERT 3 entries with older versionstamps
-                KeyEntry[] insertPairs = new KeyEntry[3];
+                VersionstampedEntry[] insertPairs = new VersionstampedEntry[3];
                 for (int i = 0; i < 3; i++) {
                     byte[] data = Strings.padStart("INSERT" + i, length, '0').getBytes();
-                    insertPairs[i] = new KeyEntry(insertKeys[i], ByteBuffer.wrap(data));
+                    insertPairs[i] = new VersionstampedEntry(insertKeys[i], ByteBuffer.wrap(data));
                 }
                 try (Transaction tr = context.getTransactionManager().create()) {
                     VolumeSession session = new VolumeSession(tr, prefix);
@@ -1177,7 +1177,7 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
 
                 // UPDATE appendedKeys[0] with new data
                 byte[] updatedData = Strings.padStart("UPDATED", length, '0').getBytes();
-                KeyEntry updatePair = new KeyEntry(capturedAppendedKeys[0], ByteBuffer.wrap(updatedData));
+                VersionstampedEntry updatePair = new VersionstampedEntry(capturedAppendedKeys[0], ByteBuffer.wrap(updatedData));
                 try (Transaction tr = context.getTransactionManager().create()) {
                     VolumeSession session = new VolumeSession(tr, prefix);
                     UpdateResult updateResult = volume.update(session, updatePair);
@@ -1475,12 +1475,12 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         }
         assertEquals(number, appendedKeys.length);
 
-        // Collect VersionstampedEntry for the first 3 entries
-        List<VersionstampedEntry> versionstampedEntries = new java.util.ArrayList<>();
+        // Collect the keys and metadata of the first 3 entries
+        List<VersionstampedEntryMetadata> versionstampedEntries = new java.util.ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntry(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
                 if (versionstampedEntries.size() == 3) break;
             }
         }
@@ -1497,7 +1497,7 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
             VolumeSubspace volumeSubspace = new VolumeSubspace(volumeConfig.subspace());
             try (Transaction tr = context.getTransactionManager().create()) {
                 VolumeSession session = new VolumeSession(tr, prefix);
-                facade.deleteByVersionstampedEntry(volumeSubspace, session, versionstampedEntries.toArray(new VersionstampedEntry[0]));
+                facade.deleteByVersionstampedEntry(volumeSubspace, session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
                 tr.commit().join();
             }
             deletesCompletedLatch.countDown();
@@ -1599,10 +1599,10 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
 
         Thread.ofVirtual().start(() -> {
             try {
-                KeyEntry[] pairs = new KeyEntry[3];
+                VersionstampedEntry[] pairs = new VersionstampedEntry[3];
                 for (int i = 0; i < 3; i++) {
                     byte[] data = Strings.padStart("UPDATED" + i, length, '0').getBytes();
-                    pairs[i] = new KeyEntry(appendedKeys[i], ByteBuffer.wrap(data));
+                    pairs[i] = new VersionstampedEntry(appendedKeys[i], ByteBuffer.wrap(data));
                 }
                 UpdateResult updateResult;
                 try (Transaction tr = context.getTransactionManager().create()) {
@@ -1892,12 +1892,12 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
         }
         assertEquals(number, appendedKeys.length);
 
-        // Collect VersionstampedEntry for the first 3 entries
-        List<VersionstampedEntry> versionstampedEntries = new java.util.ArrayList<>();
+        // Collect the keys and metadata of the first 3 entries
+        List<VersionstampedEntryMetadata> versionstampedEntries = new java.util.ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntry(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
                 if (versionstampedEntries.size() == 3) break;
             }
         }
@@ -1912,7 +1912,7 @@ class VolumeReplicationTest extends BaseNetworkedVolumeIntegrationTest {
             DeleteResult deleteResult;
             try (Transaction tr = context.getTransactionManager().create()) {
                 VolumeSession session = new VolumeSession(tr, prefix);
-                deleteResult = volume.deleteByVersionstampedEntry(session, versionstampedEntries.toArray(new VersionstampedEntry[0]));
+                deleteResult = volume.deleteByVersionstampedEntry(session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
                 tr.commit().join();
             }
             deleteResult.complete();

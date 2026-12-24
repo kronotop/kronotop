@@ -37,8 +37,7 @@ import java.nio.ByteBuffer;
  * repair tasks can rely on {@code metadata} to make decisions that require knowledge
  * of the entry’s physical representation.</p>
  *
- * <p>For simple read/write operations where metadata is not needed, higher-level APIs
- * may expose lighter abstractions (e.g., {@code KeyEntry}).</p>
+ * <p>Use {@link VersionstampedEntry} when the metadata is not needed.</p>
  */
 public record VolumeEntry(Versionstamp key, ByteBuffer entry, byte[] metadata) {
 }

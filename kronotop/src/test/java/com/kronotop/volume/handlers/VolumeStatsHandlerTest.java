@@ -217,8 +217,8 @@ class VolumeStatsHandlerTest extends BaseNetworkedVolumeIntegrationTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             volume.update(session,
-                    new KeyEntry(keys[0], updateEntries[0]),
-                    new KeyEntry(keys[1], updateEntries[1])
+                    new VersionstampedEntry(keys[0], updateEntries[0]),
+                    new VersionstampedEntry(keys[1], updateEntries[1])
             );
             tr.commit().join();
         }
@@ -378,8 +378,8 @@ class VolumeStatsHandlerTest extends BaseNetworkedVolumeIntegrationTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             volume.update(session,
-                    new KeyEntry(keys[0], updateEntries[0]),
-                    new KeyEntry(keys[1], updateEntries[1])
+                    new VersionstampedEntry(keys[0], updateEntries[0]),
+                    new VersionstampedEntry(keys[1], updateEntries[1])
             );
             tr.commit().join();
         }
@@ -421,7 +421,7 @@ class VolumeStatsHandlerTest extends BaseNetworkedVolumeIntegrationTest {
         ByteBuffer[] updateEntries = getEntries(1, 20);
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
-            volume.update(session, new KeyEntry(keys[1], updateEntries[0]));
+            volume.update(session, new VersionstampedEntry(keys[1], updateEntries[0]));
             tr.commit().join();
         }
 
@@ -622,8 +622,8 @@ class VolumeStatsHandlerTest extends BaseNetworkedVolumeIntegrationTest {
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, prefix);
             volume.update(session,
-                    new KeyEntry(keys[0], updateEntries[0]),
-                    new KeyEntry(keys[1], updateEntries[1])
+                    new VersionstampedEntry(keys[0], updateEntries[0]),
+                    new VersionstampedEntry(keys[1], updateEntries[1])
             );
             tr.commit().join();
         }

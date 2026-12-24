@@ -35,8 +35,8 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
 
     @Test
     void shouldDeleteEntriesByVersionstampedEntry() throws IOException {
-        // Behavior: Appends two entries via Volume, collects their VersionstampedEntry via getRange,
-        // deletes them using VolumeFacade.deleteByVersionstampedEntry, and verifies entries are no longer readable.
+        // Behavior: Appends two entries via Volume, reads their keys and metadata back with getRange,
+        // deletes them using VolumeFacade.deleteByVersionstampedEntry, and verifies the entries are no longer readable.
         ByteBuffer[] entries = getEntries(2);
         AppendResult appendResult;
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -46,11 +46,11 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
         }
         Versionstamp[] versionstampedKeys = appendResult.getVersionstampedKeys();
 
-        List<VersionstampedEntry> versionstampedEntries = new ArrayList<>();
+        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntry(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
         assertEquals(2, versionstampedEntries.size());
@@ -59,7 +59,7 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
         VolumeSubspace volumeSubspace = new VolumeSubspace(subspace);
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            facade.deleteByVersionstampedEntry(volumeSubspace, session, versionstampedEntries.toArray(new VersionstampedEntry[0]));
+            facade.deleteByVersionstampedEntry(volumeSubspace, session, versionstampedEntries.toArray(new VersionstampedEntryMetadata[0]));
             tr.commit().join();
         }
 
@@ -94,17 +94,17 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
             tr.commit().join();
         }
 
-        List<VersionstampedEntry> versionstampedEntries = new ArrayList<>();
+        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntry(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
         assertEquals(10, versionstampedEntries.size());
 
         // Delete entries at indices 3-6 (4 entries)
-        VersionstampedEntry[] toDelete = versionstampedEntries.subList(3, 7).toArray(new VersionstampedEntry[0]);
+        VersionstampedEntryMetadata[] toDelete = versionstampedEntries.subList(3, 7).toArray(new VersionstampedEntryMetadata[0]);
         VolumeFacade facade = new VolumeFacade(context);
         VolumeSubspace volumeSubspace = new VolumeSubspace(subspace);
         try (Transaction tr = context.getTransactionManager().create()) {
@@ -136,16 +136,16 @@ class VolumeFacadeTest extends BaseVolumeIntegrationTest {
         }
         Versionstamp[] versionstampedKeys = appendResult.getVersionstampedKeys();
 
-        List<VersionstampedEntry> versionstampedEntries = new ArrayList<>();
+        List<VersionstampedEntryMetadata> versionstampedEntries = new ArrayList<>();
         try (Transaction tr = context.getTransactionManager().create()) {
             VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
             for (VolumeEntry volumeEntry : volume.getRange(session)) {
-                versionstampedEntries.add(new VersionstampedEntry(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
+                versionstampedEntries.add(new VersionstampedEntryMetadata(volumeEntry.key(), EntryMetadata.decode(volumeEntry.metadata())));
             }
         }
         assertEquals(3, versionstampedEntries.size());
 
-        VersionstampedEntry[] toDelete = versionstampedEntries.subList(0, 2).toArray(new VersionstampedEntry[0]);
+        VersionstampedEntryMetadata[] toDelete = versionstampedEntries.subList(0, 2).toArray(new VersionstampedEntryMetadata[0]);
         VolumeFacade facade = new VolumeFacade(context);
         VolumeSubspace volumeSubspace = new VolumeSubspace(subspace);
         try (Transaction tr = context.getTransactionManager().create()) {

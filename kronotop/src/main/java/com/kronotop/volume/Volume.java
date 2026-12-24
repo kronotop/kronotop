@@ -758,7 +758,7 @@ public class Volume {
 
     /**
      * Deletes entries within the session's transaction. Unlike {@link #delete}, no extra
-     * FoundationDB lookups are needed because each {@link VersionstampedEntry} already
+     * FoundationDB lookups are needed because each {@link VersionstampedEntryMetadata} already
      * carries the versionstamp key and the entry metadata.
      *
      * @param session the session that provides the transaction and prefix
@@ -767,14 +767,14 @@ public class Volume {
      * @throws IllegalArgumentException if the entries array is empty
      * @throws VolumeReadOnlyException  if the volume is read-only
      */
-    public DeleteResult deleteByVersionstampedEntry(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... entries) {
+    public DeleteResult deleteByVersionstampedEntry(@Nonnull VolumeSession session, @Nonnull VersionstampedEntryMetadata... entries) {
         if (entries.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
         }
         DeleteResult result = new DeleteResult(entries.length, entryMetadataCache.load(session.prefix())::invalidate);
         Transaction tr = session.transaction();
         int index = 0;
-        for (VersionstampedEntry entry : entries) {
+        for (VersionstampedEntryMetadata entry : entries) {
             byte[] metadataBytes = entry.metadata().encode();
 
             byte[] entryKey = subspace.packEntryKey(session.prefix(), entry.key());
@@ -860,12 +860,12 @@ public class Volume {
         return new UpdatedEntry(key, newMetadata, encodedNewMetadata);
     }
 
-    private EntryMetadata[] validateAndAppendEntries(Prefix prefix, KeyEntry[] pairs) throws IOException {
+    private EntryMetadata[] validateAndAppendEntries(Prefix prefix, VersionstampedEntry[] pairs) throws IOException {
         raiseExceptionIfVolumeClosed();
         if (pairs.length == 0) {
             throw new IllegalArgumentException("Empty entries array");
         }
-        for (KeyEntry pair : pairs) {
+        for (VersionstampedEntry pair : pairs) {
             if (pair.entry().remaining() > ENTRY_SIZE_LIMIT) {
                 throw new EntrySizeExceedsLimitException();
             }
@@ -880,13 +880,13 @@ public class Volume {
         return entryMetadataList;
     }
 
-    public UpdateResult update(@Nonnull VolumeSession session, @Nonnull KeyEntry... pairs) throws IOException, KeyNotFoundException {
+    public UpdateResult update(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, KeyNotFoundException {
         EntryMetadata[] entryMetadataList = validateAndAppendEntries(session.prefix(), pairs);
 
         UpdatedEntry[] updatedEntries = new UpdatedEntry[pairs.length];
         Transaction tr = session.transaction();
         int index = 0;
-        for (KeyEntry keyEntry : pairs) {
+        for (VersionstampedEntry keyEntry : pairs) {
             Versionstamp key = keyEntry.key();
             byte[] packedKey = subspace.packEntryKey(session.prefix(), key);
             byte[] encodedPrevMetadata = tr.get(packedKey).join();
@@ -904,7 +904,7 @@ public class Volume {
         raiseExceptionIfVolumeReadOnly();
         stats.addUpdates(pairs.length);
         long totalBytes = 0;
-        for (KeyEntry pair : pairs) {
+        for (VersionstampedEntry pair : pairs) {
             totalBytes += pair.entry().limit();
         }
         stats.addBytesAppended(totalBytes);
@@ -981,7 +981,7 @@ public class Volume {
      * @throws VersionstampAlreadyExistsException if any key already exists in this volume
      * @throws IOException                        if a segment write fails
      */
-    public InsertResult insert(@Nonnull VolumeSession session, @Nonnull KeyEntry... pairs) throws IOException, VersionstampAlreadyExistsException {
+    public InsertResult insert(@Nonnull VolumeSession session, @Nonnull VersionstampedEntry... pairs) throws IOException, VersionstampAlreadyExistsException {
         EntryMetadata[] entryMetadataList = validateAndAppendEntries(session.prefix(), pairs);
 
         Transaction tr = session.transaction();
@@ -1027,7 +1027,7 @@ public class Volume {
         raiseExceptionIfVolumeReadOnly();
         stats.addAppends(pairs.length);
         long totalBytes = 0;
-        for (KeyEntry pair : pairs) {
+        for (VersionstampedEntry pair : pairs) {
             totalBytes += pair.entry().limit();
         }
         stats.addBytesAppended(totalBytes);
