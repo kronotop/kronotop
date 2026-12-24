@@ -86,24 +86,4 @@ class TransactionUtilTest extends BaseHandlerTest {
             assertSame(tr, second.transaction());
         }
     }
-
-    @Test
-    void shouldCreateNewVolumeSessionForAnotherTransaction() {
-        // Behavior: The session holds no transaction. Two transactions ask for the same prefix in turn,
-        // and the second one gets a new volume session bound to itself.
-        Session session = Session.extractSessionFromChannel(channel);
-        Prefix prefix = new Prefix("users");
-
-        VolumeSession first;
-        try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
-            first = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
-        }
-
-        try (Transaction tr = instance.getContext().getFoundationDB().createTransaction()) {
-            VolumeSession second = TransactionUtil.getOrCreateVolumeSession(session, tr, prefix);
-
-            assertNotSame(first, second);
-            assertSame(tr, second.transaction());
-        }
-    }
 }

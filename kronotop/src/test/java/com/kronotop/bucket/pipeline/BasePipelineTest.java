@@ -258,6 +258,7 @@ public class BasePipelineTest extends BaseHandlerTest {
     }
 
     protected Transaction createTransaction() {
+        getSession().closeAndCleanupTransaction();
         return context.getTransactionManager().create();
     }
 

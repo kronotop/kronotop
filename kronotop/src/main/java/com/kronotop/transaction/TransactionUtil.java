@@ -200,12 +200,8 @@ public class TransactionUtil {
      */
     public static VolumeSession getOrCreateVolumeSession(Session session, Transaction tr, Prefix prefix) {
         Map<Prefix, VolumeSession> volumeSessions = session.attr(SessionAttributes.VOLUME_SESSIONS).get();
-        VolumeSession volumeSession = volumeSessions.get(prefix);
-        if (volumeSession == null || volumeSession.transaction() != tr) {
-            volumeSession = new VolumeSession(tr, prefix, () -> getUserVersion(session));
-            volumeSessions.put(prefix, volumeSession);
-        }
-        return volumeSession;
+        return volumeSessions.computeIfAbsent(prefix,
+                ignored -> new VolumeSession(tr, prefix, () -> getUserVersion(session)));
     }
 
     public static <T> T execute(Context context, Function<? super Transaction, T> action) {

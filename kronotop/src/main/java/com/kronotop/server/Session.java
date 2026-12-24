@@ -119,12 +119,16 @@ public class Session {
         channel.attr(SessionAttributes.BUCKET_READ_QUERY_CONTEXTS).set(new HashMap<>());
         channel.attr(SessionAttributes.BUCKET_DELETE_QUERY_CONTEXTS).set(new HashMap<>());
         channel.attr(SessionAttributes.BUCKET_UPDATE_QUERY_CONTEXTS).set(new HashMap<>());
-        resetTransactionState();
+        initializeTransactionState();
 
         restoreDefaults();
     }
 
     private void resetTransactionState() {
+        initializeTransactionState();
+    }
+
+    private void initializeTransactionState() {
         attr(SessionAttributes.POST_COMMIT_HOOKS).set(new ArrayList<>());
         attr(SessionAttributes.USER_VERSION_COUNTER).set(new AtomicInteger());
         attr(SessionAttributes.VOLUME_SESSIONS).set(new HashMap<>());
@@ -143,7 +147,7 @@ public class Session {
             throw new KronotopException("Transaction already set");
         }
         attr(SessionAttributes.BEGIN).set(true);
-        resetTransactionState();
+        initializeTransactionState();
         attr(SessionAttributes.TRANSACTION).set(tr);
     }
 
