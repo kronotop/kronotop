@@ -125,6 +125,7 @@ public class VolumeService extends CommandHandlerService implements KronotopServ
         prefixInvalidationsWatcher.waitUntilStarted();
 
         scheduler.scheduleAtFixedRate(new PeriodicPrefixInvalidationsCheckerTask(), 5, 5, TimeUnit.MINUTES);
+        scheduler.scheduleAtFixedRate(new TombstonePurgeTask(context, this), 5, 5, TimeUnit.MINUTES);
     }
 
     /**

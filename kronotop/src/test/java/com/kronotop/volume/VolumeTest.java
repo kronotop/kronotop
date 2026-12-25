@@ -43,7 +43,6 @@ import static com.kronotop.volume.SegmentStatsSubspaces.CARDINALITY;
 import static com.kronotop.volume.Subspaces.ENTRY_METADATA_SUBSPACE;
 import static com.kronotop.volume.Subspaces.ENTRY_SUBSPACE;
 import static com.kronotop.volume.Subspaces.SEGMENT_STATS_SUBSPACE;
-import static com.kronotop.volume.Subspaces.TOMBSTONE_SUBSPACE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VolumeTest extends BaseVolumeIntegrationTest {
@@ -58,34 +57,6 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             }
         }
         return result;
-    }
-
-    // Returns the keys of the tombstone subspace, unpacked.
-    private List<Tuple> loadTombstones() {
-        byte[] begin = volume.getConfig().subspace().pack(Tuple.from(TOMBSTONE_SUBSPACE));
-        List<Tuple> result = new ArrayList<>();
-        try (Transaction tr = context.getTransactionManager().create()) {
-            for (KeyValue keyValue : tr.getRange(Range.startsWith(begin))) {
-                result.add(volume.getConfig().subspace().unpack(keyValue.getKey()));
-            }
-        }
-        return result;
-    }
-
-    // Appends the entries and deletes the first one in the same transaction, then returns the keys of all entries.
-    private Versionstamp[] appendAndDeleteFirstEntryInSameTransaction(ByteBuffer[] entries) throws IOException {
-        AppendResult appendResult;
-        DeleteResult deleteResult;
-        try (Transaction tr = context.getTransactionManager().create()) {
-            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
-            appendResult = volume.append(session, entries);
-            Versionstamp key = Versionstamp.incomplete(appendResult.getAppendedEntries()[0].userVersion());
-            deleteResult = volume.delete(session, key);
-            tr.commit().join();
-        }
-        Versionstamp[] keys = appendResult.getVersionstampedKeys();
-        deleteResult.complete();
-        return keys;
     }
 
     private void assertCardinalityAndGarbageBytes(int cardinality, long garbageBytes) {

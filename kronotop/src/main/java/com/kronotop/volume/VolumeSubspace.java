@@ -80,6 +80,10 @@ public class VolumeSubspace {
         );
     }
 
+    Range packTombstoneRange() {
+        return Range.startsWith(subspace.pack(Tuple.from(TOMBSTONE_SUBSPACE)));
+    }
+
     byte[] packEntryMetadataKey(byte[] data) {
         return subspace.pack(
                 Tuple.from(
