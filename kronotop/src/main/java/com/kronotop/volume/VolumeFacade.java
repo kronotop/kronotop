@@ -70,6 +70,13 @@ public class VolumeFacade {
                     subspace.packEntryKeyWithVersionstamp(session.prefix(), userVersion),
                     EntryMetadata.TOMBSTONE
             );
+            // The tombstone subspace records the same prefix and versionstamp, so the tombstone can be found
+            // later without scanning the entries.
+            tr.mutate(
+                    MutationType.SET_VERSIONSTAMPED_KEY,
+                    subspace.packTombstoneKeyWithVersionstamp(session.prefix(), userVersion),
+                    VolumeMetadataUtil.NULL_BYTES
+            );
             changeLog.deleteOperation(tr, metadata, session.prefix(), userVersion);
             session.removeUncommittedEntry(userVersion);
             return;

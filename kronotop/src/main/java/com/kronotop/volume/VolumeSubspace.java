@@ -70,6 +70,16 @@ public class VolumeSubspace {
         );
     }
 
+    byte[] packTombstoneKeyWithVersionstamp(Prefix prefix, int version) {
+        return subspace.packWithVersionstamp(
+                Tuple.from(
+                        TOMBSTONE_SUBSPACE,
+                        prefix.asBytes(),
+                        Versionstamp.incomplete(version)
+                )
+        );
+    }
+
     byte[] packEntryMetadataKey(byte[] data) {
         return subspace.pack(
                 Tuple.from(

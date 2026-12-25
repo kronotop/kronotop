@@ -43,6 +43,7 @@ import static com.kronotop.volume.SegmentStatsSubspaces.CARDINALITY;
 import static com.kronotop.volume.Subspaces.ENTRY_METADATA_SUBSPACE;
 import static com.kronotop.volume.Subspaces.ENTRY_SUBSPACE;
 import static com.kronotop.volume.Subspaces.SEGMENT_STATS_SUBSPACE;
+import static com.kronotop.volume.Subspaces.TOMBSTONE_SUBSPACE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VolumeTest extends BaseVolumeIntegrationTest {
@@ -54,6 +55,18 @@ class VolumeTest extends BaseVolumeIntegrationTest {
             for (KeyValue keyValue : tr.getRange(Range.startsWith(begin))) {
                 Tuple tuple = volume.getConfig().subspace().unpack(keyValue.getKey());
                 result.add(EntryMetadata.decode(tuple.getBytes(1)));
+            }
+        }
+        return result;
+    }
+
+    // Returns the keys of the tombstone subspace, unpacked.
+    private List<Tuple> loadTombstones() {
+        byte[] begin = volume.getConfig().subspace().pack(Tuple.from(TOMBSTONE_SUBSPACE));
+        List<Tuple> result = new ArrayList<>();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            for (KeyValue keyValue : tr.getRange(Range.startsWith(begin))) {
+                result.add(volume.getConfig().subspace().unpack(keyValue.getKey()));
             }
         }
         return result;
@@ -264,6 +277,39 @@ class VolumeTest extends BaseVolumeIntegrationTest {
         }
 
         assertCardinalityAndGarbageBytes(1, 10); // Deleted 1 item, test entry size is 10.
+    }
+
+    @Test
+    void shouldRecordTombstoneWhenDeletingEntryAppendedInSameTransaction() throws IOException {
+        // Behavior: Two entries are appended and the first one is deleted in the same transaction. After the
+        // commit the tombstone subspace holds one record with the prefix and the key of the deleted entry.
+        Versionstamp key = appendAndDeleteFirstEntryInSameTransaction(getEntries(2))[0];
+
+        List<Tuple> tombstones = loadTombstones();
+        assertEquals(1, tombstones.size());
+        assertArrayEquals(volumeTestPrefix.asBytes(), tombstones.getFirst().getBytes(1));
+        assertEquals(key, tombstones.getFirst().getVersionstamp(2));
+    }
+
+    @Test
+    void shouldNotRecordTombstoneWhenDeletingCommittedEntry() throws IOException {
+        // Behavior: An entry is appended in one transaction and deleted in a later one. The tombstone subspace
+        // stays empty.
+        AppendResult appendResult;
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            appendResult = volume.append(session, getEntries(1));
+            tr.commit().join();
+        }
+        Versionstamp key = appendResult.getVersionstampedKeys()[0];
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            VolumeSession session = new VolumeSession(tr, volumeTestPrefix);
+            volume.delete(session, key);
+            tr.commit().join();
+        }
+
+        assertTrue(loadTombstones().isEmpty());
     }
 
     @Test
