@@ -3374,4 +3374,27 @@ class BucketUpdateHandlerTest extends BaseBucketHandlerTest {
             assertEquals("active", BsonHelper.getString(entry, "status"));
         }
     }
+
+    @Test
+    void shouldUpdateDocumentUpsertedInSameTransaction() {
+        // Behavior: One transaction upserts Alice with age 30 and then sets her age to 31. After the commit
+        // a query returns Alice with age 31.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+
+        Object upserted = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 30}, \"upsert\": true}"));
+        assertEquals(1, extractObjectIds(upserted).size());
+
+        Object updated = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 31}}"));
+        assertEquals(1, extractObjectIds(updated).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        List<BsonDocument> entries = extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}")));
+        assertEquals(1, entries.size());
+        assertEquals("Alice", BsonHelper.getString(entries.getFirst(), "name"));
+        assertEquals(31, BsonHelper.getInteger(entries.getFirst(), "age"));
+    }
 }

@@ -1541,4 +1541,24 @@ class BucketDeleteHandlerTest extends BaseBucketHandlerTest {
             assertFalse(getShard(TEST_SHARD_ID).volume().getRange(session).iterator().hasNext());
         }
     }
+
+    @Test
+    void shouldDeleteDocumentUpsertedInSameTransaction() {
+        // Behavior: One transaction upserts Alice and then deletes her. After the commit a query returns
+        // no document.
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        useRESP3();
+
+        assertOK(run(kronotopCmd.begin()));
+
+        Object upserted = run(bucketCmd.update(TEST_BUCKET, "{\"name\": \"Alice\"}", "{\"$set\": {\"age\": 30}, \"upsert\": true}"));
+        assertEquals(1, extractObjectIds(upserted).size());
+
+        Object deleted = run(bucketCmd.delete(TEST_BUCKET, "{\"name\": \"Alice\"}"));
+        assertEquals(1, extractObjectIds(deleted).size());
+
+        assertOK(run(kronotopCmd.commit()));
+
+        assertEquals(0, extractEntries(run(bucketCmd.query(TEST_BUCKET, "{}"))).size());
+    }
 }

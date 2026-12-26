@@ -17,6 +17,7 @@
 package com.kronotop.bucket.index.maintenance;
 
 import com.apple.foundationdb.KeySelector;
+import com.apple.foundationdb.Range;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
 import com.apple.foundationdb.tuple.ByteArrayUtil;
@@ -33,13 +34,16 @@ import com.kronotop.bucket.index.statistics.HistogramBucket;
 import com.kronotop.bucket.index.statistics.HistogramCodec;
 import com.kronotop.bucket.index.statistics.IndexStatsBuilder;
 import com.kronotop.commands.BucketCommandBuilder;
+import com.kronotop.commands.KronotopCommandBuilder;
 import com.kronotop.internal.task.TaskStorage;
 import com.kronotop.server.RESPVersion;
 import com.kronotop.server.Response;
+import com.kronotop.server.resp3.ArrayRedisMessage;
 import com.kronotop.server.resp3.ErrorRedisMessage;
 import com.kronotop.server.resp3.SimpleStringRedisMessage;
 import com.kronotop.transaction.TransactionUtil;
 import io.lettuce.core.codec.ByteArrayCodec;
+import io.lettuce.core.codec.StringCodec;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import org.bson.BsonType;
@@ -694,6 +698,54 @@ class IndexMaintenanceE2ETest extends BaseBucketHandlerTest {
                 }
             }
             assertEquals(0, tasks.get());
+        }
+    }
+
+    // Inserts the document and deletes it in one transaction. The document is also the delete filter.
+    private void insertAndDeleteInSameTransaction(String json) {
+        KronotopCommandBuilder<String, String> kronotopCmd = new KronotopCommandBuilder<>(StringCodec.ASCII);
+        assertOK(run(kronotopCmd.begin()));
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw(json));
+
+        Object deleted = run(bucketCmd.delete(TEST_BUCKET, json));
+        if (deleted instanceof ErrorRedisMessage error) {
+            fail(error.content());
+        }
+        assertEquals(1, extractObjectIds(deleted).size());
+
+        assertOK(run(kronotopCmd.commit()));
+    }
+
+    @Test
+    void shouldBuildIndexWhenLastDocumentWasInsertedAndDeletedInSameTransaction() {
+        // Behavior: One document is committed. A transaction then inserts a second document and deletes
+        // it. An index created afterwards becomes ready and holds one entry, for the committed document.
+        useRESP3();
+        assertInstanceOf(ArrayRedisMessage.class, insertRaw("{\"age\": 32}"));
+        insertAndDeleteInSameTransaction("{\"age\": 40}");
+
+        createAgeIndex();
+        awaitIndexStatus(ageIndexSubspace(), IndexStatus.READY);
+        awaitAllTasksSwept();
+
+        checkBuildCoverageAndCardinality("age", 1);
+    }
+
+    @Test
+    void shouldBuildIndexWhenOnlyDocumentWasInsertedAndDeletedInSameTransaction() {
+        // Behavior: A transaction inserts the only document of the bucket and deletes it. An index
+        // created afterwards becomes ready and holds no entry.
+        useRESP3();
+        insertAndDeleteInSameTransaction("{\"age\": 40}");
+
+        createAgeIndex();
+        DirectorySubspace indexSubspace = ageIndexSubspace();
+        awaitIndexStatus(indexSubspace, IndexStatus.READY);
+        awaitAllTasksSwept();
+
+        try (Transaction tr = context.getTransactionManager().create()) {
+            Range entries = Range.startsWith(indexSubspace.pack(Tuple.from(IndexSubspaceMagic.ENTRIES.getValue())));
+            assertTrue(tr.getRange(entries).asList().join().isEmpty());
         }
     }
 }
