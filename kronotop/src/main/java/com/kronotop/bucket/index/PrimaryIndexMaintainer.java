@@ -21,12 +21,16 @@ import com.apple.foundationdb.MutationType;
 import com.apple.foundationdb.Range;
 import com.apple.foundationdb.Transaction;
 import com.apple.foundationdb.directory.DirectorySubspace;
+import com.apple.foundationdb.subspace.Subspace;
 import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
+import com.kronotop.Context;
 import com.kronotop.bucket.BucketMetadata;
+import com.kronotop.directory.KronotopDirectory;
 import org.bson.types.ObjectId;
 
 import java.util.Arrays;
+import java.util.List;
 
 /**
  * Maintains the primary (_id) index that maps each document's ObjectId to its {@link IndexEntry},
@@ -88,6 +92,32 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
         tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, volumePointerBackRef, value);
     }
 
+    // Volume Pointer: (VOLUME_POINTER, Versionstamp, ObjectId)
+    static byte[] packVolumePointerKey(Subspace indexSubspace, Versionstamp versionstamp, byte[] objectId) {
+        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.VOLUME_POINTER.getValue(), versionstamp, objectId));
+    }
+
+    // Volume Pointer Back Reference: (VOLUME_POINTER_BACK_REF, ObjectId, Versionstamp)
+    static byte[] packVolumePointerBackRefKey(Subspace indexSubspace, Versionstamp versionstamp, byte[] objectId) {
+        return indexSubspace.pack(Tuple.from(IndexSubspaceMagic.VOLUME_POINTER_BACK_REF.getValue(), objectId, versionstamp));
+    }
+
+    /**
+     * Opens the directory that records the volume pointer tombstones of the given shard.
+     *
+     * @param context the Kronotop context
+     * @param shardId the shard ID
+     * @return the tombstone directory of the shard
+     * @throws com.kronotop.NoSuchDirectorySubspaceException if the shard has no tombstone directory
+     */
+    public static DirectorySubspace openTombstoneSubspace(Context context, int shardId) {
+        List<String> layout = KronotopDirectory.
+                kronotop().cluster(context.getClusterName()).metadata().
+                shards().shard(shardId).buckets().maintenance().
+                index().tombstones().toList();
+        return context.getDirectorySubspaceCache().get(layout);
+    }
+
     /**
      * Resolves the Versionstamp associated with a document's ObjectId, returning a cached
      * result when available or reading from the VOLUME_POINTER_BACK_REF subspace on a miss.
@@ -127,9 +157,12 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
     /**
      * Removes a document's primary index entry from ENTRIES, clears its volume pointer,
      * and decrements the index cardinality. The volume pointer of a document inserted in the same
-     * transaction gets a tombstone, because its key cannot be cleared before the commit.
+     * transaction gets a tombstone, because its key cannot be cleared before the commit. The tombstone
+     * directory of the shard records that tombstone.
      *
+     * @param context      the Kronotop context
      * @param tr           the transaction to mutate
+     * @param shardId      the shard containing the document
      * @param objectId     the ObjectId bytes of the document being deleted
      * @param versionstamp the document's versionstamp, used to locate its volume pointer key. An incomplete
      *                     versionstamp carries the user version of a document inserted in the same transaction.
@@ -137,7 +170,9 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
      * @param metadata     bucket metadata for cardinality updates
      */
     public static void dropEntry(
+            Context context,
             Transaction tr,
+            int shardId,
             byte[] objectId,
             Versionstamp versionstamp,
             SingleFieldIndex index,
@@ -146,29 +181,24 @@ public final class PrimaryIndexMaintainer extends IndexMaintainer {
         DirectorySubspace indexSubspace = index.subspace();
 
         if (versionstamp.isComplete()) {
-            // Volume Pointer: (VOLUME_POINTER, Versionstamp, ObjectId)
-            byte[] volumePointerKey = indexSubspace.pack(
-                    Tuple.from(
-                            IndexSubspaceMagic.VOLUME_POINTER.getValue(),
-                            versionstamp,
-                            objectId
-                    )
-            );
-            tr.clear(volumePointerKey);
-
-            // Volume Pointer Back Reference: (VOLUME_POINTER_BACK_REF, ObjectId, Versionstamp)
-            byte[] volumePointerBackRefKey = indexSubspace.pack(
-                    Tuple.from(
-                            IndexSubspaceMagic.VOLUME_POINTER_BACK_REF.getValue(),
-                            objectId,
-                            versionstamp
-                    )
-            );
-            tr.clear(volumePointerBackRefKey);
+            tr.clear(packVolumePointerKey(indexSubspace, versionstamp, objectId));
+            tr.clear(packVolumePointerBackRefKey(indexSubspace, versionstamp, objectId));
         } else {
             // The document was inserted in this transaction. Its volume pointer keys stay incomplete until
             // the commit and cannot be cleared, so a tombstone replaces their values.
             setVolumePointers(tr, indexSubspace, objectId, versionstamp.getUserVersion(), TOMBSTONE);
+
+            // The shard's tombstone directory records the index, the versionstamp and the ObjectId, so the
+            // purge task finds the tombstones without scanning the buckets.
+            // Tombstone Record: (Index Subspace Prefix, Versionstamp, ObjectId)
+            byte[] tombstoneRecord = openTombstoneSubspace(context, shardId).packWithVersionstamp(
+                    Tuple.from(
+                            indexSubspace.pack(),
+                            Versionstamp.incomplete(versionstamp.getUserVersion()),
+                            objectId
+                    )
+            );
+            tr.mutate(MutationType.SET_VERSIONSTAMPED_KEY, tombstoneRecord, TOMBSTONE);
         }
 
         // Primary index itself.

@@ -36,11 +36,13 @@ import java.util.Map;
  * Runs a query pipeline and deletes the matching documents across one or more shards.
  */
 public final class DeleteExecutor extends BaseExecutor implements Executor<List<ObjectId>> {
+    private final Context context;
     private final PipelineExecutor executor;
     private final VolumeFacade volumeFacade;
     private final VolumeService volumeService;
 
     public DeleteExecutor(Context context, PipelineExecutor executor) {
+        this.context = context;
         this.executor = executor;
         this.volumeFacade = new VolumeFacade(context);
         this.volumeService = context.getService(VolumeService.NAME);
@@ -156,7 +158,9 @@ public final class DeleteExecutor extends BaseExecutor implements Executor<List<
             for (int i = 0; i < deletedIds.size(); i++) {
                 ObjectId objectId = deletedIds.get(i);
                 Versionstamp versionstamp = versionstamps.get(i);
-                PrimaryIndexMaintainer.dropEntry(tr, objectId.toByteArray(), versionstamp, primaryIndex, ctx.metadata());
+                PrimaryIndexMaintainer.dropEntry(
+                        context, tr, shardIds.get(i), objectId.toByteArray(), versionstamp, primaryIndex, ctx.metadata()
+                );
             }
 
             return deletedIds;

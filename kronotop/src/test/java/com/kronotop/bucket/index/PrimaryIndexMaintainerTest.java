@@ -154,7 +154,9 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         Versionstamp versionstamp = Versionstamp.complete(trVersion, entries[0].userVersion());
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.dropEntry(
+                    context,
                     tr,
+                    SHARD_ID,
                     objectIdToRemove.toByteArray(),
                     versionstamp,
                     metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE),
@@ -422,7 +424,7 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         Versionstamp versionstamp = Versionstamp.complete(trVersion, entry.userVersion());
         try (Transaction tr = context.getTransactionManager().create()) {
             SingleFieldIndex index = metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
-            PrimaryIndexMaintainer.dropEntry(tr, objectId.toByteArray(), versionstamp, index, metadata);
+            PrimaryIndexMaintainer.dropEntry(context, tr, SHARD_ID, objectId.toByteArray(), versionstamp, index, metadata);
             tr.commit().join();
         }
 
@@ -495,7 +497,7 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
 
         Versionstamp versionstamp = Versionstamp.complete(trVersion, entry.userVersion());
         try (Transaction tr = context.getTransactionManager().create()) {
-            PrimaryIndexMaintainer.dropEntry(tr, objectId.toByteArray(), versionstamp,
+            PrimaryIndexMaintainer.dropEntry(context, tr, SHARD_ID, objectId.toByteArray(), versionstamp,
                     metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE), metadata);
             tr.commit().join();
         }
@@ -515,17 +517,49 @@ class PrimaryIndexMaintainerTest extends BaseIndexMaintainerTest {
         assertEquals(0, metadata.volumePointerCache().size(), "Cache should remain empty after null result");
     }
 
-    private void setAndDropEntryInSameTransaction(BucketMetadata metadata, SingleFieldIndex primaryIndex, ObjectId objectId, AppendedEntry entry) {
+    @Test
+    void shouldRecordTombstoneWhenDroppingEntrySetInSameTransaction() {
+        // Behavior: One transaction sets the primary index entry of a document and drops it. After the
+        // commit the tombstone directory of the shard holds one record with the primary index and the
+        // ObjectId of the document.
+        BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
+        SingleFieldIndex primaryIndex = metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
+        ObjectId objectId = new ObjectId();
+
+        setAndDropEntryInSameTransaction(metadata, primaryIndex, objectId, getAppendedEntries()[0]);
+
+        List<Tuple> tombstones = loadVolumePointerTombstones();
+        assertEquals(1, tombstones.size());
+        assertArrayEquals(primaryIndex.subspace().pack(), tombstones.getFirst().getBytes(0));
+        assertArrayEquals(objectId.toByteArray(), tombstones.getFirst().getBytes(2));
+    }
+
+    @Test
+    void shouldNotRecordTombstoneWhenDroppingCommittedEntry() {
+        // Behavior: One transaction sets the primary index entry of a document. A later transaction drops
+        // it. The tombstone directory of the shard stays empty.
+        BucketMetadata metadata = getBucketMetadata(TEST_BUCKET);
+        SingleFieldIndex primaryIndex = metadata.singleFieldIndexes().getIndex(PrimaryIndex.SELECTOR, IndexSelectionPolicy.READWRITE);
+        AppendedEntry entry = getAppendedEntries()[0];
+        ObjectId objectId = new ObjectId();
+
+        CompletableFuture<byte[]> future;
         try (Transaction tr = context.getTransactionManager().create()) {
             PrimaryIndexMaintainer.setEntry(
                     tr, primaryIndex, metadata, objectId.toByteArray(),
                     new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
             );
-            PrimaryIndexMaintainer.dropEntry(
-                    tr, objectId.toByteArray(), Versionstamp.incomplete(entry.userVersion()), primaryIndex, metadata
-            );
+            future = tr.getVersionstamp();
             tr.commit().join();
         }
+
+        Versionstamp versionstamp = Versionstamp.complete(future.join(), entry.userVersion());
+        try (Transaction tr = context.getTransactionManager().create()) {
+            PrimaryIndexMaintainer.dropEntry(context, tr, SHARD_ID, objectId.toByteArray(), versionstamp, primaryIndex, metadata);
+            tr.commit().join();
+        }
+
+        assertTrue(loadVolumePointerTombstones().isEmpty());
     }
 
     @Test

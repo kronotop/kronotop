@@ -24,12 +24,14 @@ import com.apple.foundationdb.tuple.ByteArrayUtil;
 import com.apple.foundationdb.tuple.Tuple;
 import com.apple.foundationdb.tuple.Versionstamp;
 import com.kronotop.BaseStandaloneInstanceTest;
+import com.kronotop.bucket.BucketMetadata;
 import com.kronotop.volume.AppendedEntry;
 import com.kronotop.volume.EntryMetadata;
 import com.kronotop.volume.VolumeEntryId;
 import com.kronotop.volume.VolumeTestUtil;
 import org.bson.types.ObjectId;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +59,30 @@ public class BaseIndexMaintainerTest extends BaseStandaloneInstanceTest {
             entries[index] = createAppendedEntry(index);
         }
         return entries;
+    }
+
+    protected void setAndDropEntryInSameTransaction(BucketMetadata metadata, SingleFieldIndex primaryIndex, ObjectId objectId, AppendedEntry entry) {
+        try (Transaction tr = context.getTransactionManager().create()) {
+            PrimaryIndexMaintainer.setEntry(
+                    tr, primaryIndex, metadata, objectId.toByteArray(),
+                    new IndexEntry(SHARD_ID, entry.metadataBytes()).encode(), entry.userVersion()
+            );
+            PrimaryIndexMaintainer.dropEntry(
+                    context, tr, SHARD_ID, objectId.toByteArray(), Versionstamp.incomplete(entry.userVersion()), primaryIndex, metadata
+            );
+            tr.commit().join();
+        }
+    }
+
+    protected List<Tuple> loadVolumePointerTombstones() {
+        DirectorySubspace tombstoneSubspace = PrimaryIndexMaintainer.openTombstoneSubspace(context, SHARD_ID);
+        List<Tuple> tombstones = new ArrayList<>();
+        try (Transaction tr = context.getTransactionManager().create()) {
+            for (KeyValue keyValue : tr.getRange(tombstoneSubspace.range())) {
+                tombstones.add(tombstoneSubspace.unpack(keyValue.getKey()));
+            }
+        }
+        return tombstones;
     }
 
     /**

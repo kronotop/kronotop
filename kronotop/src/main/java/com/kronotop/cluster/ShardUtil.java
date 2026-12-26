@@ -159,6 +159,14 @@ public class ShardUtil {
         context.getDirectoryLayer().create(tr, layout).join();
     }
 
+    private static void createIndexTombstonesDirectory(Context context, Transaction tr, int shardId) {
+        List<String> layout = KronotopDirectory.
+                kronotop().cluster(context.getClusterName()).metadata().
+                shards().shard(shardId).buckets().maintenance().
+                index().tombstones().toList();
+        context.getDirectoryLayer().create(tr, layout).join();
+    }
+
     private static void createLastSeenVersionsDirectory(Context context, Transaction tr, int shardId) {
         KronotopDirectoryNode directory = KronotopDirectory.
                 kronotop().
@@ -217,6 +225,7 @@ public class ShardUtil {
                 shard(shardId);
         DirectorySubspace shardSubspace = subspace.create(tr, directory.excludeSubspace(subspace)).join();
         createIndexTasksDirectory(context, tr, shardId);
+        createIndexTombstonesDirectory(context, tr, shardId);
         createLastSeenVersionsDirectory(context, tr, shardId);
         createHostedDirectory(context, tr, shardId);
         createVolumeMetadata(context, tr, shardId);

@@ -79,10 +79,21 @@ public class Shards extends KronotopDirectoryNode {
                         return new Tasks(layout);
                     }
 
+                    public Tombstones tombstones() {
+                        return new Tombstones(layout);
+                    }
+
                     public static class Tasks extends KronotopDirectoryNode {
                         public Tasks(List<String> layout) {
                             super(layout);
                             layout.add("tasks");
+                        }
+                    }
+
+                    public static class Tombstones extends KronotopDirectoryNode {
+                        public Tombstones(List<String> layout) {
+                            super(layout);
+                            layout.add("tombstones");
                         }
                     }
                 }

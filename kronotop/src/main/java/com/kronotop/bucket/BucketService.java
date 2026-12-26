@@ -29,6 +29,7 @@ import com.kronotop.bucket.handlers.*;
 import com.kronotop.bucket.index.VectorIndex;
 import com.kronotop.bucket.index.VectorIndexDefinition;
 import com.kronotop.bucket.index.VectorIndexKeys;
+import com.kronotop.bucket.index.VolumePointerTombstonePurgeTask;
 import com.kronotop.bucket.index.maintenance.IndexMaintenanceRoutineMetrics;
 import com.kronotop.bucket.vector.*;
 import com.kronotop.cluster.Route;
@@ -63,7 +64,7 @@ public class BucketService extends ShardOwnerService<BucketShard> implements Kro
     private static final Logger LOGGER = LoggerFactory.getLogger(BucketService.class);
     private final RoutingService routing;
     private final ScheduledExecutorService scheduler = new ScheduledThreadPoolExecutor(
-            1,
+            2,
             new ThreadFactoryBuilder().setNameFormat("kr.bucket-service-%d").build()
     );
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -426,6 +427,7 @@ public class BucketService extends ShardOwnerService<BucketShard> implements Kro
                 this::retryPendingOnDiskDeletesForAllGroups,
                 15, 15, TimeUnit.SECONDS
         );
+        scheduler.scheduleAtFixedRate(new VolumePointerTombstonePurgeTask(context, this), 5, 5, TimeUnit.MINUTES);
         vectorFlushMaintainer.start();
         vectorSyncMaintainer.start();
     }

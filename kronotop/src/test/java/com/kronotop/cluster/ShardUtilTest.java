@@ -46,9 +46,9 @@ class ShardUtilTest extends BaseStandaloneInstanceTest {
     void shouldCreateShard() {
         // Behavior: On a cluster initialized with NUM_SHARDS shards, createShard is called for the unused id
         // UNUSED_SHARD_ID and the transaction is committed. The returned subspace is the directory of the new shard.
-        // The shard is stored with the status INOPERABLE, and its index task directory, its last seen versions
-        // directory and its volume directory exist. The volume metadata is stored with an ID, the status READWRITE
-        // and segment 0 as the only segment.
+        // The shard is stored with the status INOPERABLE, and its index task directory, its index tombstone
+        // directory, its last seen versions directory and its volume directory exist. The volume metadata is
+        // stored with an ID, the status READWRITE and segment 0 as the only segment.
         DirectorySubspace shardSubspace = TransactionUtil.executeThenCommit(context, tr -> ShardUtil.createShard(context, tr, UNUSED_SHARD_ID));
         assertEquals(shardDirectory(UNUSED_SHARD_ID).toList(), shardSubspace.getPath());
 
@@ -56,6 +56,7 @@ class ShardUtilTest extends BaseStandaloneInstanceTest {
         assertEquals(ShardStatus.INOPERABLE, status);
 
         assertTrue(directoryExists(shardDirectory(UNUSED_SHARD_ID).buckets().maintenance().index().tasks()));
+        assertTrue(directoryExists(shardDirectory(UNUSED_SHARD_ID).buckets().maintenance().index().tombstones()));
         assertTrue(directoryExists(shardDirectory(UNUSED_SHARD_ID).buckets().lastSeenVersions()));
         assertTrue(directoryExists(ShardUtil.getShardVolumeDirectory(context, UNUSED_SHARD_ID)));
 
